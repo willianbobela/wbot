@@ -1,0 +1,616 @@
+-- WBOT modulo 32_caverun: Janela Caves e cave run.
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- ===== v1.149: janela Caves (a direita de todas) =====
+-- Escolhe UMA cave; no Start o bot vai a entrada (sem precisar de quest), entra, faz a rota inteira (todas as secoes
+-- e bosses contam como pendentes: WBOT_RotaPendente), sai pelo NPC de saida e:
+--   Full cave  = para ("Cave done").
+--   Speed run  = entra de novo e repete (o "Reset Team" entre as voltas fica para a proxima versao).
+-- Cave sem rota (Bewitcher Cave, em construcao): so entra e caca a partir da entrada.
+-- cfg WBotCaveRun = chave da opcao ("" = nenhuma).
+WBOT_CAVERUN_OPCOES = {
+	{chave = "19F", cena = 19, modo = "F", nome = "Bamboo Valley", modoNome = "Full cave"},
+	{chave = "2F", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Full cave"},
+	{chave = "3S", cena = 3, modo = "S", nome = "Happiness Hall", modoNome = "Speed run (assistants + last)"},
+	{chave = "3Q", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "QG (Normal cave)", rota = "3Q"},   -- v2.15
+	{chave = "4F", cena = 4, modo = "F", nome = "Fantasy Palace", modoNome = "QG (Normal cave)"},   -- v2.20
+	{chave = "4S", cena = 4, modo = "S", nome = "Fantasy Palace", modoNome = "Speed run (Only Bosses)", rota = "4S"},   -- v2.24
+	{chave = "33F", cena = 33, modo = "F", nome = "Devil Realm", modoNome = "Full cave"},   -- v2.30
+	{chave = "10S", cena = 10, modo = "S", nome = "Laurel Wonderland", modoNome = "Speed run (in creation)", off = true},
+	{chave = "10F", cena = 10, modo = "F", nome = "Laurel Wonderland", modoNome = "Full cave"},
+	{chave = "8S", cena = 8, modo = "S", nome = "Bewitcher Cave", modoNome = "Last only (Blaze Skull Marshal)"},   -- v2.48
+	{chave = "8F", cena = 8, modo = "F", nome = "Bewitcher Cave", modoNome = "Full cave (in construction)", soEntra = true},
+}
+WBOT_CAVERUN_FIM = 3         -- s no fim da rota sem alvo = cave terminada (sai)
+WBOT_CAVERUN_ESPERA = 2      -- s fora da cave antes de entrar de novo (speed run)
+WBOT_SAIR_VIDA_MAX = 90      -- v2.20: s no maximo esperando HP/MP antes de sair da cave
+
+-- v2.20: antes de sair da cave (na saida pode ter mobs; pedido do usuario na Fantasy Palace): HP (e MP, se tem tecla
+-- de pocao de descanso) na % de "Back to fight" (ebVolta). Usa o descanso normal (pocoes de descanso); sem pocao espera
+-- a regeneracao ate WBOT_SAIR_VIDA_MAX s. Apanhando: luta ali primeiro. true = esperando (o tick caca/descansa ali)
+function WBOT_SairComVida(agora, chave)
+	local S = WBOT.sairVida
+	if S == nil or S.chave ~= chave then
+		S = {chave = chave, desde = agora}
+		WBOT.sairVida = S
+	end
+	if S.ok then return false end
+	local cc, cx, cy = WBOT_Posicao()
+	if agora < (WBOT.hpCaiuAte or 0) then
+		S.desde = agora
+		if cc then WBOT.ini = {cc, cx, cy} end
+		WBOT.semCaca = false
+		WBOT_Estado("Before leaving the cave: fighting")
+		return true
+	end
+	local hp, maxhp = uiGetMyInfo("Hp")
+	local mp, maxmp = uiGetMyInfo("MpSp")
+	local php, pmp = WBOT_Pct(hp, maxhp), WBOT_Pct(mp, maxmp)
+	local volta = WBOT_Num("ebVolta", 90)
+	local falta = php < volta or (WBOT_Num("ebRMpTecla", nil) ~= nil and pmp < volta)
+	if (not falta and not WBOT.descansando) or agora - S.desde > WBOT_SAIR_VIDA_MAX then
+		S.ok = true
+		if WBOT_Log then pcall(WBOT_Log, string.format("CAVERUN leaving with HP %d%% MP %d%%", php, pmp)) end
+		return false
+	end
+	if cc then WBOT.ini = {cc, cx, cy} end
+	WBOT_IrFim()
+	if not WBOT.descansando then WBOT.descansoInicial = true end
+	WBOT.semCaca = true
+	WBOT_Estado(string.format("Before leaving the cave: HP %d%% MP %d%% (to %d%%)", php, pmp, volta))
+	return true
+end
+
+function WBOT_Caves()
+	local f = WBOT_Form()
+	return f and SAPI.GetChild(f, "wbCaves")
+end
+
+function WBOT_CRFilho(nome)
+	local p = WBOT_Caves()
+	return p and SAPI.GetChild(p, nome)
+end
+
+function WBOT_CROpcao(chave)
+	for i, o in ipairs(WBOT_CAVERUN_OPCOES) do
+		if o.chave == chave then return o, i end
+	end
+	return nil
+end
+
+function WBOT_CaveRunNovo()
+	local o = WBOT_CROpcao(WBOT_GetCfg("WBotCaveRun") or "")
+	if o == nil or o.off then return nil end
+	return {cena = o.cena, modo = o.modo, nome = o.nome, modoNome = o.modoNome, soEntra = o.soEntra, voltas = 0,
+		dentro = false, rota = o.rota}
+end
+
+-- ===== v2.15: rotas extras de uma cave (WBOT_CAVE_VARIANTES, wbot_cave_rota.py "3Q") =====
+-- A rota padrao da cave fica em WBOT_CAVE_ROTA/SECOES/ACAO[cena]; o cave run com rota = chave troca as tres pela
+-- variante (e liga a lista "evita"); fora dele volta a padrao. Refeito a cada -wbotr (as tabelas recarregam).
+WBOT_CAVE_PADRAO = {}
+function WBOT_CaveVarAplicar(cena, chave)
+	local pad = WBOT_CAVE_PADRAO[cena]
+	if pad == nil then
+		pad = {rota = WBOT_CAVE_ROTA[cena], secoes = WBOT_CAVE_SECOES and WBOT_CAVE_SECOES[cena],
+			acao = WBOT_CAVE_ACAO and WBOT_CAVE_ACAO[cena]}
+		WBOT_CAVE_PADRAO[cena] = pad
+	end
+	local v = chave and WBOT_CAVE_VARIANTES and WBOT_CAVE_VARIANTES[chave]
+	local rota, secoes, acao, evita = pad.rota, pad.secoes, pad.acao, nil
+	if v then rota, secoes, acao, evita = v.rota, v.secoes, v.acao, v.evita end
+	-- v2.42: no cave run desta cave, so os trechos dos bosses escolhidos
+	if WBOT.caveRun and WBOT.caveRun.cena == cena then rota = WBOT_CaveRotaBosses(cena, rota, acao) end
+	WBOT.caveEvita = WBOT.caveEvita or {}
+	WBOT.caveEvita[cena] = evita
+	if WBOT_CAVE_ROTA[cena] == rota then return false end
+	WBOT_CAVE_ROTA[cena] = rota
+	if WBOT_CAVE_SECOES then WBOT_CAVE_SECOES[cena] = secoes end
+	if WBOT_CAVE_ACAO then WBOT_CAVE_ACAO[cena] = acao end
+	if WBOT_Log then pcall(WBOT_Log, "CAVE route " .. cena .. ": " .. (v and ("variant " .. chave) or "default")) end
+	return true
+end
+
+-- deixa cada cave com a rota que o cave run atual pede; true = trocou alguma
+function WBOT_CaveVarSync()
+	local run = WBOT.caveRun
+	local mudou, feitas = false, {}
+	for chave, v in pairs(WBOT_CAVE_VARIANTES or {}) do
+		local c = v.cena
+		if not feitas[c] then
+			feitas[c] = true
+			local quer = (run and run.cena == c and run.rota and WBOT_CAVE_VARIANTES[run.rota]) and run.rota or nil
+			if WBOT_CaveVarAplicar(c, quer) then mudou = true end
+		end
+	end
+	return mudou
+end
+
+-- ===== v2.3: pagina Caves (pedido do usuario): um cartao para cada cave do jogo em 2 colunas (paginado, como o
+-- Shop); a 3a coluna mostra a cave escolhida: nivel, se tem rota, e os modos (Full / Speed run) que o bot faz nela.
+-- Sem cave escolhida, a coluna fica em branco. Escolher um modo = WBotCaveRun (o Start faz a cave).
+WBOT_CV_POR_PAGINA = 12
+
+-- nome da cave: tabela gerada (wbot_caves_nomes.py), senao o das opcoes, senao o NPC da entrada
+function WBOT_CaveNome(cena)
+	if WBOT_CAVE_NOMES and WBOT_CAVE_NOMES[cena] then return WBOT_CAVE_NOMES[cena] end
+	for _, o in ipairs(WBOT_CAVERUN_OPCOES) do
+		if o.cena == cena then return o.nome end
+	end
+	local e = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
+	if e and e[3] and e[3] ~= "" then return e[3] .. " (cave " .. cena .. ")" end
+	return "Cave " .. cena
+end
+
+-- nome curto para o cartao: tira a regiao do comeco ("Cloud Mountain Bamboo Valley" -> "Bamboo Valley") ate caber
+WBOT_CV_NOME_MAX = 20
+WBOT_CV_CURTOS = {[2] = "Snake Cave", [5] = "Rattan Cave", [26] = "Snake Cave (scenario)", [30] = "Silver Bearded Slaver",
+	[34] = "Peacock River Sorrow", [68] = "Gu Huang Forbidden", [73] = "Meteorolite Peak"}
+function WBOT_CaveNomeCurto(cena)
+	if WBOT_CV_CURTOS[cena] then return WBOT_CV_CURTOS[cena] end
+	local n = WBOT_CaveNome(cena)
+	local pal = {}
+	for w in WBOT_Itera(n, "%S+") do table.insert(pal, w) end
+	while table.getn(pal) > 2 and string.len(table.concat(pal, " ")) > WBOT_CV_NOME_MAX do table.remove(pal, 1) end
+	return table.concat(pal, " ")
+end
+
+-- caves do jogo em ordem de nivel (as que tem entrada conhecida)
+-- v2.21: caixa "Only with route" (WBotCvSoRota) = so as caves com rota desenhada/gerada (WBOT_CAVE_ROTA)
+function WBOT_CvSoRotaLigado()
+	return WBOT_GetCfg("WBotCvSoRota") == "1"
+end
+
+function WBOT_CvSoRota(self)
+	WBOT_SetCfg("WBotCvSoRota", (self:getChecked() == true) and "1" or "0")
+	WBOT.cvLista, WBOT.cvPag = nil, 1
+	WBOT_CRDesenhar()
+end
+
+function WBOT_CvLista()
+	local so = WBOT_CvSoRotaLigado()
+	if WBOT.cvLista and WBOT.cvListaSo == so then return WBOT.cvLista end
+	local l = {}
+	for cena, ents in pairs(WBOT_CAVES or {}) do
+		-- entrada sem nome nem no oficial (ex.: Dark Cave 75, tirada do jogo) nao vira cartao
+		local e = ents[1]
+		if not (e and e[3] and string.find(e[3], "^table_npc_"))
+				and (not so or (WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cena])) then
+			table.insert(l, cena)
+		end
+	end
+	table.sort(l, function(a, b)
+		local na = (WBOT_CAVE_NIVEL and WBOT_CAVE_NIVEL[a]) or 999
+		local nb = (WBOT_CAVE_NIVEL and WBOT_CAVE_NIVEL[b]) or 999
+		if na ~= nb then return na < nb end
+		return a < b
+	end)
+	WBOT.cvLista, WBOT.cvListaSo = l, so
+	return l
+end
+
+-- modos que o bot faz nessa cave (WBOT_CAVERUN_OPCOES)
+function WBOT_CvModos(cena)
+	local r = {}
+	for i, o in ipairs(WBOT_CAVERUN_OPCOES) do
+		if o.cena == cena then table.insert(r, {o, i}) end
+	end
+	return r
+end
+
+function WBOT_CvPaginas()
+	return math.max(1, math.ceil(table.getn(WBOT_CvLista()) / WBOT_CV_POR_PAGINA))
+end
+
+function WBOT_CvPagina(d)
+	WBOT.cvPag = math.max(1, math.min(WBOT_CvPaginas(), (WBOT.cvPag or 1) + d))
+	WBOT_CRDesenhar()
+end
+
+function WBOT_CvCartao(i)
+	local cena = WBOT_CvLista()[((WBOT.cvPag or 1) - 1) * WBOT_CV_POR_PAGINA + i]
+	if cena == nil then return end
+	WBOT.cvSel = (WBOT.cvSel == cena) and nil or cena   -- clicar de novo fecha
+	WBOT_CRDesenhar()
+end
+
+-- ===== v2.42 (pedido do usuario): escolher quais bosses fazer na cave. Fantasy Palace: a rota e feita de trechos que
+-- terminam num Skull Herald que leva de volta a entrada: 1 = Virulent Spider (transporte 4368, estacao 19 -> 18),
+-- 2 = Ice Banshee (4367, 17 -> 16), 3 = centro: Prison Gate, Fire Boar e Evil Blade (4370, 23 -> 22). Virulent e a 1a
+-- rota, Ice a 2a; Fire Boar / Evil Blade exigem as duas antes (precisa). A rota do cave run (QG ou speed run) passa a
+-- ter so os trechos escolhidos, na ordem; boss nao escolhido dentro de um trecho que fica vira ponto de passagem.
+-- Escolha em WBotBoss<cena> ("1111" = todos; um digito por boss).
+WBOT_CAVE_TRECHOS = {[4] = {4368, 4367, 4370}}   -- NPC do transporte que fecha cada trecho
+WBOT_CAVE_BOSSES = {[4] = {
+	{nome = "Virulent Spider", npc = 4325, trecho = 1},
+	{nome = "Ice Banshee", npc = 4324, trecho = 2},
+	{nome = "Fire Boar", npc = 4326, trecho = 3, precisa = {1, 2}},
+	{nome = "Evil Blade", npc = 4323, trecho = 3, precisa = {1, 2}},
+}}
+
+-- escolha atual: tabela [i] = true/false (padrao: todos)
+function WBOT_CaveBossSel(cena)
+	local bs = WBOT_CAVE_BOSSES[cena]
+	if bs == nil then return nil end
+	local v = WBOT_GetCfg("WBotBoss" .. cena) or ""
+	local sel, algum = {}, false
+	for i = 1, table.getn(bs) do
+		local ch = string.sub(v, i, i)
+		sel[i] = (ch ~= "0")
+		if sel[i] then algum = true end
+	end
+	if not algum then for i = 1, table.getn(bs) do sel[i] = true end end
+	return sel
+end
+
+function WBOT_CaveBossSalvar(cena, sel)
+	local t = {}
+	for i = 1, table.getn(WBOT_CAVE_BOSSES[cena]) do table.insert(t, sel[i] and "1" or "0") end
+	WBOT_SetCfg("WBotBoss" .. cena, table.concat(t, ""))
+end
+
+-- clique numa caixa de boss: aplica as dependencias (boss com "precisa" marca os de antes; desmarcar um de antes
+-- desmarca quem depende dele)
+function WBOT_CvBoss(self, i)
+	local cena = WBOT.cvSel
+	local bs = cena and WBOT_CAVE_BOSSES[cena]
+	if bs == nil or bs[i] == nil then return end
+	local sel = WBOT_CaveBossSel(cena)
+	local marcado = self:getChecked() == true
+	sel[i] = marcado
+	if marcado then
+		for _, j in ipairs(bs[i].precisa or {}) do sel[j] = true end
+	else
+		for k, b in ipairs(bs) do
+			for _, j in ipairs(b.precisa or {}) do if j == i then sel[k] = false end end
+		end
+	end
+	local algum = false
+	for k = 1, table.getn(bs) do if sel[k] then algum = true end end
+	if not algum then sel[i] = true end                 -- pelo menos um
+	WBOT_CaveBossSalvar(cena, sel)
+	if WBOT.ligado and WBOT.caveRun then uiClientMsg("WBOT: the new boss choice starts on the next Start.", true) end
+	WBOT_CRDesenhar()
+end
+
+-- rota com so os trechos dos bosses escolhidos (cache por rota base + escolha)
+WBOT_CAVE_BOSS_CACHE = {}
+function WBOT_CaveRotaBosses(cena, rota, acao)
+	local bs, fins = WBOT_CAVE_BOSSES[cena], WBOT_CAVE_TRECHOS[cena]
+	if bs == nil or fins == nil or rota == nil or acao == nil then return rota end
+	local sel = WBOT_CaveBossSel(cena)
+	local chave, todos = "", true
+	for i = 1, table.getn(bs) do
+		chave = chave .. (sel[i] and "1" or "0")
+		if not sel[i] then todos = false end
+	end
+	if todos then return rota end
+	local c = WBOT_CAVE_BOSS_CACHE[rota]
+	if c and c[chave] then return c[chave] end
+	-- trechos que ficam e bosses que viram passagem
+	local quer, tiraBoss = {}, {}
+	for i, b in ipairs(bs) do
+		if sel[i] then
+			quer[b.trecho] = true
+			for _, j in ipairs(b.precisa or {}) do quer[bs[j].trecho] = true end
+		else
+			tiraBoss[b.npc] = true
+		end
+	end
+	local nova, t = {}, 1
+	for _, p in ipairs(rota) do
+		if quer[t] then
+			local ac = (p[3] == 2) and acao[p[6]] or nil
+			if ac and ac.tipo == "boss" and tiraBoss[ac.npc] then
+				table.insert(nova, {p[1], p[2], 0, p[4], p[5]})   -- boss nao escolhido: so passa
+			else
+				table.insert(nova, p)
+			end
+		end
+		local ac = (p[3] == 2) and acao[p[6]] or nil
+		if ac and ac.tipo == "transporte" and ac.npc == fins[t] and t < table.getn(fins) then t = t + 1 end
+	end
+	if table.getn(nova) == 0 then return rota end
+	WBOT_CAVE_BOSS_CACHE[rota] = c or {}
+	WBOT_CAVE_BOSS_CACHE[rota][chave] = nova
+	return nova
+end
+
+-- caixas de boss na 3a coluna da aba Caves (so para cave com WBOT_CAVE_BOSSES)
+function WBOT_CvBossDesenhar(c)
+	local bs = c and WBOT_CAVE_BOSSES[c]
+	local sel = bs and WBOT_CaveBossSel(c)
+	local tit = WBOT_CRFilho("lbCvBossTit")
+	if tit then if bs then tit:Show() else tit:Hide() end end
+	for i = 1, 4 do
+		local cb, lb = WBOT_CRFilho("cbCvB" .. i), WBOT_CRFilho("lbCvB" .. i)
+		local b = bs and bs[i]
+		if cb then
+			if b then cb:SetChecked(sel[i] == true); cb:Show() else cb:Hide() end
+		end
+		if lb then
+			if b then lb:SetText(b.nome .. (b.precisa and " (+1, 2)" or "")); lb:Show() else lb:Hide() end
+		end
+	end
+end
+
+function WBOT_CvOpcao(self, i)
+	local m = WBOT.cvSel and WBOT_CvModos(WBOT.cvSel)[i]
+	if m == nil then return end
+	local o = m[1]
+	if o.off then
+		self:SetChecked(false)
+		uiClientMsg("WBOT: " .. o.nome .. " - " .. o.modoNome .. " is not ready yet.", true)
+		return
+	end
+	WBOT_SetCfg("WBotCaveRun", (self:getChecked() == true) and o.chave or "")
+	if WBOT.ligado and WBOT.caveRun then uiClientMsg("WBOT: the new choice starts on the next Start.", true) end
+	WBOT_CRDesenhar()
+end
+
+function WBOT_CRDesenhar()
+	local p = WBOT_Caves()
+	if p == nil then return end
+	local sel = WBOT_GetCfg("WBotCaveRun") or ""
+	local oSel = WBOT_CROpcao(sel)
+	if WBOT.cvSel == nil and oSel and not WBOT.cvSelVisto then
+		WBOT.cvSel, WBOT.cvSelVisto = oSel.cena, true   -- abre na cave do modo escolhido
+	end
+	local cbSo = WBOT_CRFilho("cbCvSoRota")
+	if cbSo then cbSo:SetChecked(WBOT_CvSoRotaLigado()) end
+	local cbRe = WBOT_CRFilho("cbCvReset")   -- v2.49
+	if cbRe then cbRe:SetChecked(WBOT_ResetLigado()) end
+	local lista = WBOT_CvLista()
+	local pags = WBOT_CvPaginas()
+	WBOT.cvPag = math.max(1, math.min(pags, WBOT.cvPag or 1))
+	local ini = (WBOT.cvPag - 1) * WBOT_CV_POR_PAGINA
+	for i = 1, WBOT_CV_POR_PAGINA do
+		local bt = WBOT_CRFilho("btCv" .. i)
+		local cena = lista[ini + i]
+		if bt then
+			if cena then
+				local nv = WBOT_CAVE_NIVEL and WBOT_CAVE_NIVEL[cena]
+				local marca = (cena == WBOT.cvSel) and "> " or ""
+				local rota = (WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cena]) and " *" or ""
+				bt:SetText(marca .. (nv and ("Lv" .. nv .. " ") or "") .. WBOT_CaveNomeCurto(cena) .. rota)
+				bt:Show()
+			else
+				bt:Hide()
+			end
+		end
+	end
+	local lp = WBOT_CRFilho("lbCvPag")
+	if lp then lp:SetText(WBOT.cvPag .. "/" .. pags) end
+	-- 3a coluna: a cave escolhida (vazia sem escolha)
+	local c = WBOT.cvSel
+	local info = {}
+	local ls = WBOT_CRFilho("lbCvSel")
+	if ls then ls:SetText(c and WBOT_CaveNome(c) or "") end
+	if c then
+		local nv = WBOT_CAVE_NIVEL and WBOT_CAVE_NIVEL[c]
+		table.insert(info, "Level: " .. (nv and tostring(nv) or "?"))
+		local e = WBOT_CAVES and WBOT_CAVES[c] and WBOT_CAVES[c][1]
+		if e then table.insert(info, "Entrance: " .. (e[3] ~= "" and e[3] or "?")) end
+		table.insert(info, (WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[c]) and "Route: yes" or "Route: not drawn yet")
+		if table.getn(WBOT_CvModos(c)) == 0 then table.insert(info, "No cave run for it yet") end
+	end
+	for i = 1, 5 do
+		local l = WBOT_CRFilho("lbCvInfo" .. i)
+		if l then l:SetText(info[i] or "") end
+	end
+	local modos = c and WBOT_CvModos(c) or {}
+	for i = 1, 4 do
+		local cb, lb = WBOT_CRFilho("cbCvOp" .. i), WBOT_CRFilho("lbCvOp" .. i)
+		local m = modos[i]
+		if cb then
+			if m then cb:SetChecked(m[1].chave == sel and not m[1].off); cb:Show() else cb:Hide() end
+		end
+		if lb then
+			if m then lb:SetText(m[1].modoNome); lb:Show() else lb:Hide() end
+		end
+	end
+	WBOT_CvBossDesenhar(c)   -- v2.42
+	local i1, i2 = WBOT_CRFilho("lbCRInfo"), WBOT_CRFilho("lbCRInfo2")
+	local r = WBOT.caveRun
+	if i1 then
+		if r and WBOT.ligado then
+			i1:SetText(string.format("Running: %s (runs: %d)", r.nome, r.voltas or 0))
+		elseif oSel then
+			i1:SetText("Chosen: " .. oSel.nome .. " - Start")
+		else
+			i1:SetText(c and "" or "Pick a cave")
+		end
+	end
+	if i2 then i2:SetText("* = route drawn") end
+end
+
+-- v2.3: aba Caves (o painel solto da v1.149 virou pagina da janela)
+function WBOT_CavesAlternar()
+	WBOT_Pagina("caves")
+end
+
+function WBOT_CavesPosicionar()
+	-- (sem efeito) v2.3: a pagina tem lugar fixo na janela
+end
+
+-- v2.28: entrada como o jogador (pedido do usuario: "nao abre o dialogo com o NPC de entrada"; log do oficial: 4,5 min
+-- em "Entering Fantasy Palace"). Antes: link guardado mandado direto (sem dialogo; pode desconectar e o nosso servidor
+-- recusa sem o NPC falado) e o dialogo so a cada 15 s, em rodizio com o pacote WBOTI, que nao abre dialogo. Agora: sem
+-- dialogo aberto, a interacao do jogo pelo tipo do NPC (uiUserHelpInteractiveByClassId; a que abre, ver Follow v1.171) a
+-- cada WBOT_CAVE_ABRIR s (WBOTI a cada 4a); com o dialogo aberto, o link de entrada pelo tratador do clique no dialogo
+-- (o WBOT_QEvento tambem clica quando o dialogo chega). Log CAVE entry.
+WBOT_CAVE_ABRIR = 2
+WBOT_CAVE_CLIQUE_PERTO = 1.2   -- v2.37: em cima do NPC para o clique simulado
+function WBOT_CaveRunEntrar(agora, run, cena, ent)
+	local E = run.entrar
+	if E == nil then E = {n = 0, prox = 0, clique = 0}; run.entrar = E end
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local aberto = dlg and dlg:getVisible()
+	local link = WBOT_CaveLink(cena)
+	if aberto and agora >= E.clique then
+		E.clique = agora + 1.5
+		local ed = SAPI.GetChild(dlg, "edtdialogerTest")
+		local l = link or ("RequestIntoEctype?id=" .. cena)
+		if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
+			pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, l)
+			WBOT.caveTent = (WBOT.caveTent or 0) + 1
+			if WBOT_Log then pcall(WBOT_Log, "CAVE entry " .. cena .. ": click " .. l) end
+		end
+	elseif not aberto then
+		WBOT_NpcAbrirDialogo(agora, E, "entry " .. cena, ent[1], ent[2], ent[3], ent[4], ent[5])
+	end
+	WBOT_Estado(string.format("Entering %s: %s (try %d)", run.nome, aberto and "dialog open" or "talking to " .. tostring(ent[4]), E.n))
+end
+
+-- v2.37 (pedido do usuario: abrir o dialogo COM O BOT, por clique simulado ou pela interacao perto do NPC, sem mexer
+-- no NPC; o Func "talk;" posto no npc.csv do 003 na v2.28 foi desfeito): em rodizio, interacao pelo tipo / clique
+-- simulado em cima do NPC (anda ate a posicao dele e clica com o direito no centro da tela, como no White Parrot,
+-- v1.143; precisa do WBOT.bat aberto) / pacote do clique (WBOTI). v2.44: funcao comum da entrada e da saida da cave
+-- (E = estado {n, prox}; rotulo so para o log). Chamar so com o dialogo fechado.
+WBOT_NPC_PROX_TENTATIVAS = 3
+WBOT_NPC_VARRE = {{0, -50}, {35, -40}, {-35, -40}, {0, -90}, {55, -70}, {-55, -70}, {50, 0}, {-50, 0},
+	{0, -130}, {80, -110}, {-80, -110}, {0, 35}}
+
+function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
+	if agora < (E.prox or 0) then return end
+	E.prox = agora + WBOT_CAVE_ABRIR
+	E.n = (E.n or 0) + 1
+	local ids = WBOT_RotaObjs(tipo)
+	-- v2.69 (pedido do usuario): primeiro so a interacao por proximidade (WBOT_NPC_PROX_TENTATIVAS vezes); nao abriu =
+	-- vai ate a coordenada exata do NPC e clica (centro e em volta), alternando com o pacote do clique quando ha o id
+	local modo
+	if E.n <= WBOT_NPC_PROX_TENTATIVAS then
+		modo = 1
+	elseif ids[1] and math.mod(E.n, 2) == 0 then
+		modo = 0
+	else
+		modo = 2
+	end
+	if modo == 2 then
+		local _, mx, my = WBOT_Posicao()
+		local dd = mx and math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y)) or 99
+		if dd > WBOT_CAVE_CLIQUE_PERTO and (E.anda or 0) < 3 then
+			E.anda = (E.anda or 0) + 1
+			E.n, E.prox = E.n - 1, agora + 1.5      -- volta para o clique depois de chegar
+			pcall(WBOT_Andar, "cave:npc", cena, x, y)
+			if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: going on top of %s (%.1f away)", rotulo, tostring(nome), dd)) end
+		else
+			E.anda = 0
+			pcall(uiUserSetTarget, 0)
+			-- v2.68 (Skull Herald da BC num degrau atras do personagem: o clique no centro pega o proprio personagem):
+			-- alterna o centro com cliques direitos em volta, perto do centro (WBOT_NPC_VARRE)
+			E.clk = (E.clk or 0) + 1
+			local vs = WBOT_NPC_VARRE
+			local j = (E.clk - 1) - (table.getn(vs) + 1) * math.floor((E.clk - 1) / (table.getn(vs) + 1))
+			if j == 0 or vs == nil then
+				uiSendTestEvent("WBOTC")
+				if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: open try %d right click on %s (%.1f away)", rotulo, E.n, tostring(nome), dd)) end
+			else
+				local o = vs[j]
+				uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
+				uiSendTestEvent("WBOTK")
+				if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: open try %d right click on %s screen %+d,%+d", rotulo, E.n, tostring(nome), o[1], o[2])) end
+			end
+		end
+	elseif modo == 0 and ids[1] then
+		pcall(uiUserSetTarget, ids[1])
+		uiSendTestEvent("WBOTI" .. ids[1])
+		if WBOT_Log then pcall(WBOT_Log, "CAVE " .. rotulo .. ": open try " .. E.n .. " WBOTI" .. ids[1]) end
+	elseif uiUserHelpInteractiveByClassId then
+		pcall(uiUserHelpInteractiveByClassId, tipo)
+		if WBOT_Log then pcall(WBOT_Log, "CAVE " .. rotulo .. ": open try " .. E.n .. " talk " .. tostring(tipo)
+			.. " objs " .. table.getn(ids)) end
+	end
+end
+
+-- tick do cave run: true = cuidando (o tick para); false = caca ali (WBOT.ini = ponto)
+function WBOT_CaveRun(agora)
+	local run = WBOT.caveRun
+	local cena = run.cena
+	if WBOT_CaveVarSync() then WBOT.qRota = nil end   -- v2.15
+	local cc, cx, cy = WBOT_Posicao()
+	if cc == nil then return true end
+	if agora >= (run.desenho or 0) then
+		run.desenho = agora + 1
+		pcall(WBOT_CRDesenhar)
+	end
+	if cc == cena then
+		if agora >= (run.timeProx or 0) then   -- v2.49: com quem estou no time (para refazer depois do reset)
+			run.timeProx = agora + 1
+			run.time = WBOT_ResetTime()
+		end
+		if not run.dentro then
+			run.dentro, run.ini = true, {cc, cx, cy}
+			run.entrar = nil
+			WBOT.qCave, WBOT.qSair, WBOT.qSairN = nil, nil, 0
+			WBOT_IrFim()
+			if WBOT_Log then pcall(WBOT_Log, "CAVERUN inside " .. cena .. " (run " .. (run.voltas + 1) .. ")") end
+		end
+		local rota = WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cena]
+		if run.soEntra or rota == nil then   -- cave sem rota: caca a partir da entrada
+			WBOT.ini = run.ini
+			return false
+		end
+		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then
+			if WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
+			local ent = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
+			if ent and WBOT_QSairCave(agora, ent[4], ent[5], ent[6]) then
+				WBOT_Estado(string.format("Cave run %d: route done, leaving", run.voltas + 1))
+				return true
+			end
+			WBOT_Desligar("Cave run: route done (exit unknown)")
+			return true
+		end
+		WBOT.qSair = nil
+		return WBOT_QRotaCave(agora, cena, {nomes = {}})
+	end
+	-- fora da cave
+	if run.dentro then
+		run.dentro, run.ini = false, nil
+		run.voltas = run.voltas + 1
+		if WBOT.caveFim then WBOT.caveFim[cena] = nil end
+		WBOT.qRota, WBOT.qSair, WBOT.qSairN = nil, nil, 0
+		if WBOT_Log then pcall(WBOT_Log, "CAVERUN left " .. cena .. " (runs " .. run.voltas .. ")") end
+		WBOT.qSairE = nil   -- v2.49
+		if WBOT_ResetLigado() then   -- v2.49: reset antes de entrar de novo (tambem no modo full: o run repete)
+			WBOT_ResetComecar(agora, run.time)
+			run.esperaAte = agora + WBOT_CAVERUN_ESPERA
+			return true
+		end
+		if run.modo == "F" then
+			WBOT_Desligar(string.format("Cave done: %s", run.nome))
+			return true
+		end
+		run.esperaAte = agora + WBOT_CAVERUN_ESPERA
+	end
+	if agora < (run.esperaAte or 0) then
+		WBOT_IrFim()
+		WBOT_Estado(string.format("Cave run: %d done, entering again", run.voltas))
+		return true
+	end
+	if agora < (WBOT.hpCaiuAte or 0) then   -- apanhando no caminho: luta ali
+		WBOT_IrFim()
+		WBOT.ini = {cc, cx, cy}
+		return false
+	end
+	local e = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
+	if e == nil then
+		WBOT_Desligar("Cave run: entrance unknown")
+		return true
+	end
+	local ent = {e[4], e[5], e[6], e[3], e[2]}
+	if WBOT_QSairCave(agora, ent[1]) then return true end   -- esta em outra cave
+	WBOT.qCave = cena
+	local d = 99999
+	if cc == ent[1] then d = WBOT_QDist(ent) end
+	if d > WBOT_Q_PERTO_NPC then
+		local id = uiUserGetTargetInfo()
+		if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+		WBOT_QIr(agora, ent)
+		WBOT_Estado(string.format("Going to %s entrance (%s)", run.nome, d >= 99999 and "other map" or tostring(math.floor(d))))
+	else
+		WBOT_IrFim()
+		WBOT_CaveRunEntrar(agora, run, cena, ent)
+	end
+	return true
+end

@@ -1,0 +1,470 @@
+-- WBOT modulo 90_tick: Orquestrador: OnUpdate e WBOT_Tick.
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+function WBOT_Tick()
+	local agora = WBOT_Agora()
+	if agora < WBOT.proxTick then return end
+	WBOT.proxTick = agora + 0.25
+	-- v1.58: as pocoes de batalha valem tambem enquanto a fila de acoes (falar, links, quest) trabalha; antes o tick
+	-- parava aqui e, na cave com quest de falar, o personagem ficava sem pocao
+	local morto = uiUserIsDead() == true
+	if not morto then WBOT_Pocoes(agora) end
+	if WBOT_LogLigado() and agora >= (WBOT.proxLogInfo or 0) then
+		WBOT.proxLogInfo = agora + 2
+		local hp, maxhp = uiGetMyInfo("Hp")
+		local mp, maxmp = uiGetMyInfo("MpSp")
+		local c, x, y = WBOT_Posicao()
+		local tid, tnome, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+		WBOT_Log(string.format("INFO HP %s/%s MP %s/%s pos %s,%s,%s target %s %s hp %s%s%s", tostring(hp),
+			tostring(maxhp), tostring(mp), tostring(maxmp), tostring(c), tostring(x), tostring(y), tostring(tid),
+			tostring(tnome), tostring(thp), morto and " DEAD" or "", WBOT.descansando and " RESTING" or ""))
+	end
+	if WBOT_FilaOcupada() then return end
+	if WBOT.enc and WBOT.enc.rodando then  -- v1.43: encantando (Away 5 min): o bot espera terminar
+		WBOT_Estado("Enhancing talisman (bot paused)")
+		return
+	end
+	-- v1.186: a arma/assistente que o bot tirou para encantar volta ANTES de lutar (nao ataca sem arma)
+	if WBOT.enc and WBOT_EncFaltaArma and WBOT_EncFaltaArma() then
+		if agora >= (WBOT.enc.proxReeq or 0) then
+			WBOT.enc.proxReeq = agora + 2
+			pcall(WBOT_EncReequipar)
+		end
+		WBOT_Estado("Equipping the weapon back before fighting")
+		return
+	end
+	-- v1.81: encantar pedido (energia cheia / depois de morrer / depois de quest): fica parado para o encantamento sair;
+	-- apanhando ou morto, segue normal
+	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true then
+		WBOT_IrFim()
+		-- v2.91: um pedido de parar onde estou (o caminho pedido antes continuava e o encantamento nao saia)
+		if WBOT.enc.parouIni ~= WBOT.enc.forcarIni then
+			WBOT.enc.parouIni = WBOT.enc.forcarIni
+			local c0, x0, y0 = WBOT_Posicao()
+			if x0 then pcall(WBOT_Andar, "enc:parar", c0, x0, y0) end
+		end
+		WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")")
+		return
+	end
+
+	if uiUserIsDead() == true then
+		-- "Revive and keep trying" (modo Quest): revive no ponto de renascer (botao da janela de morte), descansa ali e
+		-- volta ao objetivo da quest
+		local reviver
+		if WBOT.modoQuest then reviver = WBOT_QReviverLigado() else reviver = WBOT_RevLigado() end
+		if reviver then
+			if not WBOT.qMorto and not WBOT.modoQuest then WBOT.iniCaca = WBOT.ini end   -- ponto do Start
+			WBOT.qMorto = true
+			if uiUserCanRevive() == true then
+				if agora >= (WBOT.qProxReviver or 0) then
+					WBOT.qProxReviver = agora + 3
+					WBOT_Fila(function() uiUserRevive() end)
+				end
+				WBOT_Estado("Dead - reviving")
+			else
+				local falta = uiGetCanReviveTimeLeft and uiGetCanReviveTimeLeft()
+				WBOT_Estado("Dead - revive in " .. tostring(falta or "?") .. " s")
+			end
+			return
+		end
+		WBOT_Desligar("Dead - stopped")
+		return
+	end
+	if WBOT.qMorto then             -- acabou de reviver
+		WBOT.qMorto = false
+		WBOT.qReviveu = agora + 2
+		if WBOT_GetCfg("WBotEncMorte") == "1" and WBOT_EncForcar then WBOT_EncForcar("after dying") end   -- v1.81
+		WBOT.qAtual, WBOT.qNoPonto, WBOT.qIndo, WBOT.qPos = nil, nil, nil, nil
+		WBOT.qEntregando, WBOT.qConcluir = nil, nil
+		WBOT.alvoId, WBOT.voltando = nil, false
+		WBOT_Fila(function() uiUserSetTarget(0) end)
+	end
+	if WBOT.qReviveu then
+		if agora < WBOT.qReviveu then
+			WBOT_Estado("Revived")
+			return
+		end
+		if not WBOT.qDescReviver then   -- descansa no lugar onde nasceu antes de voltar
+			local rc, rx, ry = WBOT_Posicao()
+			if rc then WBOT.ini = {rc, rx, ry} end
+			WBOT.descansando, WBOT.descansoInicial = false, true
+			WBOT.qDescReviver = true
+		end
+		WBOT_Pocoes(agora)
+		if WBOT_Descanso(agora, false, 0) then return end
+		WBOT.qReviveu, WBOT.qDescReviver = nil, nil
+		-- caca normal: volta ao ponto do Start (fora do raio = "Going back" pelo uiWorldMap_AutoWalk)
+		if not WBOT.modoQuest and WBOT.iniCaca then
+			WBOT.ini, WBOT.iniCaca = WBOT.iniCaca, nil
+			WBOT.voltando, WBOT.proxAndar = false, 0
+			WBOT_IrFim()
+		end
+	end
+
+	if agora >= (WBOT.conhecidosProx or 0) then   -- v1.106: itens que ja estao na bolsa/equipados
+		WBOT.conhecidosProx = agora + WBOT_CONHECIDOS_INTERVALO
+		pcall(WBOT_ConhecidosScan)
+	end
+	WBOT_Pocoes(agora)
+	if WBOT_Fay(agora) then return end
+	if WBOT.soFay then              -- "Start Fay only": sem caca, sem voltar ao ponto, sem loot
+		WBOT_Estado("Fay only: watching team")
+		return
+	end
+	-- v1.28: perdeu HP = esta sendo atacado (marca por WBOT_Q_ATACADO s; vale tambem para quem veio seguindo no caminho)
+	local hpAgora = uiGetMyInfo("Hp")
+	if hpAgora and WBOT.hpAntes and hpAgora < WBOT.hpAntes then
+		WBOT.atacadoAte = agora + WBOT_Q_ATACADO
+		WBOT.hpCaiuAte = agora + WBOT_Q_ATACADO   -- v1.147: so HP caindo (o atacadoAte tambem e ligado pelo Defend/Assist)
+		WBOT.ultLuta = agora                -- v1.84: apanhou = em batalha
+	end
+	WBOT.hpAntes = hpAgora
+	pcall(WBOT_Defender, agora)   -- v1.107: Defend team
+	do   -- v1.121: "Gather team here"
+		local ok, r = pcall(WBOT_Reunir, agora)
+		if ok and r then return end
+	end
+	if WBOT_ResetEspera(agora) then return end   -- v2.49: Reset cave
+	if not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
+		local ok, r = pcall(WBOT_Follow, agora)
+		if not ok then
+			WBOT_Estado("Error: " .. tostring(r))
+			return
+		end
+		if r then return end
+	end
+	-- "Start quests": anda ate o objetivo / entrega; ao chegar no objetivo, caca ali (WBOT.ini = ponto do objetivo)
+	-- v1.59: modo Quest sem alvo vivo e com HP/MP abaixo da % de descanso: descansa ALI antes de qualquer passo da
+	-- quest (andar pela rota da cave, ir falar com NPC, ir ao alvo). Antes, depois de cada briga o modo Quest ja pedia
+	-- o proximo caminho e o descanso nunca entrava (o personagem ia de mob em mob ate morrer).
+	if WBOT.modoQuest or WBOT.caveRun then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
+		local qid, _, _, _, _, _, _, _, qhp = uiUserGetTargetInfo()
+		local qvivo = qid ~= nil and qid ~= 0 and qhp ~= nil and qhp > 0
+		if not qvivo and WBOT_PrecisaDescanso(agora) then
+			local c, x, y = WBOT_Posicao()
+			if c and (not WBOT.descansando or WBOT.ini == nil or WBOT.ini[1] ~= c) then WBOT.ini = {c, x, y} end
+			WBOT_IrFim()
+			WBOT.semCaca = false
+		elseif WBOT.caveRun then
+			local ok, r = pcall(WBOT_CaveRun, agora)
+			if not ok then
+				WBOT_Estado("Error: " .. tostring(r))
+				return
+			end
+			if r then return end
+		elseif WBOT_Quest(agora) then
+			return
+		end
+	end
+	-- v1.161: Start normal (sem quest e sem cave escolhida na janela Caves) = bot normal, tambem dentro de cave com rota
+	-- desenhada: nao segue a rota (antes, v1.139, seguia). A rota so vale no modo Quest e no cave run.
+
+	local raio = WBOT_Num("ebRaio", 40)
+	-- v1.147: trava + range: a caca fica no circulo de raio = range em volta da posicao gravada quando a caixa "range"
+	-- foi marcada (passou dele = volta ao centro, inclusive depois de morrer)
+	local centroR = (agora >= (WBOT.followAte or 0)) and WBOT_RangeCentro()   -- v1.162: Follow manda
+	if centroR then
+		WBOT.ini = centroR
+		raio = WBOT_Num("ebTravaRange", 15)
+	end
+	local dist = WBOT_Distancia()
+	local id, nomeAlvo, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0
+
+	-- longe do ponto: larga o alvo e volta; v1.35: so caca de novo quando CHEGA ao ponto inicial (antes bastava a
+	-- metade do raio e ele voltava a atacar no meio do caminho)
+	-- v1.35: na volta fica atento a vida: as pocoes de batalha ja valem no caminho (WBOT_Pocoes acima) e, se estiver
+	-- perdendo HP (monstro seguindo), para e luta com quem bate; sem perder HP por WBOT_Q_ATACADO s e com o alvo morto,
+	-- pede o caminho de novo e continua voltando
+	-- v1.38: o alvo com que estava lutando morreu (HP 0 ou sumiu do alvo) -> marca a volta ao ponto (depois do loot)
+	if WBOT.alvoLuta then
+		if id == WBOT.alvoLuta and hp ~= nil and hp <= 0 then
+			WBOT.alvoLuta, WBOT.voltaAposMorte = nil, WBOT_VoltaMorteLigado()
+			WBOT.ultMorte = agora   -- v2.47: matou (o modo Quest conta como tentativa de drop)
+		elseif id == nil or id == 0 then
+			pcall(WBOT_BestMorte, WBOT.alvoLuta)   -- v2.54: o jogo desmarcou o alvo morto
+			WBOT.alvoLuta, WBOT.voltaAposMorte = nil, WBOT_VoltaMorteLigado()
+			WBOT.ultMorte = agora   -- v2.47: matou (o modo Quest conta como tentativa de drop)
+		elseif id ~= WBOT.alvoLuta then
+			WBOT.alvoLuta = nil                -- trocou de alvo (TAB) sem matar
+		end
+	end
+	local lutaNaVolta = false
+	-- v2.78: perseguindo um mob do objetivo para fora do raio: o ponto de caca vai para o grupo de spawns dele (antes
+	-- soltava o mob, voltava ao ponto e ia de novo, sem parar)
+	if dist > raio and not WBOT.voltando and vivo and WBOT.modoQuest and WBOT_QSegueMob(agora, nomeAlvo) then dist = WBOT_Distancia() end
+	if dist > raio or (WBOT.voltando and dist > WBOT_CHEGOU_VOLTA) then
+		if not WBOT.voltando then
+			WBOT.voltando = true
+			if vivo then pcall(uiUserSetTarget, 0) end
+		end
+		if agora < (WBOT.atacadoAte or 0) or (WBOT.voltaLuta and vivo) or (vivo and WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO)) then
+			lutaNaVolta = true
+			WBOT.voltaLuta = true
+			if WBOT_Desmontar(agora) then return end   -- v1.39: luta a pe
+		else
+			if WBOT.voltaLuta then         -- acabou a briga: caminho novo
+				WBOT.voltaLuta = false
+				WBOT_IrFim()
+			end
+			-- v2.74: sem caminho de volta depois de WBOT_VOLTA_FALHAS pedidos seguidos sem andar (inteiro, metade, um
+			-- quarto...) = caca onde esta (so na caca normal; quest, cave run e range tem o ponto deles)
+			local an = WBOT.anda
+			if an and (an.voltaFalhas or 0) >= WBOT_VOLTA_FALHAS and not WBOT.modoQuest and not WBOT.caveRun
+					and not centroR and dist < 99999 then
+				local pc, px, py = WBOT_Posicao()
+				if pc then
+					WBOT_Log(string.format("STATE No path back to the hunt point %d,%d from %d,%d: hunting here",
+						math.floor(WBOT.ini[2]), math.floor(WBOT.ini[3]), math.floor(px), math.floor(py)))
+					pcall(uiClientMsg, "WBOT: no path back to the hunt point, hunting here.")
+					WBOT.ini = {pc, px, py}
+					WBOT.voltando, WBOT.voltaLuta = false, false
+					WBOT_IrFim()
+					return
+				end
+			end
+			local st = WBOT_IrAoPonto(agora)
+			if dist >= 99999 then
+				WBOT_Estado("Going back (other map) - " .. st)
+			else
+				WBOT_Estado(string.format("Going back (%d) - %s", math.floor(dist), st))
+			end
+			return
+		end
+	end
+	if not lutaNaVolta then
+		if WBOT.voltando then WBOT_IrFim() end   -- chegou
+		WBOT.voltando, WBOT.voltaLuta = false, false
+		-- v1.39: no ponto desce da montaria antes de lutar. v2.23 (pedido do usuario): so desce com alvo vivo ou
+		-- apanhando; sem alvo procura montado ("Looking for target") e o caminho segue montado
+		if (vivo or agora < (WBOT.hpCaiuAte or 0)) and not (WBOT.descansando and dist > WBOT_PERTO_DO_PONTO)
+				and WBOT_Desmontar(agora) then return end
+
+		if WBOT_Loot(agora, id, hp) then return end
+		-- v1.38: matou e a caixa esta marcada: volta ao ponto do Start antes do proximo alvo
+		if WBOT.voltaAposMorte then
+			WBOT.voltaAposMorte = false
+			if dist > WBOT_CHEGOU_VOLTA and not WBOT.soFay then
+				WBOT.voltando = true
+				if vivo then pcall(uiUserSetTarget, 0) end
+				WBOT_IrFim()
+				WBOT_Estado(string.format("Kill done, back to start (%d)", math.floor(dist)))
+				return
+			end
+		end
+		if WBOT_Descanso(agora, vivo, dist) then return end
+
+		-- Fay sem teclas de skill: so cuida do time, nao caca
+		if WBOT_FayLigada() and WBOT_FaySemSkills() then
+			WBOT_Estado("Fay: watching team")
+			return
+		end
+	end
+
+	if not vivo then
+		if WBOT.modoQuest and WBOT.semCaca then    -- v1.49: CAVE com HP abaixo da %: nao puxa monstro
+			WBOT_Estado("Cave: waiting HP to attack")
+			return
+		end
+		if agora >= WBOT.proxAlvo then   -- v1.131: TAB primeiro (o mais perto); por tipo so se o TAB pegar outro
+			uiSendTestEvent("TargetNearestEnemy")
+			WBOT.proxAlvo = agora + 0.6
+		end
+		if WBOT.modoQuest and not lutaNaVolta and WBOT_QSemMob(agora) then return end   -- v2.78
+		if lutaNaVolta then
+			WBOT_Estado("Attacked while going back")
+		else
+			WBOT_Estado("Looking for target")
+		end
+		return
+	end
+	if lutaNaVolta then WBOT_Estado("Fighting while going back") end
+	-- v2.11: o objeto da coleta (Wooden Box, Fresh Wild Fruit...) nao e inimigo: solta e procura quem bate
+	if WBOT_AlvoEhObjetoColeta(agora, id, nomeAlvo) then
+		pcall(uiUserSetTarget, 0)
+		WBOT.alvoId, WBOT.alvoHp = nil, nil
+		if agora >= WBOT.proxAlvo then
+			WBOT.proxAlvo = agora + 0.6
+			uiSendTestEvent("TargetNearestEnemy")
+		end
+		WBOT_Estado("Looking for the attacker")
+		return
+	end
+
+	-- quest: alvo com outro nome -> TAB de novo (depois de muitos, aceita qualquer um por 60 s)
+	-- v1.28: chegou no ponto sendo atacado: luta primeiro com qualquer um (o TAB pega o mais perto, quem esta batendo);
+	-- o filtro do nome volta quando para de perder HP
+	-- v2.0: apanhando OU alvo com dono de prioridade >= acao (time, rota, duelo): os filtros abaixo nao soltam
+	local atacado = agora < (WBOT.atacadoAte or 0) or WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO)
+	-- v1.68: mob de alvo ja completo em todas as quests marcadas (ex.: "Kill Mobster 10/10"): pula, tambem no modo
+	-- "qualquer monstro"; so luta com ele se estiver apanhando
+	if WBOT.modoQuest and vivo and not atacado then
+		if agora >= (WBOT.qFeitosProx or 0) then
+			WBOT.qFeitosProx = agora + 2
+			pcall(WBOT_QFeitosCalc)
+		end
+		if WBOT_QNomeFeito(nomeAlvo) then
+			if WBOT_QAlvoPorTipo(agora) then return end   -- v1.118
+			-- v1.164: sem mob do alvo que falta a vista: ignora este, conta erro e vai ao spawn do que falta (antes o TAB
+			-- pegava sempre o mesmo mob completo e o bot ficava parado em "Skipping X (done)")
+			pcall(WBOT_QFeitoSemAlvo, agora, nomeAlvo)
+			return
+		end
+	end
+	-- v1.102: trava de mira: alvo vivo com outro nome e sem apanhar -> TAB de novo ate achar o travado
+	local travado = false
+	-- v1.132: no modo Quest a trava so vale se o mob travado for alvo da quest (senao a quest manda)
+	local travaQuest = WBOT.modoQuest and WBOT.qAlvoNome and not WBOT_QNomeExato(WBOT_TravaNome())
+	if agora < (WBOT.rotaCaveAte or 0) then   -- v1.140: na rota da cave a trava so vale para mob dela
+		local ccT = WBOT_Posicao()
+		if not WBOT_RotaNomeDaCave(ccT, WBOT_TravaNome()) then travaQuest = true end
+	end
+	if agora < (WBOT.followAte or 0) then travaQuest = true end   -- v1.162: no Follow o alvo e o do seguido
+	if vivo and WBOT_TravaLigada() and not travaQuest then
+		if nomeAlvo == WBOT_TravaNome() then
+			travado = true
+			if WBOT.travaIcone == nil then
+				local _, _, _, _, _, _, _, ic = uiUserGetTargetInfo()
+				if ic then WBOT.travaIcone = ic; pcall(WBOT_TravaDesenha) end
+			end
+		elseif not (agora < (WBOT.hpCaiuAte or 0)) then
+			-- v1.147: so um mob batendo de verdade (HP caindo) passa por cima da trava; antes o atacadoAte ligado pelo
+			-- Defend/Assist do time (e na volta depois de morrer) fazia o bot atacar qualquer um
+			pcall(uiUserSetTarget, 0)
+			if agora >= WBOT.proxAlvo then
+				WBOT.proxAlvo = agora + 0.6
+				uiSendTestEvent("TargetNearestEnemy")
+			end
+			WBOT_Estado("Locked: looking for " .. WBOT_TravaNome())
+			return
+		end
+	end
+	if atacado and WBOT.modoQuest and WBOT.qAlvoNome and vivo and not WBOT_QNomeOk(nomeAlvo) then
+		WBOT_Estado("Fighting attacker first")
+	end
+	if WBOT.modoQuest and WBOT.qAlvoNome and not atacado and not travado and not WBOT_QNomeOk(nomeAlvo) then
+		if WBOT_QAlvoPorTipo(agora) then return end   -- v1.118
+		if WBOT_QSemMob(agora) then return end        -- v2.78
+		if agora >= WBOT.proxAlvo then
+			WBOT.proxAlvo = agora + 0.6
+			if not WBOT_QErro(agora) then uiSendTestEvent("TargetNearestEnemy") end
+		end
+		if WBOT.qAlvoNome then
+			WBOT_Estado("Looking for " .. WBOT.qAlvoNome)
+			return
+		end
+	end
+
+	-- v1.67: alvo inalcancavel (atras de ladeira/parede: o TAB pega, mas o personagem nao chega). Sem tirar HP dele por
+	-- WBOT_ALVO_PRESO s (e sem apanhar): entra na lista de ignorados por WBOT_ALVO_IGNORA s, larga o alvo e da TAB; se o
+	-- TAB pegar de novo um ignorado (o mais perto costuma ser o mesmo), da TAB outra vez. Antes: 20 s e o TAB voltava
+	-- ao mesmo mob.
+	-- v1.94: alcance de ataque aprendido: distancia (uiUserGetTargetDistance) quando o HP do alvo cai
+	if id == WBOT.alvoId and WBOT.alvoHp and hp and hp < WBOT.alvoHp then WBOT_AlcanceAmostra() end
+	-- v1.94: na rota da cave so luta com quem esta praticamente corpo a corpo; longe (ou sem perder HP) = solta o alvo
+	-- e segue a rota (sem a lista de ignorados)
+	-- v1.183: o alvo do lider do time (Team: helping) nao e solto por estar longe (os membros alternavam a cada segundo)
+	local doLider = WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO)   -- v2.0: alvo do time/acao (arbitro)
+	if WBOT.modoQuest and vivo and hp and agora < (WBOT.rotaCaveAte or 0) and not atacado and not doLider and not WBOT_AlvoPerto(agora, id, hp) then
+		WBOT.rotaLonge = WBOT.rotaLonge or {}
+		WBOT.rotaLonge[id] = true
+		pcall(uiUserSetTarget, 0)
+		WBOT.alvoId, WBOT.alvoHp = nil, nil
+		WBOT_Estado("Target too far, following the route")
+		return
+	end
+	WBOT.ignorados = WBOT.ignorados or {}
+	if not atacado and not travado and (WBOT.ignorados[id] or 0) > agora then
+		if WBOT.modoQuest and WBOT_QSemMob(agora) then return end   -- v2.78
+		if agora >= WBOT.proxAlvo then
+			WBOT.proxAlvo = agora + 0.4
+			uiSendTestEvent("TargetNearestEnemy")
+		end
+		WBOT_Estado("Skipping unreachable target")
+		return
+	end
+	if id ~= WBOT.alvoId or hp ~= WBOT.alvoHp then
+		WBOT.alvoId, WBOT.alvoHp, WBOT.alvoDesde = id, hp, agora
+		local _, axN, ayN = WBOT_Posicao()
+		WBOT.alvoPos = {axN or 0, ayN or 0, agora}
+	elseif WBOT.modoQuest and WBOT_AlvoIndo(agora) then
+		WBOT.alvoDesde = agora      -- v2.78: ainda correndo ate o mob (longe) nao e "inalcancavel"
+	elseif not atacado and not travado and agora - WBOT.alvoDesde > WBOT_ALVO_PRESO then
+		WBOT.ignorados[id] = agora + WBOT_ALVO_IGNORA
+		if WBOT_Log then pcall(WBOT_Log, "TARGET unreachable, ignored: " .. tostring(id) .. " " .. tostring(nomeAlvo)) end
+		pcall(uiUserSetTarget, 0)
+		uiSendTestEvent("TargetNearestEnemy")
+		WBOT.proxAlvo = agora + 0.4
+		WBOT.alvoDesde = agora
+		WBOT_Estado("Target unreachable, next one")
+		return
+	end
+
+	if travado then WBOT_Range(agora) else WBOT.rangeDentro = false end   -- v1.104: dentro do range nao anda
+	WBOT.qOcioso = nil     -- v2.78
+	WBOT.ultimoAlvo = id   -- para o loot, se o jogo desmarcar o alvo quando ele morrer
+	WBOT.alvoLuta = id     -- v1.38: para saber quando ele morre
+	WBOT_Estado("Fighting")
+	WBOT_Atacar(agora)
+end
+
+function layWorld_wtWBotTick_OnUpdate(self, delta)
+	WBOT_InstalarChat()   -- o -interface (uiInterfaceEnsureSettings) pode ter recarregado o chat
+	if (WBOT.proxLogInst or 0) <= WBOT.relogio then   -- v1.58: embrulhos do log (so com o log ligado)
+		WBOT.proxLogInst = WBOT.relogio + 5
+		pcall(WBOT_LogInstalar)
+	end
+	-- oficial, depois de recarregar com -wbotr: o tick da carga anterior continua vivo; so conta o atual
+	if WBOT_TICK_OBJ and SAPI.Equal and not SAPI.Equal(self, WBOT_TICK_OBJ) then return end
+	if not self.WBotEventos then        -- eventos da bolsa para a extensao "Ext."
+		self.WBotEventos = true
+		self:RegisterScriptEventNotify("bag_item_added")
+		self:RegisterScriptEventNotify("bag_item_update")   -- v1.105: so log
+		self:RegisterScriptEventNotify("event_interactive_with_npc")   -- quests (WBOT_QEvento)
+		self:RegisterScriptEventNotify("event_show_task_dialog")
+		self:RegisterScriptEventNotify("event_update_task")
+	end
+	if not self.WBotEventosChat then      -- v1.126: marca propria (com -wbotr a WBotEventos ja estava ligada)
+		self.WBotEventosChat = true
+		self:RegisterScriptEventNotify("event_chat_received")   -- ordens do time pelo chat (v1.123)
+	end
+	-- relogio de tempo real somado pelo delta, em ms (os.clock e tempo de CPU)
+	if delta ~= nil then WBOT.relogio = WBOT.relogio + delta / 1000 end
+	WBOT_Arrastar_Tick()
+	WBOT_AutoSalvar()
+	if not self.WBotEventosEnc then         -- v1.42: eventos do encantamento
+		self.WBotEventosEnc = true
+		self:RegisterScriptEventNotify("CEV_ITEM_UPTATE_WEAPON_BEGIN")
+		self:RegisterScriptEventNotify("CEV_ITEM_UPTATE_WEAPON_END")
+	end
+	pcall(WBOT_EncTick)
+	pcall(WBOT_ActTick)   -- v1.130: botoes na aba Act (janela C)
+	pcall(WBOT_MapaInstalar)   -- v1.135: tecla M na cave
+	pcall(WBOT_DialogoInstalar)   -- v1.171: teleporte clicado vai para o arquivo do Follow
+	pcall(WBOT_MapaTick)  -- v1.134: mapa da cave
+	pcall(WBOT_SyncTick, WBOT.relogio)   -- v1.97: Sync characters (estado para o time)
+	pcall(WBOT_TimeTick, WBOT.relogio)   -- v1.157: papel no time e vocacao (WBOT.time)
+	pcall(WBOT_ResetTick, WBOT.relogio)   -- v2.49
+	pcall(WBOT_BestTick, WBOT.relogio)   -- v2.54 Bestiary
+	pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
+	-- v2.55: oficial: avisa o WBOT.bat (contador P do patch) que o Lua esta carregado; ele tira o desvio nativo do
+	-- chat (o client 6403 derrubava a conexao a cada mensagem com o chat desviado)
+	if WBOT_FORM_OBJ ~= nil and WBOT.relogio >= (WBOT.proxSinal or 0) then
+		WBOT.proxSinal = WBOT.relogio + 5
+		pcall(uiSendTestEvent, "WBOTP")
+	end
+	pcall(WBOT_FollowGravar, WBOT.relogio)   -- v1.162: meu alvo de luta (arquivo), para quem me segue
+	if WBOT.ligado then
+		WBOT_FilaTick()
+		WBOT_Tick()
+		pcall(WBOT_Vigia, WBOT.relogio)   -- v2.0: vigia de loop (03_alvo)
+	else
+		pcall(WBOT_Reunir, WBOT.relogio)   -- v1.148: "Gather team here" tambem com o bot parado
+		pcall(WBOT_LootParado, WBOT.relogio)   -- v2.71: "No Auto Loot" tambem com o bot parado
+		-- v2.72: itens que ja estao na bolsa/equipados tambem com o bot parado (a grade apaga com o bot parado)
+		if WBOT.relogio >= (WBOT.conhecidosProx or 0) then
+			WBOT.conhecidosProx = WBOT.relogio + WBOT_CONHECIDOS_INTERVALO
+			pcall(WBOT_ConhecidosScan)
+		end
+	end
+end

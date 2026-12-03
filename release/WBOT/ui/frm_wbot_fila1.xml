@@ -1,0 +1,17 @@
+<Widget Location="0,0,300,300" Name="wbWLogin" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
+<Label AlignCol="CENTER" Location="20,70,260,22" Name="lbWL" Show="true" Text="After queue: Auto (marked)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+<Button Inherit="PushButton" Location="18,236,50,22" Name="btWLa" Show="true" Text="Auto"><Scripts><OnLClick>WLOGIN_Modo("auto")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="70,236,50,22" Name="btWLe" Show="true" Text="Left"><Scripts><OnLClick>WLOGIN_Modo("esq")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="122,236,54,22" Name="btWLc" Show="true" Text="Center"><Scripts><OnLClick>WLOGIN_Modo("centro")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="178,236,50,22" Name="btWLd" Show="true" Text="Right"><Scripts><OnLClick>WLOGIN_Modo("dir")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="230,236,50,22" Name="btWLo" Show="true" Text="Off"><Scripts><OnLClick>WLOGIN_Modo("off")</OnLClick></Scripts></Button>
+<Scripts><OnUpdate>
+if self.wlGer == nil then
+WLOGIN_GER1 = (WLOGIN_GER1 or 0) + 1; self.wlGer = WLOGIN_GER1
+if not WLOGIN_Botoes then WLOGIN_DIR = "@DIR@"; pcall(dofile, "@LUA@") end
+end
+if self.wlGer ~= WLOGIN_GER1 then self:Hide(); return end
+uiSendTestEvent("WBOTQ")
+if WLOGIN_Botoes then pcall(WLOGIN_Botoes, self) end
+</OnUpdate></Scripts>
+</Widget>

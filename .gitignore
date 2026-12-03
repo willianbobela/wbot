@@ -1,0 +1,11 @@
+# arquivos de usuario gravados pelo WBOT na pasta ui/ do client
+wbot_*.cfg
+wbot_*.txt
+wbot_*.tmp
+wbot_*.bak
+# python embutido do zip, libs e saidas locais
+release/WBOT/python/
+wbot/_libs/
+wbot/previa/
+__pycache__/
+*.pyc

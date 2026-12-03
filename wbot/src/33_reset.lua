@@ -1,0 +1,280 @@
+-- WBOT modulo 33_reset: Reset cave (opcoes gerais da pagina Caves).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- ===== v2.49 (pedido do usuario): "Reset cave" entre uma volta e outra do cave run (o run repete, tambem no modo full) =====
+-- Sem time: espera WBOT_RESET_SOLO s FORA da cave. Com time: todos saem da cave, todos saem do time e, so quando todos
+-- estao fora das duas coisas, o lider convida de novo (na mesma ordem) e o run continua.
+-- Clients do mesmo PC, por arquivo:
+--   wbot_reset_<lider>.txt    = "seq id fase" (0 sair da cave, 1 sair do time, 2 convidando, 9 fim) + um nome por linha
+--   wbot_resetm_<membro>.txt  = "seq id semTime"
+-- O membro so obedece a quem e o capitao do time dele na hora do pedido, com a caixa marcada nele tambem, e so aceita o
+-- convite desse capitao (WBOTY<id do personagem>: o patch aceita um convite desse id e mais nenhum).
+WBOT_RESET_SOLO = 65          -- s fora da cave sem time (o jogo pede 60+)
+WBOT_RESET_PASSO = 0.5
+WBOT_RESET_SAIR = 3           -- s entre pedidos de sair do time
+WBOT_RESET_CONVITE = 4        -- s entre convites ao mesmo membro
+WBOT_RESET_AVISO = 20         -- s numa fase sem andar = diz no chat quem falta
+WBOT_RESET_MAX = 300          -- s no total: desiste (o lider para o bot: nao entra numa cave sem reset)
+WBOT_RESET_VELHO = 5
+WBOT_RESET_VISTO = {}
+
+function WBOT_ResetLigado()
+	return WBOT_GetCfg("WBotCaveReset") == "1"
+end
+
+function WBOT_ResetClique(self)
+	WBOT_SetCfg("WBotCaveReset", (self:getChecked() == true) and "1" or "0")
+end
+
+-- time agora: {nomes, tem, lider = nome (nil = eu), evid = id do lider (texto so com digitos)}
+function WBOT_ResetTime()
+	local T = {nomes = {}}
+	for i = 1, 4 do
+		local ok, evid, _, cap, _, _, _, nome = pcall(uiTeamGetMemberInfo, i)
+		if ok and nome ~= nil and tostring(nome) ~= "" then
+			table.insert(T.nomes, tostring(nome))
+			if cap == true or (type(cap) == "number" and cap ~= 0) then
+				T.lider = tostring(nome)
+				local _, _, n = string.find(tostring(evid), "^(%d+)$")
+				T.evid = n
+			end
+		end
+	end
+	T.tem = table.getn(T.nomes) > 0
+	return T
+end
+
+function WBOT_ResetTem(T, nome)
+	for _, n in ipairs(T.nomes) do if n == nome then return true end end
+	return false
+end
+
+function WBOT_ResetArq(tipo, nome)
+	return WBOT_CFG_DIR .. tipo .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+end
+
+function WBOT_ResetGravar(tipo, texto)
+	local me = WBOT_CfgNome()
+	if me == nil or io == nil or io.open == nil then return end
+	WBOT.resetSeq = (WBOT.resetSeq or math.floor(WBOT_Agora() * 10)) + 1
+	local ok, f = pcall(io.open, WBOT_ResetArq(tipo, me), "w")
+	if ok and f then
+		f:write(WBOT.resetSeq .. " " .. texto .. "\n")
+		f:close()
+	end
+end
+
+-- linhas do arquivo, so se ele mudou nos ultimos WBOT_RESET_VELHO s (a 1a leitura so registra: arquivo velho nao vale)
+function WBOT_ResetLer(agora, tipo, nome)
+	if io == nil or io.open == nil then return nil end
+	local arq = WBOT_ResetArq(tipo, nome)
+	local ok, f = pcall(io.open, arq, "r")
+	if not ok or f == nil then return nil end
+	local l = {}
+	while true do
+		local s = f:read("*l")
+		if s == nil then break end
+		table.insert(l, s)
+	end
+	f:close()
+	if l[1] == nil then return nil end
+	local v = WBOT_RESET_VISTO[arq]
+	if v == nil then
+		WBOT_RESET_VISTO[arq] = {l[1], -999}
+		return nil
+	end
+	if v[1] ~= l[1] then v[1], v[2] = l[1], agora end
+	if agora - v[2] > WBOT_RESET_VELHO then return nil end
+	return l
+end
+
+function WBOT_ResetLog(s)
+	if WBOT_Log then pcall(WBOT_Log, "CAVE reset: " .. s) end
+end
+
+function WBOT_ResetSairTime(agora, R)
+	if agora < (R.proxSair or 0) then return end
+	R.proxSair = agora + WBOT_RESET_SAIR
+	R.nSair = (R.nSair or 0) + 1
+	WBOT_ResetLog("leaving the team, try " .. R.nSair)
+	uiSendTestEvent("WBOTL")
+	if R.nSair == 4 then
+		uiClientMsg("WBOT: could not leave the team. Close and run the new WBOT.bat (it updates the client).", true)
+	end
+end
+
+-- estou fora de qualquer cave?
+function WBOT_ResetFora()
+	local c = WBOT_Posicao()
+	return c ~= nil and not WBOT_FollowEhCave(c)
+end
+
+-- comeca o reset (T = time que tinha DENTRO da cave)
+function WBOT_ResetComecar(agora, T)
+	T = T or {nomes = {}}
+	local R = {desde = agora, faseDesde = agora}
+	if not T.tem then
+		R.papel, R.ate = "solo", agora + WBOT_RESET_SOLO
+	elseif T.lider then
+		R.papel, R.lider, R.evid = "membro", T.lider, T.evid
+	else
+		R.papel, R.fase, R.nomes, R.conv = "lider", 0, T.nomes, {}
+		R.id = math.floor(agora * 10) + 1
+	end
+	WBOT.reset = R
+	WBOT_ResetLog("start as " .. R.papel .. (T.tem and (" with " .. table.concat(T.nomes, ", ")) or ""))
+end
+
+function WBOT_ResetFim(motivo)
+	local R = WBOT.reset
+	if R and R.armado then uiSendTestEvent("WBOTY0") end
+	if R and R.papel == "lider" then WBOT_ResetGravar("wbot_reset_", R.id .. " 9") end
+	if R then WBOT.resetFeito = R.id end
+	WBOT.reset = nil
+	WBOT_ResetLog("end: " .. motivo)
+end
+
+function WBOT_ResetFase(agora, R, f)
+	R.fase, R.faseDesde, R.avisou = f, agora, nil
+	WBOT_ResetLog("phase " .. f)
+end
+
+-- lider: um passo. true = terminou
+function WBOT_ResetLider(agora, R)
+	local T = WBOT_ResetTime()
+	local falta = {}
+	if R.fase == 0 then
+		for _, n in ipairs(R.nomes) do
+			local _, pos = WBOT_FollowLerLuta(agora, n)
+			if pos == nil or WBOT_FollowEhCave(pos[1]) then table.insert(falta, n) end
+		end
+		R.texto = "waiting to leave the cave: "
+		if table.getn(falta) == 0 then WBOT_ResetFase(agora, R, 1) end
+	elseif R.fase == 1 then
+		if T.tem then
+			WBOT_ResetSairTime(agora, R)
+			table.insert(falta, "my own team")
+		end
+		for _, n in ipairs(R.nomes) do
+			local l = WBOT_ResetLer(agora, "wbot_resetm_", n)
+			local _, _, id, st = string.find((l and l[1]) or "", "^%d+ (%d+) (%d)")
+			if not (tonumber(id) == R.id and st == "1") then table.insert(falta, n) end
+		end
+		R.texto = "waiting to leave the team: "
+		if table.getn(falta) == 0 then WBOT_ResetFase(agora, R, 2) end
+	else
+		for _, n in ipairs(R.nomes) do
+			if not WBOT_ResetTem(T, n) then table.insert(falta, n) end
+		end
+		if table.getn(falta) == 0 then
+			-- v2.66 (pedido do usuario): time refeito = Pick Mode "Free" (c2s_team_set_attrib atributo 1, valor 1)
+			WBOT_ResetLog("team rebuilt: pick mode Free")
+			pcall(uiSendTestEvent, "WBOTF1")
+			return true
+		end
+		-- um por vez, na mesma ordem (o Follow guarda a posicao no time)
+		local n = falta[1]
+		if agora >= (R.conv[n] or 0) then
+			R.conv[n] = agora + WBOT_RESET_CONVITE
+			WBOT_ResetLog("inviting " .. n)
+			pcall(uiTeamInviteByName, n)
+		end
+		R.texto = "inviting: "
+	end
+	WBOT_ResetGravar("wbot_reset_", R.id .. " " .. R.fase .. "\n" .. table.concat(R.nomes, "\n"))
+	R.falta = table.concat(falta, ", ")
+	return false
+end
+
+function WBOT_ResetArmar(agora, R)
+	if R.evid == nil or agora < (R.proxArma or 0) then return end
+	R.proxArma, R.armado = agora + 2, true
+	uiSendTestEvent("WBOTY" .. R.evid)
+end
+
+-- membro: um passo. true = terminou
+function WBOT_ResetMembro(agora, R)
+	local T = WBOT_ResetTime()
+	if T.tem and T.lider == R.lider and T.evid then R.evid = T.evid end
+	local l = WBOT_ResetLer(agora, "wbot_reset_", R.lider)
+	local _, _, id, fase = string.find((l and l[1]) or "", "^%d+ (%d+) (%d)")
+	id, fase = tonumber(id), tonumber(fase)
+	R.texto, R.falta = "waiting for the leader: ", R.lider
+	if id and R.id == nil and fase ~= 9 then
+		for i = 2, table.getn(l) do if l[i] == WBOT_CfgNome() then R.id = id end end
+	end
+	if id and R.id == id then
+		R.desde = agora
+		if fase == 9 then return true end
+		if T.tem and fase == 1 then
+			if WBOT_ResetFora() then WBOT_ResetSairTime(agora, R) end
+		elseif T.tem and fase == 2 then
+			if T.lider == R.lider then return true end
+		elseif not T.tem then
+			if R.evid == nil then R.texto = "accept the invite by hand from: " end
+			WBOT_ResetArmar(agora, R)
+		end
+	end
+	WBOT_ResetGravar("wbot_resetm_", (R.id or 0) .. " " .. ((not T.tem and WBOT_ResetFora()) and 1 or 0))
+	return false
+end
+
+-- membro que nao esta num cave run (Follow ou bot parado): ve o pedido do capitao do time dele
+function WBOT_ResetVigiar(agora)
+	if WBOT.reset or not WBOT_ResetLigado() or agora < (WBOT.resetVigia or 0) then return end
+	WBOT.resetVigia = agora + WBOT_RESET_PASSO
+	local T = WBOT_ResetTime()
+	if not T.tem or T.lider == nil then return end
+	local l = WBOT_ResetLer(agora, "wbot_reset_", T.lider)
+	local _, _, id, fase = string.find((l and l[1]) or "", "^%d+ (%d+) (%d)")
+	if id == nil or tonumber(id) == WBOT.resetFeito or (fase ~= "0" and fase ~= "1") then return end
+	for i = 2, table.getn(l) do
+		if l[i] == WBOT_CfgNome() then
+			WBOT_ResetComecar(agora, T)
+			return
+		end
+	end
+end
+
+-- no OnUpdate (o membro responde mesmo com o bot parado, se a caixa esta marcada nele)
+function WBOT_ResetTick(agora)
+	WBOT_ResetVigiar(agora)
+	local R = WBOT.reset
+	if R == nil or agora < (R.prox or 0) then return end
+	R.prox = agora + WBOT_RESET_PASSO
+	if (R.papel ~= "membro" and not WBOT.ligado) or not WBOT_ResetLigado() then
+		WBOT_ResetFim("stopped by the player")
+		return
+	end
+	if R.papel == "solo" then
+		if not WBOT_ResetFora() then R.ate = agora + WBOT_RESET_SOLO end   -- entrou de novo: conta do zero
+		R.texto, R.falta = "outside the cave, ", math.max(0, math.ceil(R.ate - agora)) .. " s"
+		if agora >= R.ate then WBOT_ResetFim("solo wait done") end
+		return
+	end
+	local fim
+	if R.papel == "lider" then fim = WBOT_ResetLider(agora, R) else fim = WBOT_ResetMembro(agora, R) end
+	if fim then
+		WBOT_ResetFim("team is back")
+		return
+	end
+	if R.papel == "lider" and agora - R.faseDesde > WBOT_RESET_AVISO and not R.avisou then
+		R.avisou = true
+		uiClientMsg("WBOT: Reset cave " .. R.texto .. R.falta .. " (Reset cave must be checked there too, same PC)", true)
+	end
+	if agora - R.desde > WBOT_RESET_MAX then
+		local s = "Reset cave stopped, " .. R.texto .. tostring(R.falta)
+		WBOT_ResetFim(s)
+		uiClientMsg("WBOT: " .. s, true)
+		if WBOT.ligado and WBOT.caveRun then WBOT_Desligar(s) end
+	end
+end
+
+-- no tick do bot: true = espera parado. Dentro da cave o membro continua saindo (Follow / cave run); apanhando, luta
+function WBOT_ResetEspera(agora)
+	local R = WBOT.reset
+	if R == nil or not WBOT_ResetFora() or agora < (WBOT.hpCaiuAte or 0) then return false end
+	WBOT_IrFim()
+	WBOT_Estado("Reset cave: " .. (R.texto or "") .. tostring(R.falta or ""))
+	return true
+end

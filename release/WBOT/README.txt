@@ -1,0 +1,1586 @@
+WBOT - built-in auto-hunt for Talisman Online clients (v2.99, work in progress)
+===========================================================================
+
+Requirements
+------------
+- One of these client.exe builds (wbot_client.py checks the bytes and does nothing on any other client):
+    * Nimbus client.exe (2020, UPX packed, plain-text ui/*.lua and ui/*.xml) - tested.
+    * Official client.exe 13,127,680 bytes (2026-10-27, compiled UI .dat files) - window tested in game.
+    * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
+- Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
+  Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.99
+- Quests: quests in Darkness Valley are now ignored (like Golden Peak and Flowers Mountain).
+
+Changes in v2.98
+- Quests: the bot now knows where monsters that spawn in random areas appear (e.g. Aberrance Bamboo Snake) and moves between those spots.
+- Enhance: after unequipping, the item is found again in the bag (no more "item not found").
+
+Changes in v2.97
+- Follow: inside a cave, followers now walk the cave route to the exit NPC (they got stuck on rocks before).
+
+Changes in v2.96
+- Team tab, Follow: new "Sync Sit Down (X)". When the followed character sits, followers sit too and do not attack; they stand up with him. Run the new WBOT.bat.
+
+Changes in v2.95
+- Quests: the bot now finds NPCs that stand away from their map point (e.g. Wounded Panda) and talks to them.
+
+Changes in v2.94
+- Team > Follow: new "Take leader's quests, deliver when he delivers" (only with Follow on; the leader needs WBOT loaded).
+
+Changes in v2.93
+- Team quests: the leader waits for slow members while they are coming closer, and until everyone has delivered the quest he delivered; members deliver before taking the next quest.
+- Enhance: an item that is not found no longer stops the bot every 2 minutes.
+
+Changes in v2.92
+- Quests of Flowers Mountain (whole map) and of the Charm Shop NPC are now ignored.
+
+Changes in v2.91
+- Enhance when energy is full: no longer waits for minutes (mouse movement doesn't count while the bot waits to enhance).
+- Team quests: members only deliver a quest together with the leader.
+- Quests: a boss quest with no progress for 3 minutes (too many players on the boss) is set aside for 5 minutes.
+
+Changes in v2.90
+- Bestiary: NPCs you can't attack (merchants, quest NPCs, guards) no longer show up; the ones already recorded are removed.
+
+Changes in v2.89
+- Quest route: at the NPC it now takes the chain quest that leads to the next NPC, even if its type is unchecked, so it doesn't walk the same way twice.
+- Quest route: extra quests are only taken from NPCs right next to you, and the trip to a far NPC no longer times out on arrival.
+
+Changes in v2.88
+- Team quests: members only take the leader's quests (no extra quests from the route batch, the same NPC or "Next quests after delivery").
+
+Changes in v2.87
+- Team quests: members far from the leader now take the same teleport stations (Transport Fay etc.) to catch up instead of walking.
+
+Changes in v2.86
+- Team quests: the leader now waits until every member has finished the quest objective before delivering or moving on; a member who still needs it does it on their own meanwhile.
+
+Changes in v2.85
+- Team: members following the leader no longer go back and forth (a half-written team file made them think the leader had stopped).
+
+Changes in v2.84
+- Quest route: at the quest NPC, it first takes the other quests that NPC offers that are one-time or daily (never reputation or endlessly repeatable ones), then the chosen quest.
+
+Changes in v2.83
+- Team quests: a quest someone accepted outside the bot (not checked in the Quest tab) no longer makes the whole team ignore it. Only unchecking it by clicking in the Quest tab does.
+
+Changes in v2.82
+- Quest route: "same map" now means the map area of the M window (Green Scarp, Sky Village...), not the whole continent. It takes quests in your current area first, and only goes to another area when there are none left.
+
+Changes in v2.81
+- Quest route: takes the extra quests only from the same map (giver, targets and turn-in all on your current map). If there are none, it takes the best quest anywhere, as before.
+
+Changes in v2.80
+- Quest route: takes up to 4 quests at once when their NPCs and targets are close, then does them all.
+
+Changes in v2.79
+- Quests in Golden Peak Mountain are ignored (quest route, "Take next quests" and checked quests).
+
+Changes in v2.78
+- Quests (dailies too): when no quest monster is left nearby, the bot moves to the other places where it spawns instead of waiting or giving up.
+- Travel: skips teleport NPCs that are not in the game (Panda in Sky Village) and stops wasting time on them.
+
+Changes in v2.77
+- Official client: auto enter after the login queue. Mark "Auto enter after login queue" on your main character, or choose Auto / Left / Center / Right / Off inside the queue box. Keep the new WBOT.bat open.
+- Optional: "then open WBOT and Start" (off by default).
+
+Changes in v2.76
+- Bestiary: players (you and your team) are never counted; old player entries are removed from the file.
+- Bestiary: kills inside a cave always count for the cave's area.
+
+Changes in v2.75
+- Bestiary: fixed data loss when several clients save at the same time (safe save + backup file).
+- Bestiary: players are no longer counted as mobs.
+
+Changes in v2.74
+- No path back to the hunt point (e.g. Floating Ice Area): the bot tries shorter steps and then hunts where it is, instead of retrying the same path forever.
+
+Changes in v2.73
+- "No Auto Loot" is now the main switch at the top of the Loot tab: off = the Never pick grid and Keep table do nothing.
+
+Changes in v2.72
+- Never pick grid and Keep table now work with the bot stopped too (items you already had, and items from shop/bank/trade/mail/quest, are never deleted).
+- "No Auto Loot" moved into the Loot tab, below the Keep table.
+
+Changes in v2.71
+- "No Auto Loot" works just by checking it: with the bot stopped, the body of every target you kill is opened and looted (Never pick grid items stay on the ground).
+- "No Auto Loot" moved to the top of the right column, in its own box.
+
+Changes in v2.70
+- Quest mode in a team: members take all the leader's quests and the leader waits until they have them.
+
+Changes in v2.69
+- Cave entrance/exit NPC: first tries to talk by proximity; if that fails, walks onto the NPC and right-clicks.
+
+Changes in v2.68
+- Cave entrance/exit NPC: the right click now also tries spots around the character (the NPC may stand behind you).
+
+Changes in v2.67
+- Cave route in a team: starts only when everyone is inside; the leader goes first and the others follow 4 s later. Same after each teleport (e.g. Secret Cemetery).
+
+Changes in v2.66
+- Reset cave: after the team is rebuilt, the leader sets Pick Mode to Free.
+
+Changes in v2.65
+- Cave teleport: the bot no longer fights or loots at the teleport NPC; it clicks right away.
+- After a teleport, waiting for the team no longer walks back to the teleport spot.
+
+Changes in v2.64
+- Fix: v2.63 shipped a broken WBOT.bat helper. Use this version.
+
+Changes in v2.63
+- Reset cave: Nimbus clients get the new team-leave patch (old WBOT helpers are closed automatically).
+- At the cave teleport NPC the bot no longer fights; it goes straight in.
+
+Changes in v2.62
+- Speed run: at the teleport it does not fight, even when attacked.
+- Reset cave: leaving the team now works (same channel as the menu). Close WBOT.bat and open the new one; reopen Nimbus clients.
+- Real cause of the chat disconnect on the official client fixed.
+
+Changes in v2.61
+- Speed run in a team: each character goes to the boss as if alone; the team only waits after a teleport and before attacking the boss.
+
+Changes in v2.60
+- Bestiary: each mob goes to the area where it spawns (old kills too); an area only shows after your character has been there.
+
+Changes in v2.59
+- Bestiary: list grouped by area (reborn areas); click an area to see its mobs, "< Areas" goes back. Old kills are under "Unknown area".
+
+Changes in v2.58
+- Bestiary: money box now shows the average; drop list scrolls (^ / v) to see all drops.
+
+Changes in v2.57
+- Fix: v2.55/v2.56 shipped the old wbot_client.py (chat disconnect fix and -wbotr missing). Close WBOT.bat and open the new one.
+
+Changes in v2.56
+- Fix: the Bestiary page stayed on screen when the window was minimized.
+
+Changes in v2.55
+- The bot pauses while you type in the chat and for 3 seconds after sending (fix for disconnects on the official server).
+
+Changes in v2.55
+- Fix: official client disconnected on every chat message. WBOT.bat now removes its chat hook as soon as WBOT is loaded (open the new WBOT.bat).
+
+Changes in v2.54
+- New "Bestiary" button (below Camera): list of the mobs and bosses you killed, with portrait and name. Click one to see the drops seen from it, the money per kill (gold/silver/copper box), level, life, stamina, damage type, weakness and immunities.
+- Drops and money are recorded when the bot opens the body (turn on "No Auto Loot"). The bestiary is shared by all characters on the PC.
+
+Changes in v2.53
+- Quests: the bot uses teleport stations to get closer to the quest spot, and the Stone City Return Charm / Guild Token (keys in Team > Follow) when going through Stone City is faster.
+
+Changes in v2.52
+- Team: members now loot the bodies of the mobs they help kill (before only the leader picked up quest items).
+
+Changes in v2.51
+- Cave exit: the bot walks onto the exit NPC and opens its dialog (it stopped 6 away).
+- Cave teleports (Altar Stone, Skull Herald...): goes straight in without killing the mobs around (fights only if attacked).
+
+Changes in v2.50
+
+
+Changes in v2.49
+- Caves tab: new "Cave options" section with "Reset cave". Without a team it waits 65 s outside the cave; with a team everyone leaves the cave and the team, then the leader invites them again and the run repeats. Check it on every character (same PC) and run the new WBOT.bat.
+- Quest mode: "Mystic Key" now goes to the Bewitcher Cave, and cave entrances open the NPC dialog like the Caves tab does.
+- NPCs surrounded by players: the bot talks to the NPC by its id instead of relying only on the screen click.
+
+Changes in v2.48
+- Bewitcher Cave: new cave run "Last only (Blaze Skull Marshal)" (goes straight to the last boss through the Altar Stone teleport). The full cave route comes later.
+
+Changes in v2.47
+- Quests with a random item drop: the bot keeps hunting at the spot while it is killing the right mobs (gives up only after 15 min with no progress, instead of 4 min).
+
+Changes in v2.46
+- New command -wcam: free camera like on Nimbus (mouse scroll zooms out without limit, no vertical angle lock). Type it again to switch back. Run the new WBOT.bat first.
+
+Changes in v2.45
+- Cave route: a boss or "do not pull" mob behind a wall no longer holds the hunting spot (the bot moves on).
+
+Changes in v2.44
+- Cave exit: the bot now opens the exit NPC dialog the same way as the entrance (walks on top of the NPC and right-clicks), e.g. the Skull Herald at the end of the Fantasy Palace.
+
+Changes in v2.43
+- Cave routes: a target behind a wall that the bot cannot reach no longer keeps it stuck at a hunt point (Fantasy Palace speed run, Inner Hall): it is skipped and the route goes on to the boss.
+
+Changes in v2.42
+- Caves tab, Fantasy Palace: choose which bosses to do (Virulent Spider = 1st route, Ice Banshee = 2nd; Fire Boar / Evil Blade also check Virulent and Ice). The cave run only runs the chosen parts.
+
+Changes in v2.41
+- Cave gates: the bot no longer walks or clicks again while the gate is opening (the route does not "re-path" at the gate point, clicks are spaced 2.5 s), and it recognizes the selected gate even with 0 HP (Prison Gate).
+
+Changes in v2.40
+- Cave gates: if the click breaks the gate without selecting it (Nimbus client), the bot now checks the way every few clicks (waits for the gate to break and walks to the next route point) and goes on as soon as it can pass.
+
+Changes in v2.39
+- Cave gates: when the gate cannot be found by TAB (Ice Gate in the Nimbus client), the bot right-clicks around the character (in front first) until it selects the gate, then waits for it to break. Needs the click helper (WBOT.bat / launcher).
+
+Changes in v2.38
+- Cave gates (Ice Gate / Prison Gate, Fantasy Palace): the bot finds the gate (also with TAB), clicks it, waits standing still (no attacking) for it to break and only then goes on. If attacked it fights first and tries again.
+
+Changes in v2.37
+- Cave run entrance: the bot now also opens the entrance NPC dialog by standing on the NPC and right-clicking it (needs WBOT.bat open), alternating with the near-NPC interaction and the click packet. The Skull Herald change made in v2.28 (Nimbus client npc.csv) was undone.
+
+Changes in v2.36
+- Follow: the Return Charm / Guild Token now has time to be used: the bot dismounts, stops and waits to be standing still, presses the key and then does nothing (no walking, no potions) until the teleport. If the character moved during the use, it waits and tries again.
+
+Changes in v2.35
+- Follow: the Stone City Return Charm / Guild Token is used whenever going through Stone City is the shorter way to the followed player (him in Stone City, or in Moon Dragon Village / Jade City and you far from Stone City). The bot dismounts first (the item does not work mounted), and mounts again after arriving. Not used in combat; the Charm does not work inside caves.
+
+Changes in v2.34
+- New chat command -interface2: everything -interface does, plus Lower Right Shortcut 10/11/12 = F8 / F9 / W (second slot empty). Any other action using the same key loses it.
+
+Changes in v2.33
+- Follow in caves: when the followed player is far inside a cave, the follower walks along the cave route point by point (no more going back and forth).
+- Team > Follow: new options "Stone City: Return Charm key" and "Stone City: Guild Token key". When the followed player goes to Stone City and you are far away, the bot uses the Return Charm (then the Guild Token if the charm did not teleport) with the hotkey you set.
+
+Changes in v2.32
+- Caves with a team: anyone (leader or member) stops the route and helps a teammate in combat nearby (attacks the same target; goes back along the route if the teammate is fighting behind).
+- Caves with a team: if you are attacked on a pass-through point, you fight there instead of walking on.
+
+Changes in v2.31
+- Devil Realm: the bot waits while the Teleport Pillar flies the character to the next platform, then continues the route.
+
+Changes in v2.30
+- New cave route: Devil Realm (Caves tab, "Full cave"): from the entrance through all bosses (Wind Swordfish, Howling Wind Beast, Wind Turnip, Dew Flower Demon, Flower Aroma, Sha Xinyi, Wind Evil, Water Evil, Ding Yin) to the Cinnabar Asura, using the Wuhua Guides and Teleport Pillars on the way.
+- Cave transports can choose which dialog link to click (the second Teleport Pillar takes you to the platform ahead).
+
+Changes in v2.29
+- Official client ver.6403 (new protected client.exe) supported: run the new WBOT.bat and type -wbot.
+
+Changes in v2.28
+- Fantasy Palace: Ice Gate and Prison Gate are now opened by right-clicking them on foot (the bot dismounts, clicks until the gate opens, then goes on).
+- Cave routes: after killing the mobs the bot mounts before walking to the next point.
+- Cave run entrance: the bot opens the entrance NPC dialog (talk) and clicks the entry link inside the dialog, like a player.
+
+Changes in v2.27
+- New option "Wait for team members" (main column, checked by default). Unchecked, the leader no longer waits for the team at cave route points/actions or in team Quest mode; members still follow and help the leader.
+
+Changes in v2.26
+- Caves tab: Fantasy Palace "Speed run (QG)" renamed to "Speed run (Only Bosses)".
+
+Changes in v2.25
+- Fixed: in a cave route the leader waited up to 40 s at every point for team members who had WBOT loaded but were not running the route (looked like "Looking for target" for a long time and the transport NPC not opening). Now it only waits for members running the same cave route.
+- Transport NPCs in cave routes: the bot no longer dismounts to talk.
+
+Changes in v2.24
+- New: Fantasy Palace "Speed run (QG)" in the Caves tab. Same route as QG, but the bot stops only at the last hunting point before each boss (kills the mobs around, then the boss); everywhere else it just passes. After leaving it enters again.
+
+Changes in v2.23
+- Mount: the bot only dismounts when it has a live target or is being attacked; without a target it keeps looking while mounted.
+- Mount: every path uses the mount (mount key set), now also inside cave routes; right after a fight it walks and mounts on the way.
+
+Changes in v2.22
+- Fixed: Lua error "attempt to compare number with nil" when the cave run talked to the cave entrance NPC (Fantasy Palace).
+
+Changes in v2.21
+- Caves tab: "Only with route" checkbox shows only the caves with a route (Bamboo Valley, Snake Cave, Happiness Hall, Laurel Wonderland, Fantasy Palace).
+- Fantasy Palace, Chill Wind Cave and Purple Cloud Palace now appear in the cave list (entrance NPC found).
+
+Changes in v2.20
+- New route: Whorl Mountain Fantasy Palace, "QG (Normal cave)" (Caves tab). Poison area -> Virulent Spider -> Skull Herald teleport back to the entrance -> ice area -> Ice Banshee -> teleport -> Prison Gate -> Fire Boar -> palace -> Evil Blade -> teleport -> exit.
+- Cave run: before leaving a cave the bot rests until HP (and MP, with a rest potion key) reaches "Back to fight %" (max 90 s); if attacked it fights first.
+
+Changes in v2.19
+- Ground-object quests (boxes, grass piles, fruits...) are no longer done: the quest route skips them and the bot skips them even when checked.
+
+Changes in v2.18
+- Ground objects: after 2 right-clicks on the character, the bot right-clicks around it (8 directions at ~50 px and ~100 px), so it also picks an object standing next to the character.
+- Open the new WBOT.bat (its click helper does the clicks around the character).
+- The "50 failures" limit now counts spots, not clicks.
+
+Changes in v2.17
+- Ground-object quests: the bot dismounts and waits 1 s on foot before every click, and walks on foot between nearby spots.
+- Every spot where an item was picked is saved (wbot_coleta_pontos.txt) and visited first next time.
+- 50 clicks without picking anything = the quest is unchecked and the bot moves on to the next one.
+
+Changes in v2.16
+- Ground-object quests (boxes, grass piles, fruits...) went back to the Lost Book method that worked:
+  walk to each spawn spot, step onto it, dismount, right-click, "Pick up all", next spot.
+
+Changes in v2.15
+- Caves tab: Happiness Hall has a second mode, "QG (Normal cave)": full cave through Monk Mao Tai,
+  Fa-Yuan, Callet Head Young, Green Robe Master and the last, Buddhist Monk Purple Moon, then exits.
+- On that route the bot never pulls Zaton (next to Callet Head Young) with TAB; it only fights him if he attacks.
+
+Changes in v2.14
+- Ground objects with a fixed spawn (most of them, now read from all spawn files): the bot walks
+  straight to each spawn spot, stands on it and clicks; empty spots are skipped right away.
+
+Changes in v2.13
+- Ground objects with only one known spot (spawned by scripts or at random places): the bot also
+  searches rings around that spot until it sees one, then finds its exact position.
+
+Changes in v2.12
+- Ground objects: the bot now finds the object's exact position (5 distance measurements) and steps
+  right on top of it before clicking; if it is still off, it measures again from there.
+
+Changes in v2.11
+- Ground object quests: when attacked while picking, the bot drops the object target, fights the
+  attacker and then goes back to picking.
+
+Changes in v2.10
+- Ground objects that spawn at random spots (e.g. Fresh Wild Fruit): the bot searches the spawn area,
+  finds the real position of the nearest object from the target distance and walks onto it before
+  clicking. A picked object is detected and the bot moves on to the next one.
+
+Changes in v2.9
+- Quest items picked from objects on the ground (Lost Book chest style): the bot now steps onto the
+  object, on foot, and alternates a direct click packet and a right click; it no longer clicks from a
+  few steps away. A few more quests of this kind are recognized.
+
+Changes in v2.8
+- Loot tab: "Arrange" button at the top right of the "Never pick" grid packs the items to the
+  start of the grid, keeping their order.
+
+Changes in v2.7
+- Loot tab: the "Keep" table now has Weapon and Assistant talisman rows (W G B Gd). They start
+  checked (kept); uncheck a color to delete it when it drops.
+
+Changes in v2.6
+- Loot tab: the "Never pick" grid now has 60 slots (10 rows); the items already set stay where
+  they were.
+
+Changes in v2.5
+- Quest tab: removed the dark box and the stray "Minimize" button that covered the quest list.
+
+Changes in v2.4
+- Title bar: "WBOT" next to the minimize/close buttons on the right, and no dark strip behind it
+  when the window is minimized (like the Quest Trace).
+
+Changes in v2.3
+- New window in the Shop layout: tabs on the left (Quest, Team, Loot, Fay, Caves, Target,
+  Enhance), the tab's page in the middle and the bot's base settings on the right; minimize keeps
+  the status in the title.
+- Caves tab: one card for every cave in the game (two columns, PgUp/PgDown); pick a cave to see its
+  level, entrance, route and the cave-run modes the bot can do there.
+
+Changes in v2.2
+- Team members and Follow no longer resend the destination every second (each resend made the
+  game re-plan the path and the character stood still far from the leader): they only ask again
+  when the leader moved a good distance, when they arrived, or when they got stuck.
+
+Changes in v2.1
+- Team quest mode: a member's own pending trip to an NPC no longer blocks taking the leader's
+  quest; when a member does not take the leader's quest, the reason is written in
+  wbot_follow_<name>.txt ("QUEST team: ...").
+
+Changes in v2.0
+- Code reorganized into modules with automatic checks and a test simulator: a version is only
+  released when every check and test passes.
+- Team quest mode: members no longer flip between "helping the leader" and "fighting attackers"
+  (the loop is gone), a member that gets hit far from the leader goes back to him instead of hunting
+  alone, and members wait with the leader when he finishes.
+- One owner for the target (team orders win over quest/lock filters) and a loop guard: if the bot
+  flips between two states too often it writes "LOOP" in wbot_follow_<name>.txt and backs off.
+
+Changes in v1.190
+- Team quest mode: members no longer skip mobs whose objective they already finished (the leader
+  still needs them); this fixes the follow loop.
+
+Changes in v1.189
+- Team quest mode: members mount like the leader (or when far) with the Mount / key, so they
+  no longer stay behind on foot.
+
+Changes in v1.188
+- Team: a healer selecting an ally is no longer shared as the fight target; followers and
+  team members never attack a team member.
+
+Changes in v1.187
+- Quest route and "Take next quests" skip exchange quests (items you cannot get on the way, ex. 50 Illustration
+  for a pet at the Mount Admin) and quests without XP. The route keeps quests with XP and reachable items.
+
+Changes in v1.186
+- Enhance: dismounts first (the game only enhances on foot; uses the Mount / key). If the game does not start
+  the enhancement after 2 tries, or it never ends (90 s), the bot gives up and equips the item again.
+- The bot never goes back to fighting without the weapon/assistant it took off to enhance: it equips it first.
+
+Changes in v1.185
+- Team in quest mode (automatic in a team with WBOT): the team leader (captain) does the quest route; the members
+  take the same quest when they can, otherwise they follow the leader and help him, so everybody ends up with
+  the same quests. The leader waits for whoever is far (up to 40 s, like in caves).
+- A quest that anyone of the team accepted but left unchecked in the Quest panel is ignored by everybody.
+
+Changes in v1.184
+- Cave route: the TAB no longer pulls the route bosses (ex.: Soul of Snake Demon) on the hunting points before
+  their step; the team attacks the boss only at the boss step (or if the boss attacks first).
+
+Changes in v1.183
+- Team in caves: members no longer switch every second between helping the leader and "Target too far": the
+  leader's target is kept.
+
+Changes in v1.182
+- Team in caves: the route point was not shared (members did not know where the leader was, the fairy went
+  ahead alone). Fixed. A character that moved far ahead of its route point (fighting/following the team) goes
+  on from where it is instead of walking all the way back.
+
+Changes in v1.181
+- Team together in caves (automatic when the team runs WBOT in the same cave): the team leader waits for
+  everybody before leaving a hunting point and before bosses, talks and teleports; members never pass the
+  leader, run along the route to catch up and attack the leader's target, so they kill together.
+
+Changes in v1.180
+- Cave route: when the route (re)starts, the bot begins at the route point next to it. Before it could pick an
+  earlier point behind a rock (Snake Cave 301,-43 -> 319,-48: "Failed to auto-path" forever).
+- The log is always on now (the -wbotlog command does not work in the official client): ui/wbot_follow_<char>.txt
+  gets the bot states, the cave route, quests and follow.
+
+Changes in v1.179
+- Follow inside a cave: no more trying to mount ("key W did not work" every few seconds). When it gets stuck it
+  walks along the cave route (shortest way through the drawn points) instead of the auto path, which does not
+  work in caves.
+
+Changes in v1.178
+- Snake Cave route: every point drawn by the user is kept (they go around rocks that the block map does not
+  show). Before, some were removed and the bot got stuck with "Failed to auto-path" (ex.: 301,-44 -> 319,-48).
+
+Changes in v1.177
+- Follow: entering a cave behind the followed character (ex.: Elite Ghost Captain, Snake Cave) did not click the
+  link: the clicked link has the cave name translated and the dialog has it as a language key. Now it compares
+  only the command and the parameters (RequestIntoEctype ... id=2).
+
+Changes in v1.176
+- Snake Cave: new route drawn by the user (cave run and quest mode): entrance -> Polluted Poison Mushroom (talk,
+  Dicephalous Snake) -> spiral to the Avatar of Snake Demon (green part: it only fights if attacked) -> Snake Head
+  Witch teleport -> Ghost Wind Tao (talk; waits for his creatures) -> Soul of Snake Demon.
+
+Changes in v1.175
+- Follow knows every NPC passage: entrances and exits of all caves, Janitor of Guild Demesne (enter/leave) and
+  the learned ones. It opens the NPC by its type (inside the guild map the NPC was not found by name before) and
+  chains passages (leave a cave, then go to another cave's entrance).
+
+Changes in v1.174
+- Follow: the followed character is already in another map (ex.: Guild Demesne) = the follower uses a known NPC
+  to get there. Janitor of Guild Demesne (enter/leave) is built in; other NPCs are learned: when any character
+  with WBOT uses an NPC and changes map, the route goes to ui/wbot_rotas.txt and every WBOT can use it.
+
+Changes in v1.173
+- Follow with any NPC (Janitor of Guild Demesne, cave entrances/exits, teleports...): the followed character's
+  WBOT writes every dialog link he clicks; the follower goes to the same NPC and clicks the same links in the
+  same order. Travel links are repeated at once; other links only if he moves to another place right after.
+
+Changes in v1.172
+- Team panel, Follow: new option "Sync Mount" (uses the "Mount / key" of the main window). Next to the followed
+  character: he mounts = you mount, he dismounts = you dismount. On the way to him: always mounted.
+
+Changes in v1.171
+- Follow is faster after a teleport: the followed character's WBOT writes the teleport the moment he clicks it,
+  and the follower goes to the same station right away (before, it waited until he appeared at the destination).
+  Both clients need WBOT loaded (bot started or not).
+- Station dialog opens on the first try (1 s between tries) and the destination is clicked only once.
+
+Changes in v1.170
+- Follow: your level was read as 0 in the official client, so no teleport line was allowed and the bot walked.
+  Fixed (level from the character info). The level check of the zones now works too.
+
+Changes in v1.169
+- Follow writes its own log, always on: ui/wbot_follow_<character>.txt (station tries, dialog text, teleports).
+
+Changes in v1.168
+- Follow: never dismounts, except when the followed character is in battle (or you are attacked) and you are
+  next to him. Attacked far from him = keeps following mounted.
+- Follow teleport: opens the station NPC dialog and clicks the destination link that the NPC really offers
+  (or the one closest to the followed character). The -wbotlog shows the links (FOLLOW station dialog).
+
+Changes in v1.167
+- Follow: the followed character was next to you and took a teleport = the bot takes the same teleport.
+  Otherwise it plans the trip again right away (teleport or walk).
+- Follow: teleports are used mounted (no dismount).
+- Follow: walks in a straight line; if you do not move for 3 s while the followed character is standing still
+  (blocked by an obstacle), it switches to the auto path until it arrives or he moves away.
+
+Changes in v1.166
+- Smart Follow: before going to the followed character, the bot checks the level of the zone where he is
+  (monsters of the M map zone, or the cave level). Too high for you = it does not go and warns in the chat
+  ("too dangerous"); inside the same cave as him it always follows.
+- Follow uses teleport stations (Transport NPCs) when it is faster than walking: walks to the station, opens
+  the dialog and clicks the destination. Followed in a cave: goes to the entrance and enters; you in a cave
+  and he outside: leaves the cave.
+
+Changes in v1.165
+- Cave transport NPC (ex.: Snake Head Witch at the Snake Cave altar): before using the transport, the bot delivers
+  every quest listed under "Quests could be finished" (ex.: Mysterious Altar) and takes every quest under
+  "Quests could be accepted" (ex.: Ancient Statuary). Works in quest mode and in the cave run.
+
+Changes in v1.164
+- Quests: "Skipping X (done)" no longer gets stuck. When only monsters of finished objectives are around, the bot
+  ignores them, counts it as "target not found" (with another free quest, this one is set aside) and walks to the
+  nearest spawn of the quest that it has not visited yet.
+- Cave route: corner points (no safe radius) are only passed when the character reaches them. Before, the bot cut
+  the corner (Happiness Hall 368,188 -> 402,192) and "Failed to auto-path" repeated forever. If the same segment
+  still fails 3 times, the bot skips that point.
+
+Changes in v1.163
+- Follow inside caves: the game gives a wrong position for team members inside a cave ("Failed to auto-path
+  ... -> Black Wind Camp"). Now every client with WBOT loaded (bot started or not) saves its position, and
+  Follow uses it. Inside a cave the member you follow must have WBOT loaded on the same PC (type -wbot once);
+  without it the bot stays put instead of trying the wrong path. Also, a member with WBOT loaded but the bot
+  stopped now counts as in battle while the monster he selected is losing HP.
+
+Changes in v1.162
+- Team window: new "Follow" box. Check Follow and choose the team member (First..Fourth; the names show
+  when you are in a team). With Start, while that member is not in battle your character walks after him;
+  when he is in battle, your character attacks his target. "Wait to attack (s)" = seconds to wait after he
+  starts the fight before you attack. If a monster hits you, you fight back at once.
+  The member's target is known when he also runs WBOT on the same PC; otherwise "in battle" = his HP going
+  down and you attack the nearest enemy. Follow works with the normal Start (not with quests or cave runs).
+
+Changes in v1.161
+- Start with no quest running and no cave chosen in the Caves window = normal bot, also inside a cave: it
+  stays hunting around the start point and does not walk the cave route anymore.
+
+Changes in v1.160
+- Map (M): in caves where the game already has its own map (like Happiness Hall) the game's map stays, without the
+  WBOT cave map. The cave map only shows in caves without a game map (like Laurel Wonderland), or with -wbotmapa.
+  Cave routes did not change.
+
+Changes in v1.159
+- Quest route and "Take next quests": now at most 1 level above your character (quest and its monsters).
+
+Changes in v1.158
+- Quest route and "Take next quests": only quests at most 2 levels above your character, and only if the
+  monsters of the quest are also at most 2 levels above you.
+
+Changes in v1.157
+- Team window (read only): shows if you are the Leader, a Member or not in a team, your class, and each team
+  member with class, level and who is the leader. Nothing to choose: the bot only learns who is what, for the
+  team features that come next.
+
+Changes in v1.156
+- Team window emptied: it will be rebuilt in a new way. Sync characters, Defend team, Gather team here and the
+  boss roles are off for now (the Team button still opens the empty box).
+
+Changes in v1.155
+- Cave map inside the game's Map window (M): in a cave, M opens the normal Map window and the cave map fills its
+  map area (as big as fits, centered). Mouse (X,Y) and Player (X,Y) show the cave coordinates. If the game does
+  not let the Map window open in the cave, the WBOT window (with - / +) is used as before.
+
+Changes in v1.154
+- Cave map: bigger by default (up to 960 px) and zoom buttons (- and +) in the title bar, from 512 to 1280 px.
+  The zoom is saved per character. The red dot and the M key work as before.
+
+Changes in v1.153
+- Cave map: the map is zoomed to the largest size that fits the window, centered, and the window height follows
+  the map (no big empty area). The red dot and the position work as before.
+
+Changes in v1.152
+- Caves window: the option names (Full cave / Speed run) show again under each cave; same font and colors as
+  the other WBOT windows.
+
+Changes in v1.151
+- Caves window grouped by cave: each cave name is a title and its options (Full cave / Speed run) are below it
+  (in v1.150 the cave names did not show).
+
+Changes in v1.150
+- Cave routes cleaned: groups of 3-4 pass-through points almost on top of each other became one point (the bot
+  slowed down at each one). Happiness Hall: 85 -> 56 points; Laurel Wonderland: 120 -> 101 points.
+
+Changes in v1.149
+- New "Caves" button (next to Start) opens the Caves window, to the right of all panels. Check ONE cave and
+  press Start: the bot walks to the cave entrance (no quest needed), enters, does the whole route and leaves.
+  - Bamboo Valley / Snake Cave / Laurel Wonderland: Full cave = one run, then the bot stops.
+  - Happiness Hall: Speed run = Green Robe Master (assistant) and Buddhist Monk Purple Moon (last), leaves by the
+    Servant Child and enters again, in a loop. (Reset Team between runs comes in the next version.)
+  - Laurel Wonderland speed run: in creation. Bewitcher Cave: only enters and hunts (route in construction).
+  - "Start quests" ignores the Caves choice.
+- Cave routes: on pass-through points (purple on the route map) the bot only walks; it does not attack anything,
+  not even monsters hitting it. It fights only on the hunt points and bosses.
+
+Changes in v1.148
+- Team > Sync with quests: the members no longer go to their own targets. Each member stays with the leader,
+  fights who hits it and the leader's target, takes the leader's quest, and delivers its finished quests when
+  the reply NPC is close (the leader delivers at the same NPC). The leader only waits for members that are far.
+- Team > Gather team here: on the same PC it works for every team member without checking names, and also with
+  the bot stopped (the character walks to the spot). Checking names is only needed for orders that come through
+  the team chat (another PC).
+
+Changes in v1.147
+- Target lock: with the lock on, the bot no longer attacks other monsters while looking for the locked one
+  (also after dying and coming back). Only a monster that is really hitting the character (HP going down) is
+  fought. Defend team does nothing while the lock is on.
+- Range (lock option): now it is an area. When the range box is checked, the bot saves the character's position
+  at that moment; it hunts the locked monster only inside that radius and walks back to that spot when it goes
+  out (also after dying). "(now N)" shows the distance to that spot. Check the box again to set a new spot.
+
+Changes in v1.146
+- Cave route: pressing Start again (outside the cave) lets the bot enter and run the route again if the quest still
+  needs something there (before, a finished route kept the quest set aside for a while).
+
+Changes in v1.145
+- Laurel Wonderland: if someone already killed the Poison Dragon Vitals (the fighting General is there, or the Vitals
+  is gone), the bot goes straight on to the General.
+
+Changes in v1.144
+- Laurel Wonderland (official and Nimbus work the same here): after the Ochu Faerie dies, the Poison Dragon Vitals
+  becomes attackable and must be KILLED; when it dies the fighting Poison Dragon General appears. The route now kills
+  the Vitals and the boss step targets that General.
+- Also in the Nimbus client (003): same route, Cave map and M map.
+
+Changes in v1.143
+- Laurel Wonderland route: the White Parrot, Pet Machine Monster and Poison Dragon Vitals points are now exactly on
+  top of the NPC (the dialog only opens there).
+
+Changes in v1.142
+- Cave transports: the link is only used with the dialog OPEN, through the dialog's own link-click handler (sending
+  it without the dialog disconnects; v1.141 did that). To open the dialog the bot selects the NPC and sends the
+  click on it (the simulated click at the screen center hit the character, not the White Parrot).
+
+Changes in v1.141
+- Laurel Wonderland transports (White Parrot and Pet Machine Monster): the bot sends the transport link to the
+  entrance itself (the dialog opened but the link was not clicked).
+
+Changes in v1.140
+- Cave route: after dying, the bot walks straight back along the route to the spot where it died, without stopping
+  to hunt (it only fights if something hits it).
+- Cave route: "Target locked" only counts for a monster of that cave (it was stuck "Locked: looking for ...").
+- Cave route: NPCs that are not attacked (exit, transport, Poison Dragon Vitals) are dropped if TAB picks them.
+
+Changes in v1.139
+- Inside a cave with a drawn route (Laurel Wonderland, Snake Cave) the bot now follows the route to the end, in
+  Quest mode and with the normal Start; the quest logic no longer sends it to the exit.
+- The route starts at its beginning when you enter (the entrance appears again after the White Parrot teleport and
+  the bot would skip the first 3 bosses). Dying after the teleport goes back from the entrance to the General part.
+
+Changes in v1.138
+- Inside a cave, a quest target that is a monster/boss of that cave counts as inside even when the quest link
+  points to the outside map (it walked to the exit right after entering Laurel Wonderland).
+
+Changes in v1.137
+- Laurel Wonderland route (drawn by the player): entrance -> Ice Mirror Faerie -> Machine Master -> Ochu Faerie ->
+  right-click Poison Dragon Vitals -> White Parrot (transport to the entrance) -> Poison Dragon General -> Pet Machine
+  Monster (transport to the entrance). Stops at the marked spots to kill mobs; the path between points follows the
+  walkable ground.
+- Boss role (Team panel, cave route): Tank (goes and attacks first), Healer (stays at the spot, never attacks the
+  boss; heals with Fay), Damage (attacks 5 s after the tank started), Carried (waits at the previous spot until the
+  boss dies). The team only goes to the boss when nobody is being attacked. No role = attacks as before.
+
+Changes in v1.136
+- Cave map window: no "TitleBar" text over the title, and the close button is an X.
+
+Changes in v1.135
+- Cave map: the M key now opens/closes the WBOT "Cave map" window inside caves (the game's M did not open
+  anything there, so v1.134 never saw it). Outside caves M works as usual.
+
+Changes in v1.134
+- Cave map without changing data.evp: inside a cave, pressing M also opens the WBOT "Cave map" window, built from
+  the cave's minimap images (already in the game files), with a red dot at your position. Also -wbotmapa in chat.
+  32 caves (e.g. Laurel Wonderland, Snake Cave, Bamboo Valley).
+
+Changes in v1.133
+- Map (M) for the Laurel Wonderland cave: ui/textures/honghuadong.dds (the game's map table already points to it,
+  but the image did not exist, so M was empty). Extract the zip in the GAME folder so ui/textures/ goes with it.
+
+Changes in v1.132
+- Quest mode: the "Target locked" mob only counts if it is a target of the current quest; otherwise the quest
+  decides (it was looking for the locked Machine Guard during "Fight for Justice").
+- Quest target names: a monster no longer matches just by a common word ("Machine Guard" was accepted for
+  "Guard of Wei's Village" because of "Guard").
+
+Changes in v1.131
+- Quest targets: when TAB picks the wrong monster, WBOT now selects the NEAREST monster of the quest (before it took
+  the first one in the game's list, often far away or behind a wall, so it targeted, never hit it and switched).
+  With no target, TAB (nearest enemy) is tried first.
+
+Changes in v1.130
+- Two buttons in the Act tab of the C window, right after the Normal Act icons: "WBOT" (Normal Attack icon,
+  same as -wbot) and "Reload WBOT" (blue spiral, same as -wbotr). They show up after WBOT was loaded once in the
+  client (-wbot).
+
+Changes in v1.129
+- Only the button that started the bot shows "Stop": "Start quests" (checked quests) or "Play" (quest route).
+  The other one stays as it is.
+- QUEST ROUTE section can be minimized inside the Quest panel (button at the right of its title).
+
+Changes in v1.128
+- Quest route skips quests whose NPC does not exist in the world (no spawn in the official data). If the bot
+  reaches the NPC spot and the NPC is not there, it remembers that NPC as missing and never goes there again.
+- "Repeat rep. / repeatable quests": besides reputation quests, it also takes again quests that can be repeated
+  any time (not once-only, not daily), e.g. Sun Nan's "Fight for Justice". The route also counts them.
+- New route option "Prefer current map" (on by default): only goes to another map when there is no quest here.
+
+Changes in v1.127
+- Sync: a member that already finished the leader's quest (or cannot take it) now goes along with the group: it
+  stays near the leader and attacks the same monster the leader is fighting, instead of wandering off on its own
+  quests. The leader sees it as being on the same quest and does not wait for it.
+
+Changes in v1.126
+- "Gather" by Team chat: the bot was not listening to the chat after "-wbotr" (the chat event was only registered on a
+  fresh window). Fixed. The message is now read in more ways and from any line marked [team].
+- When a Gather order arrives, the chat shows "WBOT: Gather from X accepted" (or "ignored", with the reason; or
+  "press Start" if the bot is stopped).
+
+Changes in v1.125
+- Team panel: the member check boxes were unchecking themselves (the name was not saved). Fixed.
+
+Changes in v1.124
+- Team panel: a check box next to each team member. A bot only obeys "Gather team here" from the members checked
+  there (on each character, check who can give orders). An order in the Team chat is also refused if the one who wrote
+  it is not the name inside the order. Nobody is checked at first.
+- Fixed the Team panel stopping to update when a member has no Sync.
+
+Changes in v1.123
+- "Gather team here" now also sends a message in the Team chat ("WBOT GATHER <name> <map> <x> <y>"; "WBOT RELEASE
+  <name>" to release). Every client with the WBOT reads the Team chat and goes to the place, so it works even on
+  different PCs.
+- Fixed: bots that were hunting never went to the gather point (a selected target counted as a fight). Now only a real
+  fight (hitting or being hit) makes them finish first.
+
+Changes in v1.122
+- Sync: fixed a member going back and forth (to the leader, to the quest monster, to the leader...). When both are on
+  the same quest, a member only walks back to the leader if it is more than 45 away (the leader waits only past 50),
+  so both can go after the quest monsters. A selected live target now counts as fighting: the bot no longer leaves a
+  monster halfway to follow the leader.
+
+Changes in v1.121
+- Team panel: new "Gather team here" button. The other team bots (running, same PC) finish the fight they are in,
+  walk to the place where you pressed it (even from another map) and wait there. Press it again ("Release team") to
+  let them go back to what they were doing. The one who pressed it does not move.
+
+Changes in v1.120
+- Sync (quest mode): the leader now only moves on when ALL team members (with the WBOT running) are near AND on the
+  same quest. A far member makes it wait with no time limit (the member walks to the leader, even from another map);
+  a member without the same quest makes it wait up to 90 s while it goes to take that quest. When fighting, the leader
+  fights.
+
+Changes in v1.119
+- Sync now works in quest mode (Team panel, "Sync characters", accounts on the same PC):
+  - the leader (team captain) shares which quest it is doing;
+  - members do the SAME quest; if they don't have it, they go take it from its NPC;
+  - members follow the leader when they get far (same map, not fighting) and don't pick route quests of their own;
+  - the leader waits (up to 30 s) for members left behind before moving on.
+  The Team panel shows the quest of each member ("q25").
+
+Changes in v1.118
+- Quests: the bot now selects the quest monster by its type (official quest data) before using TAB. TAB always takes
+  the nearest enemy, so with finished monsters around (e.g. "The Power of Wolf King": Guards of Wolf King 4/4 around
+  the Elite Wolf King) the bot never reached the one it needed. Now it targets the Elite Wolf King directly when it is
+  in sight.
+
+Changes in v1.117
+- QUEST ROUTE: new "Do checked quests first" (under "Pick quests by itself", on by default).
+  Checked: the bot finishes the checked quests and only then picks new ones (as before).
+  Unchecked: the bot first takes all the new quests the route finds (each one is checked when accepted), then does
+  everything together. When there is nothing new to take, it looks again every 30 s.
+
+Changes in v1.116
+- Duel quests (official server): the NPC is friendly until you pick "duel" in its dialog. The bot now walks to the NPC,
+  talks, clicks the duel link and fights it until the quest is complete. Example: "The Test of Green Scarp" (Nanmu
+  Guard gives the Jade Nanmu Leaf when the duel starts). 11 quests: 507, 559, 605, 657, 1264, 1279, 1428-1432.
+
+Changes in v1.115
+- In a team, a character whose quest is done now goes to deliver it. Before, it kept helping the teammate that was
+  still killing the same monsters ("Assisting") and never left. With a checked quest ready to deliver, the bot does not
+  assist or defend the team anymore (it still fights back if it is hit), and it does not help on monsters whose quest
+  target is already complete.
+
+Changes in v1.114
+- Quest route only picks quests the game says you can take right now: the same list as "Current Suitable Quests" in
+  the T window. Quests already done, already taken or locked are not chosen anymore. The NPC position also comes from
+  that list (right for the server you are playing).
+- If none of the listed quests is in the official data table (e.g. quests made for another server), the bot takes the
+  nearest one from the game list.
+
+Changes in v1.113
+- New QUEST ROUTE section in the Quest panel (own box and title): "Take next quests after delivering", the quest
+  types in two lines (Scenario / Elite, Myth / Common; nothing cut anymore), "Pick quests by itself (most XP)", the
+  next quest chosen and a Play button.
+- Play starts the bot taking and doing quests by itself, even with no quest checked (turns the route on). Press again
+  (Stop) to stop. Check at least one quest type first.
+
+Changes in v1.112
+- Quest types are now 4: Scenario, Elite, Myth and Common (the official data has exactly these). The type boxes in the
+  Quest panel are used by "Take next quests" and by the new quest route.
+- New "Quest route (most XP per time)" in the Quest panel. When there is no checked quest left to do, the bot picks the
+  next quest itself from the official quest data (1300 quests): only your level (no red quests: 5+ levels above),
+  only the checked types, prerequisites done and not done yet. It chooses the one with the most XP for the least work
+  (walking to the NPC, to the monsters and back, number of monsters, extra cost for Scenario/Elite/Myth), goes to the
+  NPC, accepts it, does it, delivers it and picks the next one again (with your new level). "Next:" shows the choice.
+  Daily and repeatable reputation quests are not in the route. Keep WBOT.bat open (Accept is a real click).
+
+Changes in v1.111
+- The bot now knows the quest type: Scenario, Elite or other (common/myth), taken from the official quest data (and
+  from the "(elite)" / "(scenario)" mark on the quest name).
+- New in the Quest panel: "Take next quests:" with [Scenario] [Elite] [Others]. After delivering a quest, the bot talks
+  again to that NPC and accepts the new quests of the checked types (opens the quest from the dialog and clicks
+  Accept), one by one. Accepted quests are checked in the panel, so the bot does them next. Keep WBOT.bat open (the
+  Accept is a real click).
+
+Changes in v1.110
+- Talking to the NPC to deliver/accept now tries every NPC type with that name nearby (e.g. there are two "Talisman
+  Fairy (right-click me)", and only one of them takes "Birth Gift"), compares names without the "(right-click me)"
+  part, and every second try sends the same packet as a right click on the NPC (by its object id), the way the cave
+  exit NPC is opened. Keep WBOT.bat open.
+
+Changes in v1.109
+- Quests: the bot no longer attacks monsters unrelated to the task. Before, after 12 TABs without finding the quest
+  monster it attacked anything for 60 s. Now it keeps looking for the right one; if another checked quest is free, it
+  sets this one aside for 5 minutes and goes to the next. Monsters that are hitting you are still fought.
+- Team "assist" (same monster as a teammate) in quest mode only helps on monsters of your quests.
+
+Changes in v1.108
+- Team panel opens on the right, after the Quest panel (or after Ext., or next to the window).
+- Team fighting together (accounts on the same PC with the WBOT): with no target of its own, a bot now helps a
+  teammate on the SAME monster the teammate is fighting, instead of TAB-ing a new one and pulling more monsters onto
+  the team. A monster hitting a teammate still comes first. "Defend team" is now on by default, and the bot writes
+  its state for the others whenever it is running (no need to check Sync). The panel shows "UNDER ATTACK" for a
+  teammate being hit.
+
+Changes in v1.107
+- "Team" button now opens the panel (it failed with a Lua error before). The panel opens on the left, under the Fay
+  panel.
+- New "Defend team (attack who hits them)" in the Team panel. With your accounts on the same PC using the WBOT (same
+  folder), each one writes which monster is hitting it; the others select that same monster and attack it (within 60
+  of the member, same map). For a team member without the WBOT: when their HP drops, the bot TABs the nearest enemy.
+  Works while the bot is running (Start), not in "Fay only".
+
+Changes in v1.106
+- The "Never pick" grid and the "Keep" table now delete ONLY drops. Before, unequipping an item (or taking it from
+  the bank, buying it, getting it from mail/trade/quest) also deleted it. Now the bot remembers every item you already
+  have in the bags or equipped (checked at Start and every 3 s) and never deletes those; a new item that arrives with a
+  shop, bank, warehouse, mail, stall, trade or quest window open is kept too.
+
+Changes in v1.105
+- Log (-wbotlog): every item that goes into the bag is written with the decision (DELETED by the grid, DELETED by
+  the Keep table, or kept and why: bot off, no rule...), with its name, type and color. Items that only add to a stack
+  you already have show up as "bag_item_update" events (they are never deleted). Use it to check what happens in a team.
+
+Changes in v1.104
+- "range" (Target locked) is now a maximum distance: inside the range the character does NOT move (it only uses the
+  skill keys; the normal attack, which walks to the monster, is not used there). Outside the range it attacks normally
+  and walks in. The step back of v1.103 (that went to random spots) was removed.
+
+Changes in v1.103
+- "range" under "Target locked": the character fights the locked monster keeping this distance. When it gets closer
+  than the range, it steps back along the way it came (or toward the start point). The current distance shows next to
+  the field as "(now N)", so you can pick a good number (the unit is the game's target distance).
+  Farther than the range, it attacks normally (the skill walks to its own range): use a range your skills can reach.
+
+Changes in v1.102
+- "Target locked" (new box under "Back to start after each kill", with the monster's portrait on the right):
+  select the monster (click or TAB) and click the icon (or check the box with it selected). The bot then TABs only
+  until it gets that monster (same name); monsters that are hitting you are still fought normally. Right click on the
+  icon unlocks. The locked target is never skipped as "unreachable". Saved per character.
+
+Changes in v1.101
+- Attacked while delivering a quest (or walking to the next goal): the bot closes the dialogs, dismounts and fights
+  until the attacker dies, then goes on with the delivery. Before, the fight ended 4 s after the last hit taken and the
+  bot went back to walking/talking with the monster still alive behind it.
+
+Changes in v1.100
+- Quest target point that cannot be reached (e.g. "Far Temple Crisis", Evil Monk Defender): the bot kept
+  "Going to ..." forever, 27 from the point, and cleared the target, so it never attacked. Now, if it does not get
+  closer for 12 s and is already within 2x the hunt radius, it counts as arrived and hunts from where it stopped.
+
+Changes in v1.99
+- After leaving a cave the bot no longer walks back to it: some quests are delivered to an NPC that stands INSIDE
+  the cave (Snake Cave: Polluted Mushroom, "Perish the Poison Mushroom"), but the game shows the cave entrance as
+  its place. Now those deliveries are done while still inside the cave; outside, the bot delivers the other quests
+  first and only goes back into the cave when that is the last delivery left.
+
+Changes in v1.98
+- Fix: leaving a cave never worked (an error stopped the bot next to the exit NPC).
+- Exit NPC created during the cave (Soul in Durance at the end of the Snake Cave, it has no name over the head): the
+  bot opens its dialog by clicking it (interaction packet, then a simulated click on top of it, then the talk
+  function, in turns every 2 seconds) and clicks "Leave Snake Cave".
+
+Changes in v1.97
+- New "Team" button (title bar) opens the Team panel: "Sync characters" and the state of each team member.
+- With "Sync characters" on, characters in the same team that run the WBOT on the SAME PC walk the cave route
+  together: the team leader waits for the others to come close before leaving each hunting point and before the
+  transport; the members follow the leader point by point and never go ahead of him (the leader talks to the bosses).
+  Every character must check the box. Outside the cave route each character still goes its own way.
+
+Changes in v1.96
+- Snake Cave, "Perish the Poison Mushroom": the Mushroom Spore comes from the Polluted Mushrooms on the ground. On the
+  cave route the bot stops at each mushroom, gets off the mount, right-clicks it (simulated mouse click, same as the
+  chests outside) and presses "Pick up all", until the quest has the 5 spores.
+- Ground quest objects inside any cave with a route are picked the same way.
+
+Changes in v1.95
+- Snake Cave: the bot knows the exit NPC that appears at the end (Soul in Durance, created when the Soul of Snake
+  Demon dies) and talks to it to leave the cave.
+- Cave route finished (10 s at the last point with nothing to kill) and the quest still not complete: the quest is
+  set aside for 5 minutes and the bot leaves the cave for the next quest or delivery.
+- Quests done (or all set aside) while inside a cave: the bot leaves the cave first.
+
+Changes in v1.94
+- Cave route (Quest mode): the bot only fights monsters that are practically in melee range. A far target, or one
+  that loses no HP in 4 seconds (unreachable), is dropped and the bot keeps following the route (no ignore list).
+  The attack range is learned in game from the distance at which the target starts losing HP.
+
+Changes in v1.93
+- Snake Cave route (Quest mode): sections in this order: entrance -> (389,-133) -> Dicephalous Snake area -> south
+  (370,-192 to 294,-206) -> middle -> spiral and Avatar of Snake Demon -> Snake Head Witch transport -> north
+  (200,-46) -> big room -> Ghost Wind Tao -> Soul of Snake Demon. The path avoids walls and the sealed doors.
+- Bosses that need a talk first (Polluted Poison Mushroom -> Dicephalous Snake, Avatar, Ghost Wind Tao): the bot
+  talks to them, clicks the dialog link and fights. The Witch transport is opened with a simulated click.
+- A section whose monsters no checked quest still needs is just walked through (the bot only fights if attacked).
+
+Changes in v1.92
+- Quest mode: if monsters are hitting the character (HP dropped in the last seconds), the bot fights them where it
+  is before any quest step (going to the next target, delivering, talking). Before, after finishing a task it ran
+  to the next one with a bunch of monsters attacking. Inside caves, "Attack target if attacked" still decides.
+
+Changes in v1.91
+- Quest panel: the list now shows up to 15 quests (the ^/v scroll buttons were removed); the options moved down and
+  the panel is taller. The XML changed: run WBOT.bat and type -wbotr.
+
+Changes in v1.90
+- Quest panel: with more than 10 accepted quests the list now scrolls (^ and v buttons next to the title, with
+  "1-10/12"); before, the extra quests did not show. An "OPTIONS" line separates the list from the options, and
+  the "CAVE" title was removed. The XML changed: run WBOT.bat and type -wbotr.
+
+Changes in v1.89
+- Optional quest rewards: Monk and Assassin no longer pick the option that gives mana (MP regen), e.g. "Arhat":
+  Brass Ring with HP regen instead of the one with MP regen (6 official quests have this kind of choice). Other
+  classes keep the first option.
+
+Changes in v1.88
+- Use-item quests: when the quest text has a place link, the bot went there and hunted the monsters around instead
+  of using the item. Now, if the quest asks to use an item that is in the bag, using it comes first.
+
+Changes in v1.87
+- Use-item quests: the bot did not find the item because the search did not cover every bag tab. It now
+  looks in every bag tab (like the item window does) and uses the item from there.
+
+Changes in v1.86
+- Quests where you must USE an item at a place (e.g. "Find Bonnie's Sister": use Fireworks at -710,-340): the bot
+  now knows the item and the place for 111 official quests. With the item in the bag, it walks to the place, gets
+  off the mount and uses the item (the same as using it from the bag). Items without a place are used where the
+  character is.
+
+Changes in v1.85
+- Quests where you get the item by TALKING to an NPC (e.g. "Hide and Seek": Bell, Pinwheel and Candied Hawthorn
+  from the three hidden kids around Bonnie): the bot now knows these NPCs and where they are (8 quests from the
+  official server scripts), walks to each NPC whose item is still missing, gets off the mount and talks to it.
+  Before, the quest had no target and the bot did not know what to do.
+
+Changes in v1.84
+- Mount: the bot checks the battle state before mounting for a path (you cannot mount in battle): if it fought
+  or was hit in the last 8 s, it waits for the battle to end (up to 15 s; if something is hitting it, it walks
+  instead and mounts later). After pressing the mount key it confirms the ride effect; no effect in 4 s = press
+  again (up to 3 times), only then it walks and waits 30 s before trying again.
+
+Changes in v1.83
+- Repeat reputation quests faster: shorter waits between the dialog, opening the quest and the Accept click
+  (about 1.5 s less per quest).
+
+Changes in v1.82
+- Repeat reputation quests: no more walking away from the NPC and coming back before taking the quest again (it
+  was added when the bot accepted through a game function, which was what disconnected; Accept is now a real
+  click). After delivering, the bot closes the windows and talks to the NPC again right away.
+
+Changes in v1.81
+- Enhance, 3 new boxes under "Equip it again after (use)" (they need "Away 5 min: enhance" checked and the item
+  in the box):
+  * "Enhance when energy is full": when the energy (the one used to enhance) is at the maximum.
+  * "Enhance after dying": after reviving; then the bot goes back to the hunt point as usual.
+  * "Enhance after a quest (not rep.)": after delivering a quest that is not a reputation quest.
+  The game only starts enhancing with the character still, so the bot holds still for up to 20 s ("Waiting to
+  enhance ..."); if a monster hits it, it fights. The window is 66 px taller. The XML changed: run WBOT.bat and
+  type -wbotr.
+
+Changes in v1.80
+- Mount on the way: with "Mount / key" on, while walking the bot checks every 2 s if it is still mounted; if it
+  got off (hit by a monster, map change...), it mounts again and asks for the path again. If mounting fails, it
+  walks and only tries again after 30 s. (No mount inside cave paths, nor in the same area when "Mount in the
+  same area" is off.)
+
+Changes in v1.79
+- Repeat reputation quests: the game could not tell where the quest link is inside the NPC dialog. Now the bot
+  opens the quest window through the same handler the game runs when you click a dialog link, and then makes a
+  real left click on the Accept button (keep the WBOT.bat window open: it makes the click).
+
+Changes in v1.78
+- Repeat reputation quests: the bot could not find the quest link in the NPC dialog, so it never clicked it. It
+  now also looks the link up by the text shown in the dialog (e.g. "Sky Village Crisis"). If it still cannot find
+  it, it writes once in the chat "WBOT: quest link not found ..." (send us that line).
+  Remember: the clicks are made by the WBOT.bat window, which must stay open.
+
+Changes in v1.77
+- "Repeat reputation quests" is back, now with real clicks: after delivering, the bot opens the NPC dialog (the
+  same as before, which the server accepts), then LEFT-CLICKS the quest link in the dialog and the Accept button
+  of the quest window, like you would (taking the quest with game functions disconnected the client).
+  The clicks are made by the WBOT.bat window (keep it open). The window says "<pid> left click x y".
+- Quest panel: one more line (the box is back above "Mount in the same area"); the panel is 22 px taller.
+  The XML changed: close the old WBOT.bat window, extract, run WBOT.bat again and type -wbotr.
+
+Changes in v1.76
+- Quest objects: after the click opens the box ("Searching" window), the bot presses "Pick up all" (the same
+  function as the button), waits for the window to close with the item in the bag, and only then goes to the
+  next box.
+
+Changes in v1.75
+- Click helper (WBOT.bat window): after WBOT.bat was run again on a client already patched (or after -wbotr), the
+  helper kept watching the old patch and never clicked. Now it follows the new one ("patch changed, following
+  the new counter").
+
+Changes in v1.74
+- Quest panel: "Mount in the same area" (checked by default = as before). Unchecked: when the quest target is in
+  the same area (the zone of the world map, e.g. "Mushroom Village") as the character, the bot walks there
+  without the mount; to another area it still mounts. The XML changed: run WBOT.bat and type -wbotr.
+- Quest object clicks: the clicks are made by the WBOT.bat window; it must stay open while the bot picks objects
+  (if it is closed, the bot asks for clicks and nothing happens).
+
+Changes in v1.73
+- Quest object click now works like UOPilot: the WBOT.bat window sends the right click to the game window in the
+  background (no cursor move, no window switching), with the same message sequence UOPilot uses (cursor update
+  before each mouse message). The window says "<pid> right click" for each click.
+  If it still does not pick, run WBOT.bat with the old real-cursor click: wbot_client.py --wait --clique-real.
+  Update: close the old WBOT.bat window, extract, run WBOT.bat again (keep it open) and type -wbotr.
+
+Changes in v1.72
+- Quest object click fixed: (1) the bot now always clicks when it stands on a spawn point (before, it looked for
+  the object first and that search failed on the official client, so the click never happened); (2) the click is
+  now a real mouse right-click: the WBOT.bat window brings that game window to the front, puts the cursor in the
+  middle, right-clicks and puts the cursor and the window you were using back (a quick flicker).
+  Update: close the old WBOT.bat window, extract, run WBOT.bat again (keep it open) and type -wbotr.
+
+Changes in v1.71
+- Picking quest objects (Wooden Box...): the bot gets off the mount first, stands on the object and a real right
+  click is sent to the middle of the game window (the same as you right-clicking the box), then it waits 5 s for
+  the pick. The click is sent by the WBOT.bat window, which now STAYS OPEN after patching ("Click helper
+  running"): keep it open while the bot picks objects. It sends the click straight to that client's window (your
+  mouse does not move, works with many clients; the game window must not be minimized).
+  Update: close the old WBOT.bat window, extract, run WBOT.bat again and type -wbotr.
+
+Changes in v1.70
+- Picking quest objects no longer disconnects: the game function used in v1.69 to open the object dropped the
+  connection ("Connection interrupted"). Now the bot does what a mouse click does: it finds the closest object of
+  that kind (up to 8 away), selects it and sends ONE interact request (the same packet as the click), then waits
+  5 s for the pick. No object there = next spawn point.
+  This needs the new wbot_client.py: close nothing, just run WBOT.bat again and type -wbotr.
+
+Changes in v1.69
+- Quest items picked from objects on the ground (Wooden Box, Golden Lotus, Ancient Vessel...): the bot now knows
+  where these objects spawn in the official game (155 quests, 168 objects). When the quest target is one of
+  them, it walks to the closest spawn point it has not visited yet, clicks the object (same as your click), then
+  goes to the next point, until the counter is complete. If something attacks it on the way, it fights first.
+  Before: it stood at the quest link point pressing TAB, and TAB does not select objects.
+
+Changes in v1.68
+- Quest hunting picks the right monsters: a monster whose name shares a word (4+ letters) with the quest target
+  now counts as a target (on the official client an item objective shows the ITEM name, e.g. "Mushroom Venom"
+  dropped by "Poison Mushroom"; before, the bot did not find it, gave up and attacked any monster).
+- Monsters of objectives that are already complete in all checked quests (e.g. "Kill Mobster 10/10") are
+  skipped (TAB to the next), also in the "any monster" fallback. A monster that is hitting you is still fought.
+
+Changes in v1.67
+- Unreachable targets (behind a slope or wall: TAB selects it but the character cannot get there): if the target
+  loses no HP for 8 s and nothing is hitting you, the bot ignores that monster for 60 s, drops it and presses TAB;
+  if TAB selects an ignored monster again, it presses TAB again. Before: it waited 20 s and TAB usually picked the
+  same monster again. A monster that is hitting you is never ignored.
+
+Changes in v1.66
+- "Repeat reputation quests" removed for now (taking the quest again still disconnects the client; to be
+  revisited).
+- Quest order while hunting: the bot keeps the quest it is doing until it is complete; then it first picks a
+  checked quest that asks for the same monster it was killing (one kill counts for every quest that asks for
+  that monster, so it kills as many as needed there before moving on); otherwise the quest whose target is
+  closest to the character (same map first). Before: list order. The XML changed: run WBOT.bat and type -wbotr.
+
+Changes in v1.65
+- Quest delivery 3x faster: the waits between talking to the NPC, clicking the quest link, choosing the reward
+  and finishing are now a third of before (dialog 1 s -> 0.33 s, finish 2 s -> 0.67 s, talk retry 3 s -> 1 s).
+  If the server starts disconnecting you while delivering, tell us and we raise them again.
+
+Changes in v1.64
+- "Set here" moved to the main window, next to Start (the saved point shows beside it: map and x,y). The point
+  is saved per character. With a point saved, Start walks to it and hunts there (instead of where the character
+  is); the "Hunt point after quests" box (Quest panel) uses the same point. Click "Set here" again on the same
+  spot to clear the point. The XML changed: run WBOT.bat and type -wbotr.
+
+Changes in v1.63
+- Quest panel: new "Hunt point after quests" box with a "Set here" button (saves where the character is now;
+  the panel shows the saved map and x,y). With the box checked, when all checked quests are done the bot does
+  not stop: it switches to the normal hunt with that point as the Start point, walks there (leaving the cave
+  first if needed) and hunts inside the Hunt radius. The XML changed: run WBOT.bat and type -wbotr.
+
+Changes in v1.62
+- Quest delivery by distance: among the checked quests that are complete, the bot now delivers first the one
+  whose reply NPC is closest to the character (same map first), then picks the closest again from there, until
+  all are delivered (before: list order). The quest being delivered is kept until it is delivered, so the bot
+  does not switch targets on the way.
+
+Changes in v1.61
+- Window in the Quest Trace style: dark see-through background (main window and the Ext., Fay and Quest
+  panels) and a minimize button (-) on the title bar. Minimized, only the title, the bot status line and the
+  restore (+) / close buttons stay on screen; restore brings back what was open. The window remembers if it was
+  minimized (per character). This changed the XML: run WBOT.bat and type -wbotr to reload.
+
+Changes in v1.60
+- Faster cave entry. The server has no queue: each entry request is checked when it arrives, and when the
+  "Scenario just reached maximum amount limit" message shows, whoever asks right after a slot opens gets in.
+  The bot now saves the entry link of each cave (per character) the first time it opens the entrance dialog,
+  and then sends the entry request directly every 1.5 s, without opening the dialog again (the dialog is
+  reopened every 15 s to refresh the link). On the entrance map it already sends the request while walking to
+  the NPC. Status shows "Entering cave: try N".
+- Tip: in a team, the server puts you in the instance a team member already opened, without creating a new
+  one (so the server limit does not apply). Keep one character of the team inside the cave and the others
+  get in right away.
+
+Changes in v1.59
+- Quest mode now respects the rest % everywhere (v1.58 only covered the plain cave path): with no live target
+  and HP/MP under the "rest" %, the bot stops where it is and uses the rest potions until "Back to fight %"
+  before any quest step (cave path, walking to an NPC to talk, going to a target). Before, after each fight the
+  quest mode asked for the next path right away and the character kept pulling monsters until it died.
+
+Changes in v1.58
+- Cave quests: the bot now rests inside the cave. With no live target and HP/MP under the "rest" %, it stops
+  where it is and uses the rest potions until "Back to fight %" before pulling the next monster (before, it went
+  from monster to monster and never rested, until it died). If something attacks it while resting, it fights.
+- Fight potions are now used every tick, also while the bot waits between quest actions (talking to NPCs,
+  dialog links); before, the bot could skip the potion in those moments.
+- New: WBOT log. Type -wbotlog in chat to turn it on/off (saved per character). File: ui/wbot_log_<character>.txt
+  next to frm_wbot.lua. It records what the client sends to the server through dialog links (also your own
+  clicks, e.g. entering a cave), NPC talks, auto path, quest accept/finish, revive, the dialogs that arrive, the
+  bot states, potions, and every 2 s HP/MP/position/target. Send this file when reporting a problem.
+
+Changes in v1.57
+- Bamboo Valley cave path: the bot now kills ALL 12 Barren Bladers first, right after the entrance
+  (including the 8 in the Underground Treasure Room, entered by the passage near 698,91), and only then goes
+  on to the Lurkers, Centipedes, Snakes and the Evil Chieftain. Before, most Barren Bladers were left for the end.
+
+Changes in v1.56
+- Fixed "Failed to auto-path" on the cave path (e.g. 585,147 -> 561,125): switching to the next point 7 away
+  from a pass-through point cut wall corners. Now each point has its own safe switch distance, checked on the
+  cave block map in both directions; at sharp corners the bot gets close to the point (3) before turning.
+
+Changes in v1.55
+- Cave path is smoother: the bot asks for the next point before reaching a pass-through point (no stop at
+  each point), checks the position every 0.1 s while walking, sends the walk right away (no 0.2 s queue wait),
+  and waits 1.5 s (was 3 s) at a monster spot with nothing to fight.
+
+Changes in v1.54
+- Fixed: inside the cave the bot sometimes walked straight to a quest target (e.g. Evil Chieftain at 562,64)
+  instead of using the cave path ("Failed to auto-path"): the quest link of a target inside the cave can carry
+  another map number. Now a target inside the cave area is always reached by the cave path, and the bot only
+  leaves the cave when the destination is really outside.
+
+Changes in v1.53
+- Fixed: going to an NPC inside the cave, the bot walked back and forth between the path point and the NPC
+  (e.g. Caravan Captain). Now, from the path point closest to the NPC, it walks to the NPC and talks to it.
+
+Changes in v1.52
+- Quests whose items are given by talking to NPCs inside the cave (e.g. Different Identities in Bamboo Valley:
+  Scout of Cloud Mountain, Monk Huian, Caravan Survivor and Caravan Captain): the bot walks along the cave path
+  to each NPC that is still missing and talks to it, then goes on with the other quests.
+
+Changes in v1.51
+- Bamboo Valley path: one stop for every monster of the cave (49 monster spots, before 14 groups), so no
+  monster is left behind. At each spot the bot waits 3 s for a target before going on.
+
+Changes in v1.50
+- Cave path: after dying (revived at the cave start) the bot tried to walk straight to the point where it was
+  ("Failed to auto-path"). Now it walks back along the path, point by point, to where it was, without stopping
+  at the groups already cleared (it only fights if attacked), and goes on from there.
+
+Changes in v1.49
+- Quest panel: new CAVE section (used on the cave path):
+  * "Attack target if attacked": when a monster hits the character, it stops and fights (on by default).
+  * "Attack target if HP % >=": only looks for / attacks monsters with HP at this % or more; below it, the
+    bot waits at the monster group (the normal rest with the rest potions can run) and does not pull monsters.
+  Both start the normal hunting of the bot (the same as Start) where the character is.
+
+Changes in v1.48
+- Bamboo Valley path rebuilt from the cave's block map (the walls of the cave): the game auto path inside the
+  cave only walks in a straight line ("Failed to auto-path" when something is in the way), so the path is now
+  made of straight steps with no wall between them, through the 14 monster groups (Evil Chieftain included).
+  The bot stops only at the monster groups; the other points are just passed through.
+
+Changes in v1.47
+- Caves have no game auto path. WBOT now has its own path inside Bamboo Valley (more caves later): a sequence
+  of points through every monster group, from the entrance to the Evil Chieftain. Inside the cave the bot
+  finds a monster, kills it, and walks to the next point (5 s with nothing to fight = next point). Monsters in
+  caves do not respawn, so at the end it walks the path back until the quest is complete.
+
+Changes in v1.46
+- Caves: when the quest is complete (or the next target / the NPC to take a reputation quest again is outside),
+  the bot walks to the nearest exit NPC of the cave, opens the dialog and clicks the link that leaves the cave.
+  21 cave exits of the official client are known.
+
+Changes in v1.45
+- Quests inside caves (scenario), official client: the quest link points to the cave entrance NPC (e.g. Evil
+  Chieftain [397,185] = White Cloud Master). The bot walks to that NPC, opens the dialog, clicks the link that
+  enters the cave, and inside the cave hunts the target from where it came in. 25 cave entrances of the
+  official client are known.
+
+Changes in v1.44
+- Quests on the official client: the bot now follows the quest text (targets with a location link, in the order
+  of the text, each with its own n/m counter, and the reply NPC of "Quest Notify Spot"). The built-in quest table
+  is only used when it matches the quest text (before, a quest with the same ID but other targets on the
+  official server could send the bot to the wrong monster or NPC).
+- Repeat reputation quests on the official client: a quest whose reward says "reputation N points" is taken
+  again from its reply NPC.
+- Fixed: going back to the NPC to take a reputation quest again used a wrong position.
+
+Changes in v1.43
+- "Away 5 min: enhance" works with the bot on or off: it counts 5 minutes with the mouse, the character and the
+  HP still (a bot that is standing still counts). While enhancing, the bot waits.
+- After Start quests finishes every checked quest (including reputation quests it can no longer take again), it
+  starts enhancing right away (5 s standing still), without waiting the 5 minutes.
+- New check box "Equip it again after (use)": when the enhancement ends, the item goes back to the slot it was
+  taken from (or is used from the bag, which equips it).
+
+Changes in v1.42
+- Main window: new option "Away 5 min: enhance" with an item box. Drag your weapon or an assistant talisman
+  into the box (from the bag or from the equipment). With the box checked and the bot stopped, if the mouse and
+  the character do not move for 5 minutes, WBOT unequips that item (if it is equipped) and starts S > Enhance
+  Talisman on it. Right click the box to clear it. An item that is not bound yet must be enhanced once by hand
+  (the game asks to confirm the bind).
+
+Changes in v1.41
+- The Quest panel now opens on the right side (it was below the window and went off the screen): next to the
+  Ext. panel when Ext. is open, right next to the window when it is closed.
+
+Changes in v1.40
+- Potions: HP and MP potions are used together (one right after the other). Pressed at the same instant the
+  game ignored the second one and the bot waited 15 s to try the MP rest potion again. Now each potion use is
+  checked by the cooldown of its shortcut and tried again if it did not go out.
+- A potion key left empty stays empty when WBOT is opened again (before, it came back as 9 and 0).
+
+Changes in v1.39
+- Mount: when the character arrives at the spot riding (hunt spot, rest spot or quest target), the bot presses
+  the mount key again to get off and waits for the riding effect to go away before hunting. It also gets off
+  when it has to fight on the way back. If the key does not get it off after 3 tries, it goes on.
+
+Changes in v1.38
+- Main window: new check box "Back to start after each kill". After every monster it kills (and after the
+  loot, if "No Auto Loot" is on), the bot walks back to the spot where Start was pressed and only then looks
+  for the next target. Without it, the bot goes back only when it passes the hunt radius (as before).
+
+Changes in v1.37
+- Fixed: clients froze ("Not responding") after several -wbotr updates. The chat hook of v1.30/v1.31 could end
+  up calling itself forever. Now WBOT recognizes the hooks of any old version, never calls them, and repairs
+  the chat by itself. A client that is still running v1.31 or older must be reopened (or type -interface
+  before -wbotr).
+- Less work per client: settings are only sent to the game when they change.
+
+Changes in v1.36
+- Main window: new check box "Mount / key". Type the key of your mount (the key set in Keys for the shortcut
+  slot where the mount is: letters like R, numbers or combos like SHIFT+R). Before each auto path walk
+  (going back, rest spot, quests, after reviving), if the character is not riding, the bot presses that key and
+  waits for the riding effect (Riding Skill) before walking. If the effect does not show in 8 s, it walks on foot.
+
+Changes in v1.35
+- Hunt radius: when the character goes past the radius, the bot drops the target and walks back to the start
+  spot, and only starts hunting again when it arrives there (before, it attacked again halfway back).
+- While going back the bot watches HP: fight potions keep working, and if the character is losing HP (a monster
+  following), it stops, fights the attacker and then goes on walking back.
+
+Changes in v1.34
+- Auto path: the bot asked for the path again every 3 s while it was far away, and each new request restarted
+  the walk. Now it asks once, follows the character while it walks and only asks again if the character stands
+  still for 6 s without arriving (status shows "Walking" or "Stuck, path again (n)"). It stops when it
+  arrives (going back to the hunt spot, going to the rest spot and quest targets).
+
+Changes in v1.33
+- Main window: new check box "Revive and keep trying". When the character dies while hunting, the bot revives
+  (same as the button of the death window), rests where it was reborn (rest potions / Back to fight %) and walks
+  back with auto path to the spot where Start was pressed, then keeps hunting. Without it, the bot stops when
+  the character dies (as before). In Quest mode the box of the Quest panel is used.
+
+Changes in v1.32
+- With many clients open, some accounts could not open WBOT with -wbot:
+  * WBOT.bat stopped after the first client it patched; clients still loading were left without the patch.
+    Now it patches every open client (and waits for the ones still loading).
+  * a client that had the old INTERFACE v1.0 was refused. Now WBOT replaces it (-interface is part of WBOT).
+  * a client started as administrator cannot be patched by a normal WBOT.bat: the window now says so
+    (run WBOT.bat as administrator).
+- Fixed: after -wbotr, normal chat messages and -wbotr itself stopped working (the chat hook called itself).
+
+Changes in v1.31
+- Repeat reputation quests: accepting again right after delivering dropped the connection on the official
+  server. Now, after delivering, the bot closes the dialogs, walks to a random spot nearby, stops for a few
+  seconds, comes back and talks to the NPC normally. The direct accept request (without the NPC dialog open)
+  was removed.
+
+Changes in v1.30
+- -interface is now part of WBOT (one program for -wbot, -bot and -interface): it applies the server default
+  settings to the current character (Interface > Basic/Advanced and Keys: Main Hotkey Page1-3 with no key).
+  The separate INTERFACE zips are no longer needed; do not install them together with WBOT.
+- Fixed: after -interface, -wbot/-bot stopped working (the game reloads the chat script). The chat hook now
+  reinstalls itself.
+
+Changes in v1.29
+----------------
+- Quest panel: new check box "Do all first, then deliver". With more than one checked quest, the bot does all of
+  them first and only then walks to the reply NPCs to deliver the complete ones. Without it, a complete quest is
+  delivered right away (as before).
+
+Changes in v1.28
+----------------
+- Quests: longer waits, the server still dropped the connection when delivering and taking the quest again:
+  open NPC dialog 1 s, click the quest 1 s, choose reward 1 s, deliver 2 s, ask for the quest again 1 s,
+  accept 1 s (other actions 0.2 s).
+- Quests: if the character is being attacked (losing HP) when it reaches the quest spot, it fights the attacker
+  first (any monster), then goes back to the quest target.
+
+Changes in v1.27
+----------------
+- Settings are saved per character in a file next to frm_wbot.lua (ui\wbot_<character>.cfg), right when they
+  change (text boxes every 2 s, check boxes on click). Before, the game kept them only until a normal logout,
+  so a disconnect lost everything. -wbot / -wbotr load the file of the character that is logged in.
+
+Changes in v1.26
+----------------
+- Quests: items that come from objects, not monsters (e.g. the Chest of Find Lost Goods), made the bot press TAB
+  nonstop (TAB never selects an object). Now the bot walks to the object and clicks it every 2.5 s until the
+  counter is complete; monsters are only hunted for the items they drop.
+
+Changes in v1.25
+----------------
+- Quests: the bot stayed forever on the first checked quest. Now:
+  * checked quests that are already complete are delivered first;
+  * quest items are counted by the "n/m" counter in the quest text (the bag count is only the fallback), and
+    the bot attacks any monster that drops a missing item;
+  * after 4 minutes hunting with no counter changing, the bot leaves that quest for 5 minutes and goes to the
+    next checked one (only when there is another one to do).
+
+Changes in v1.24
+----------------
+- Quests: the server dropped the connection when the bot talked, clicked, accepted and finished quests too fast.
+  Now every action sent to the server in quest mode (walk to target, talk to NPC, dialog links, accept, choose
+  reward, finish, revive) goes through a queue with 200 ms between one and the next, and the bot does nothing
+  else (no skills) while the queue is working.
+
+Changes in v1.23
+----------------
+- Quest panel: new check box "Revive and keep trying". If the character dies while doing quests, the bot
+  presses the revive button of the death window (as soon as the game allows), rests at the revive spot with the
+  rest potions until "Back to fight %" and walks back to the quest target. Without the box, it stops when dead
+  (as before). Normal hunting (Start) still stops when dead.
+
+Changes in v1.22
+----------------
+- Smaller text in all bot windows (size 16 -> 13).
+
+Changes in v1.21
+----------------
+- Repeat reputation quests: the NPC dialog did not open again right after the delivery. Now, when the same NPC
+  receives and gives the quest, the bot asks for the quest directly (the same link as "Quests could be
+  accepted") and accepts it, without opening the dialog. Talking to the NPC is only the fallback.
+
+Changes in v1.20
+----------------
+- Quest panel: new check box "Repeat reputation quests". After delivering a reputation quest that is not a daily
+  and not a one-time quest (e.g. Snow Mountain Monster of the Snow Village Reputation Merchant), the bot talks to
+  the NPC that gives it, clicks the quest under "Quests could be accepted", accepts it and does it again. Keep
+  the quest checked in the list. If the NPC dialog does not open ("Click <NPC> to accept again"), click the NPC
+  yourself; after 2 minutes without accepting, the bot moves on to the next checked quest.
+
+Changes in v1.19
+----------------
+- Quests with several targets: the bot reads each target's counter (n/m) and goes only to the ones not finished.
+  While hunting, it attacks any monster of the targets still missing.
+- The quest table now has 1577 quests (it was missing the quests of the main table, e.g. The Polluted Peach Forest).
+
+Changes in v1.18
+----------------
+- Quests: kill and collect targets now come from a built-in quest table (monster, place, item and reply NPC),
+  because the quest text has no place link for them. Fixes "nothing left to do" right after Start quests.
+- Quests: when every checked quest is skipped for now, the bot no longer stops; it shows the reason and retries.
+
+Changes in v1.17
+----------------
+- New "Quest" button (next to the title): opens a panel under the window with your accepted quests (the same
+  list as the T window). Check the ones the bot should do and press "Start quests". For each checked quest, in
+  order, the bot:
+    1. walks to the quest target (the place links in the quest text), hunts there inside the hunt radius and
+       attacks only monsters with the target's name (if none is found after a while, any monster for 60 s);
+    2. when the quest is complete, walks to the reply NPC, opens the dialog, clicks the quest and finishes it
+       (if a reward must be chosen, the first one is taken).
+  If the bot cannot open the NPC dialog (status "Click <NPC> to deliver"), click the NPC yourself: the rest is
+  automatic. Quest items: use an Auto Pick pet or "No Auto Loot". Quests with no target place in their text
+  (talk-only, use-item, etc.) are skipped. Potions, rest and Fay work as usual.
+
+Changes in v1.16
+----------------
+- Smoother window drag: once the bot finds the move method that works, it keeps it and stops checking every frame.
+
+Changes in v1.15
+----------------
+- Moving the window: v1.14 did not let go of the mouse. The drag shadow now stays while dragging and is
+  removed when you release the button.
+
+Changes in v1.14
+----------------
+- Moving the window: the game's drag shadow (a copy of the title left on screen) is cancelled.
+
+Changes in v1.13
+----------------
+- Moving the window: the official client never sends "mouse down" to the title, so the drag now starts with
+  the drag-out event (hold the title and drag). The debug counters were removed from the title.
+
+Changes in v1.12
+----------------
+- Moving the window: hold the title and drag. While testing, the title shows counters (d = mouse down,
+  u = mouse up, c = click, m = frames moved, f = frames failed, last method) to find out what fails.
+
+Changes in v1.11
+----------------
+- Moving the window, third try: click the title once and the window follows the mouse; click the title again
+  to drop it. The status shows which method moved it (container / window / window abs) or "Move failed".
+
+Changes in v1.10
+----------------
+- Moving the window, second try for the official client: hold the title bar and move the mouse; the window
+  follows the mouse every frame (the status shows "Moving window"). On the official client the whole WBOT
+  container is moved.
+
+Changes in v1.9
+---------------
+- Fay: when a heal (Heal until %) or a buff is done, the bot drops the ally target and presses TAB
+  (nearest enemy) instead of going back to the old target.
+
+Changes in v1.8
+---------------
+- The window can be moved on the official client too: drag the title bar (the Ext. and Fay panels move with it).
+
+Changes in v1.7
+---------------
+- Heal nonstop keeps every check on: super skill, the normal heal rules (Heal at / until / Switch below) for the
+  whole team and the team buff. The chosen member is healed only when nobody else needs anything.
+
+Changes in v1.6
+---------------
+- Fay heal keys rotate like the skill keys: after a key, the bot waits for its cooldown to start (max 2.5 s)
+  and then tries the next key, skipping keys still on cooldown (before, only the first key was used).
+
+Changes in v1.5
+---------------
+- "Heal nonstop" now heals one chosen member: Yourself / First / Second / Third / Fourth (team frame order).
+
+Changes in v1.4
+---------------
+- Fay panel: "Heal nonstop (lowest HP)" checkbox and "Start Fay only" button.
+
+Changes in v1.3
+---------------
+- "Fay (team healer)" checkbox: opens the Fay panel on the left (buff, heal and super skill for the team).
+
+Changes in v1.2
+---------------
+- "Ext." panel: "Never pick" grid on top, "Keep" equipment table below (part x color, amulets by 1/2/7 stats).
+
+Changes in v1.1
+---------------
+- First equipment filter (part + color, "Amulet: only 7 stats"). Replaced in v1.2.
+
+Files
+-----
+  WBOT.bat           double-click to apply the patch (runs wbot_client.py --wait with the portable Python)
+  python\            portable Python 3.14 (official embeddable package, PSF license in python\LICENSE.txt)
+  wbot_client.py     in-memory patch (TAB, window loader for the official client, open body for looting)
+  ui/frm_wbot.xml    window
+  ui/frm_wbot.lua    bot logic
+
+Install - official client
+-------------------------
+1. Put the zip in the game folder and use "Extract Here" (no extra folder is created; it also works from any
+   other folder, accents and spaces included).
+2. Start the game, then double-click WBOT.bat (or run "python wbot_client.py --wait" in that folder).
+   It also works if you run it before the game: it waits for client.exe.
+3. In game, type -wbot in chat. The window and the Lua are loaded straight from the extracted folder
+   (the client.exe on disk is never changed).
+4. Update without restarting the game: replace the files, run WBOT.bat again and type -wbotr in chat.
+Run WBOT.bat every time the game starts.
+
+Install - Nimbus client
+-----------------------
+The Nimbus window is loaded by ui.xml at game start, so here the files go into the game:
+1. Copy ui/frm_wbot.xml and ui/frm_wbot.lua into the client's ui/ folder.
+2. Add this line as the LAST <File .../> entry of ui/ui.xml (it must load after chat_ex.xml):
+       <File Name="frm_wbot.xml" />
+3. Every time the game starts, run WBOT.bat. In game, type -wbot.
+
+Use
+---
+Type -wbot (or -bot, once the window is loaded) in chat. The command is handled by the client and is
+not sent to the server.
+- Skill keys: main hotkey bar keys, in order, e.g. 1234 (key 0 = slot 10).
+- HP / MP potion (fight): potions usable in combat, hotkey + "below %".
+- HP / MP potion (rest): "wait" potions (e.g. Healing/Mana Potion lvl 7, +HP/MP per second for 15 s, stopped
+  when you move or are attacked), hotkey + "below %". Leave the hotkey empty to disable.
+- Back to fight at %: while resting, the bot waits until HP and MP (the ones with a rest hotkey) reach it.
+- Hunt radius: distance from the spot where you pressed Start.
+Press Start where you want to hunt.
+
+What it does
+------------
+- Targets the nearest enemy with the game's own TAB logic (event "TargetNearestEnemy").
+- Skill rotation: after each key it waits for that skill's cooldown to start (max 2.5 s,
+  WBOT_ESPERA_SKILL), then tries the next key, skipping skills still on cooldown.
+- Normal attack when no skill is ready.
+- HP/MP fight potions by threshold (at most once per second each).
+- Rest mode: with no living target and HP or MP below the rest %, walks back to the start spot, stands still and
+  uses the rest potions (again only after their 15 s, WBOT_EFEITO_DESCANSO) until "Back to fight at %". If HP
+  drops while resting (a monster attacked), it fights back first (8 s without resting, WBOT_REVIDAR).
+- On Start, before the first attack: if HP or MP (the ones with a rest hotkey) is below "Back to fight at %",
+  it rests first.
+- Leaves the target and walks back (auto path) when it goes beyond the radius.
+- Switches target if the current one takes no damage for 20 s.
+- Stops when you die. Settings are saved per character.
+- "Ext." button: opens a 6x5 grid next to the window. Drag items from your bag into it (the item stays in the
+  bag; only its type is saved). While the bot is ON, any item of those types that lands in a NEW bag slot is
+  deleted right away (the pet picks loot on the server, so the client cannot skip it). Right-click a slot to
+  remove it. Items that stack into a pile you already had are not deleted.
+- "Keep" table (below the "Ext." grid): rows Armor, Belt, Armguard, Kneepad, Boots, Cuff, Ring; columns
+  W (white), G (green), B (blue), Gd (golden). Checked = kept, unchecked = deleted when it lands in your bag
+  while the bot is ON. Everything starts checked. "Plus" colors have no box and are always kept.
+  Amulets go by number of stats: 1 (white/green), 2 (Con + 1 resist) and 7 (Con + 5 resists + Max HP%).
+  The 7-stat one is found by counting the element resists in the item text (4 or more).
+- "Fay (team healer)" (checkbox above Start) opens a panel on the left. Team = you + up to 4 members
+  (same data as the team frame). To cast on a member the bot targets him and presses the key; when done it
+  presses TAB (nearest enemy).
+  * Team buff (Robust Spell) + Buff key: any member (you included) without the Robust Spell effect
+    (effect 424, +HP) gets the buff. Out-of-range members are tried again every 6 s.
+  * Heal at HP % / Heal keys / Heal until HP %: when someone drops below the first %, the bot heals the one
+    with the lowest HP until he reaches the second %. Heal keys rotate like the skill keys.
+    Switch below %: while healing, if another member drops below it, the bot switches to him.
+  * Super skill key / Members (2-5) / below HP %: used when at least that many members (you included) are
+    below the %.
+  * With Fay on and Skill keys empty, the bot does not hunt: it only takes care of the team.
+  * Heal nonstop: shows the Team table (Yourself, First, Second, Third, Fourth = the order of the team
+    frame; only one can be checked). Order every cycle: super skill -> normal heal rules for the whole team
+    (Heal at / until / Switch below) -> team buff -> heal the chosen one. So the bot leaves the chosen one
+    when someone else needs heal or buff, and comes back to him right after.
+  * Start Fay only: starts just the Fay part (potions, buff, heal, super skill). No hunting, no walking
+    back to the start spot, no looting. Any Stop button stops it.
+- "No Auto Loot" checkbox (check it when you have no Auto Pick pet, or turn the pet Auto Pick off): after a kill the bot opens the body itself (the same
+  request as clicking it), loots gold and every item that is NOT in the "Ext." grid (compared by icon and name)
+  and closes the loot window. Blocked items stay on the ground. Gives up on a body after 3 s without a list or
+  10 s in total (WBOT_LOOT_ESPERA / WBOT_LOOT_MAX).
+- No looting: let your pet do it.
+
+Settings in frm_wbot.lua
+------------------------
+  WBOT_NIVEL_MIN = 0      minimum GM level (uiGetMyInfo("Authority")) to use the bot.
+                          0 = every player (default in this package); 9 = GM only.
+  WBOT_ESPERA_SKILL = 2.5 max seconds to wait for a skill to fire before moving on.
+
+Server side
+-----------
+The automatic anti-robot questions stop the bot. To turn them off, set
+AutoAskFlag = 0 in local/common/config/anti_robot.lua on the game server
+(GMs can still ask manually).
+
+How the patch works
+-------------------
+TAB raises the local event "TargetNearestEnemy". wbot_client.py hooks uiSendTestEvent (unused by the game UI):
+when the text starts with "TargetNe" it raises that event the same way uiSkill_NormalAttack raises its own.
+Any other text follows the original code.
+  Nimbus:   uiSendTestEvent 0xC38BC0, event 0x1340450, manager 0xA54A20 [vt+0x4C], raise 0xA5CA60
+  Official: uiSendTestEvent 0xBE90E0, event 0x1136780, manager 0x9EA8B0 [vt+0x5C], raise 0x9F4CA0
+Official only: uiChatSendChatMessage is hooked so "-wbot" loads ui/frm_wbot.xml with the "ui pushstring"
+path (XML doc / ParseString / UI manager), with "enable same name" on. The loader treats the first XML node
+as a widget, so everything goes inside one container widget (wbWBot); the Lua is loaded with dofile().
+13,127,680-byte build: uiSendTestEvent 0xBF52D0, event 0x1145EF0, chat 0x93ED40, UI loader 0xC92F60.
+Open body: uiSendTestEvent("WBOTV<id>") sends EV_C2S_ViewDropItem {'d', id} like the body-click handler
+(Nimbus 0x12415F8/0x423D8A/0xA94E70, official 2023 0x105FB98/0x8829A0/0xA65990, 2026 0x106F230/0x88C680/0xA71B80).
+
+Known limitations
+-----------------
+- In PK areas TAB may select a player.
+- No resurrect / return after death, no buff keys yet.
+- The radius uses map coordinates; 40 is a starting value.

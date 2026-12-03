@@ -1,0 +1,1556 @@
+-- WBOT modulo 41_follow: Follow (seguir um membro do time) e Sync Mount.
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- v1.169: as linhas "FOLLOW ..." vao sempre (log ligado ou nao) para <pasta>/wbot_follow_<personagem>.txt (ate 200 KB)
+WBOT_FOLLOW_LOG_MAX = 200000
+function WBOT_FollowLog(txt)
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
+	local nome = uiGetMyInfo and uiGetMyInfo("Role")
+	if nome == nil or nome == "" then return end
+	local limpo = string.gsub(tostring(nome), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local arq = WBOT_CFG_DIR .. "wbot_follow_" .. limpo .. ".txt"
+	local modo = ((WBOT.followLogTam or 0) > WBOT_FOLLOW_LOG_MAX) and "w" or "a"
+	local ok, f = pcall(io.open, arq, modo)
+	if not ok or f == nil then return end
+	if modo == "w" then WBOT.followLogTam = 0 end
+	if WBOT.followLogTam == nil then WBOT.followLogTam = f:seek("end") or 0 end
+	local h = (os and os.date) and os.date("%H:%M:%S") or ""
+	local linha = string.format("%s %9.2f %s\n", h, WBOT.relogio or 0, (string.gsub(tostring(txt), "[\r\n]+", " | ")))
+	f:write(linha)
+	f:close()
+	WBOT.followLogTam = WBOT.followLogTam + string.len(linha)
+end
+
+-- v1.162: FOLLOW (painel Team, pedido do usuario). O escolhido (First..Fourth = uiTeamGetMemberInfo(1..4)) fora de
+-- batalha: o bot anda atras dele (posicao = uiWorldMap_GetSelfTeamOtherPlayerInfo, a mesma do M: Name, ContinentId,
+-- PosX, PosY). Em batalha: ataca o alvo dele, depois de "Wait to attack (s)" se a caixa estiver marcada.
+-- O jogo nao da o alvo de outro jogador: cada WBOT ligado grava <pasta>/wbot_luta_<nome>.txt = "seq id" (id do alvo
+-- vivo da luta, 0 = fora de batalha). Seguido sem WBOT (ou em outro PC): batalha = HP dele caindo nos ultimos
+-- WBOT_FOLLOW_LUTA s e o alvo e o mais perto (TAB). Apanhando, o bot luta na hora com quem bate.
+-- Vale com Start normal (no modo Quest e no cave run nao).
+WBOT_FOLLOW_PERTO = 4       -- fica a ate 4 do seguido
+WBOT_FOLLOW_ANDAR = 1       -- s entre pedidos de caminho
+WBOT_FOLLOW_MOVEU = 3       -- o seguido andou mais que isso do destino pedido = caminho novo
+WBOT_FOLLOW_LUTA = 6        -- s depois do HP do seguido cair = ainda em batalha (sem arquivo)
+WBOT_FOLLOW_LONGE = 12      -- em batalha, mais longe que isso do seguido = chega perto antes de atacar
+WBOT_FOLLOW_VELHO = 3       -- arquivo sem mudar ha mais que isso = WBOT do seguido parado
+WBOT_FOLLOW_GRAVA = 0.5
+WBOT_FOLLOW_VISTOS = WBOT_FOLLOW_VISTOS or {}
+
+function WBOT_FollowLigado()
+	return WBOT_GetCfg("WBotFollow") == "1"
+end
+
+function WBOT_FollowAlvoN()
+	local n = tonumber(WBOT_GetCfg("WBotFollowAlvo") or "")
+	if n and n >= 1 and n <= 4 then return n end
+	return nil
+end
+
+function WBOT_FollowEspera()
+	if WBOT_GetCfg("WBotFollowWaitOn") ~= "1" then return 0 end
+	local eb = WBOT_Filho("ebFollowWait")
+	local v = eb and tonumber(eb:getText())
+	if v == nil then v = tonumber(WBOT_GetCfg("WBotFollowWait") or "") end
+	return v or 0
+end
+
+function WBOT_FollowArq(nome)
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	return WBOT_CFG_DIR .. "wbot_luta_" .. limpo .. ".txt"
+end
+
+function WBOT_FollowGravar(agora)
+	if agora < (WBOT.followGravaProx or 0) then return end
+	WBOT.followGravaProx = agora + WBOT_FOLLOW_GRAVA
+	local me = WBOT_CfgNome()
+	if me == nil or io == nil or io.open == nil then return end
+	local luta = 0
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local vivo = tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid)   -- v1.188
+	if vivo then
+		if WBOT.followTId == tid and WBOT.followTHp and thp < WBOT.followTHp then WBOT.followTCaiu = agora end
+		if WBOT.followTId ~= tid then WBOT.followTCaiu = nil end
+		WBOT.followTId, WBOT.followTHp = tid, thp
+		if WBOT.ligado and WBOT_EmBatalha(agora) then luta = tid end
+		if agora - (WBOT.followTCaiu or -999) < WBOT_FOLLOW_LUTA then luta = tid end
+	else
+		WBOT.followTId, WBOT.followTHp, WBOT.followTCaiu = nil, nil, nil
+	end
+	local cc, x, y = WBOT_Posicao()
+	pcall(WBOT_RotaAprender, agora, cc)   -- v1.174: cliquei num NPC e troquei de mapa = rota aprendida
+	if not (WBOT.ligado and WBOT.modoQuest) then pcall(WBOT_QTemGravar, agora, me, true) end   -- v2.94: quests para quem me segue
+	pcall(WBOT_SitAnunciar, agora, me)   -- v2.96: o ajudante grava se estou sentado
+	local sit = 9
+	local okSit, eu = pcall(WBOT_SentadoEu, agora)
+	if okSit and eu == true then sit = 1 elseif okSit and eu == false then sit = 0 end
+	WBOT.followSeq = (WBOT.followSeq or 0) + 1
+	local ok, f = pcall(io.open, WBOT_FollowArq(me), "w")
+	if ok and f then
+		local mt = WBOT.meuTele   -- v1.171: teleporte que acabei de clicar
+		local tq, td, tp = 0, 0, 0
+		if mt and agora - mt[3] < 30 then tq, td, tp = WBOT.meuTeleSeq or 0, mt[1], mt[2] end
+		local rq = WBOT.qRota   -- v1.181: campos 10-11 = cena e ponto da rota da cave (time junto na cave)
+		local rc, ri = 0, 0
+		-- v1.182: basta estar na cave da rota (o rotaCaveAte de 1 s expirava nas lutas e o arquivo saia "0 0")
+		if rq and rq.cena and rq.i and rq.cena == cc and WBOT.ligado then rc, ri = rq.cena, rq.i end
+		-- v2.32: campo 12 = apanhando agora (HP caindo; o time na cave para e ajuda mesmo sem saber o alvo)
+		-- v2.96: campo 13 = sentado (1 sim, 0 nao, 9 = nao sei: WBOT.bat fechado)
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, WBOT_Apanhando(agora) and 1 or 0, sit))   -- v1.172: campo 9 = montado
+		f:close()
+	end
+end
+
+-- alvo de luta do seguido: id (0 = fora de batalha) ou nil (sem arquivo / WBOT dele parado)
+function WBOT_FollowLerLuta(agora, nome)
+	if io == nil or io.open == nil or nome == nil then return nil end
+	local ls = WBOT_LerLinhas(WBOT_FollowArq(nome), 1)   -- v2.85
+	if ls == nil then return nil end
+	local l = ls[1]
+	local _, _, seq, id = string.find(l or "", "^(%d+) (%d+)")
+	if seq == nil then return nil end
+	local v = WBOT_FOLLOW_VISTOS[nome]
+	if v == nil or v.seq ~= seq then
+		v = {seq = seq, quando = agora}
+		WBOT_FOLLOW_VISTOS[nome] = v
+	end
+	if agora - v.quando > WBOT_FOLLOW_VELHO then return nil end
+	local _, _, pc, px, py = string.find(l or "", "^%d+ %d+ (%-?%d+) (%-?%d+) (%-?%d+)")   -- v1.163
+	local pos
+	if pc and tonumber(pc) ~= 0 then pos = {tonumber(pc), tonumber(px), tonumber(py)} end
+	local _, _, tq, td, tp = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ (%d+) (%d+) (%d+)")   -- v1.171
+	local tele
+	if tq and tonumber(tq) > 0 then tele = {tonumber(tq), tonumber(td), tonumber(tp)} end
+	local _, _, mo = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ (%d+)")   -- v1.172
+	local montado
+	if mo then montado = (mo == "1") end
+	local _, _, rc, ri = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ (%d+) (%d+)")   -- v1.181
+	local rota
+	if rc and tonumber(rc) > 0 then rota = {tonumber(rc), tonumber(ri)} end
+	local _, _, ap = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.32
+	local _, _, st = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.96
+	local sentado
+	if st == "1" then sentado = true elseif st == "0" then sentado = false end
+	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado
+end
+
+-- v1.163: estou numa cave/instancia (ali a posicao do time no mapa nao vale)
+function WBOT_FollowNaCave(cc)
+	if cc == nil then return false end
+	return (WBOT_MAPAS and WBOT_MAPAS[cc] ~= nil) or (WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cc] ~= nil)
+		or (WBOT_CAVES_SAIDA and WBOT_CAVES_SAIDA[cc] ~= nil) or (WBOT_CAVES and WBOT_CAVES[cc] ~= nil) or false
+end
+WBOT_FOLLOW_OUTRO_MAPA = 8   -- s entre pedidos de caminho para outro mapa
+
+function WBOT_FollowMembro(n)
+	if uiTeamGetMemberInfo == nil then return nil end
+	local ok, _, oid, _, buffs, online, _, nome, _, _, hp = pcall(uiTeamGetMemberInfo, n)
+	if not ok or nome == nil or tostring(nome) == "" then return nil end
+	local m = {nome = tostring(nome), id = oid, hp = tonumber(hp),
+		online = (online == true or (type(online) == "number" and online ~= 0))}
+	if type(buffs) == "table" then   -- v1.172: montado = efeito de montaria (2001, ou o mesmo icone) nos buffs dele
+		m.montado = false
+		local icone
+		if uiSkill_GetEffectClassInfo then
+			local _, ic = uiSkill_GetEffectClassInfo(WBOT_EFEITO_MONTARIA)
+			icone = ic
+		end
+		for _, e in pairs(buffs) do
+			e = tonumber(e)
+			if e == WBOT_EFEITO_MONTARIA then m.montado = true end
+			if e and icone and uiSkill_GetEffectClassInfo then
+				local _, ic = uiSkill_GetEffectClassInfo(e)
+				if ic == icone then m.montado = true end
+			end
+		end
+	end
+	if uiWorldMap_GetSelfTeamOtherPlayerInfo then
+		local ok2, lt = pcall(uiWorldMap_GetSelfTeamOtherPlayerInfo)
+		if ok2 and type(lt) == "table" then
+			for _, t in ipairs(lt) do
+				if t.Name ~= nil and tostring(t.Name) == m.nome and t.PosX and t.PosY then
+					m.c, m.x, m.y = t.ContinentId, t.PosX, t.PosY
+				end
+			end
+		end
+	end
+	return m
+end
+
+function WBOT_FollowSt(texto)
+	WBOT_Estado(texto)
+	local lb = WBOT_Filho("lbFollowSt")
+	if lb then lb:SetText(texto) end
+end
+
+-- anda ate o seguido (pedido de novo a cada WBOT_FOLLOW_ANDAR s, ou quando ele se afastou do destino)
+function WBOT_FollowAndar(agora, m, F)
+	local d = F.dest
+	local mudou = d == nil or d[1] ~= m.c or math.abs(d[2] - m.x) + math.abs(d[3] - m.y) > WBOT_FOLLOW_MOVEU
+	local c0 = WBOT_Posicao()
+	if c0 and m.c ~= c0 then   -- v1.163: outro mapa: pede menos (o auto path entre mapas e longo)
+		mudou = d == nil or d[1] ~= m.c
+		if not mudou and agora < (F.prox or 0) then return end
+		F.prox = agora + WBOT_FOLLOW_OUTRO_MAPA
+		F.dest = {m.c, m.x, m.y}
+		pcall(WBOT_Andar, "follow", m.c, m.x, m.y)
+		return
+	end
+	-- v2.33: na cave com rota desenhada, longe dele (ou travado na reta) = segue pela rota ponto a ponto
+	if WBOT_FollowCaveRota(agora, m, F, c0) then return end
+	-- v1.167: o uiWorldMap_AutoWalk anda em linha reta e para em obstaculo. Travado = EU sem sair do lugar por
+	-- WBOT_FOLLOW_PRESO s com ELE parado (ele andando nao conta: o destino muda e a reta e refeita). Ai usa o auto
+	-- path (uiTaskActiveLocate, o caminho pelos nos do mapa) ate chegar ou ele andar mais de WBOT_FOLLOW_AP_MOVEU.
+	local _, mx, my = WBOT_Posicao()
+	local P = F.preso
+	if P == nil or math.abs(mx - P.mx) + math.abs(my - P.my) > WBOT_FOLLOW_PRESO_ANDOU
+		or math.abs(m.x - P.hx) + math.abs(m.y - P.hy) > WBOT_FOLLOW_PRESO_ELE then
+		F.preso = {t = agora, mx = mx, my = my, hx = m.x, hy = m.y}
+	elseif not F.ap and agora - P.t >= WBOT_FOLLOW_PRESO then
+		F.ap = {c = m.c, x = m.x, y = m.y, t = agora}
+		F.prox = 0
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW stuck at %d,%d: auto path to %d,%d", mx, my, m.x, m.y)) end
+	end
+	if F.ap and (F.ap.c ~= m.c or math.abs(m.x - F.ap.x) + math.abs(m.y - F.ap.y) > WBOT_FOLLOW_AP_MOVEU
+		or agora - F.ap.t > WBOT_FOLLOW_AP_MAX) then
+		F.ap, F.preso = nil, nil
+	end
+	if F.ap then
+		if agora >= (F.prox or 0) then
+			F.prox = agora + WBOT_FOLLOW_AP_PEDIR
+			F.dest = {m.c, m.x, m.y}
+			pcall(WBOT_Andar, "follow:ap", m.c, math.floor(m.x), math.floor(m.y), m.nome)   -- auto path (ou reto)
+		end
+		F.apAgora = true
+		return
+	end
+	F.apAgora = false
+	-- v2.2: sem repedir a cada 1 s (cada pedido replaneja a rota e, longe, o personagem nao saia do lugar)
+	if WBOT_Perseguir(agora, "follow", m.c, m.x, m.y) then F.dest = {m.c, m.x, m.y} end
+end
+-- ===== v2.33: seguir dentro da cave pela rota desenhada (WBOT_CAVE_ROTA). Antes (v1.179) so entrava na rota depois de
+-- 3 s travado com ELE parado; ele andando zerava a conta e, andando mais de 10, a rota era largada: o seguidor voltava
+-- para a reta (de encontro a pedra), travava, ia pela rota, largava de novo (o vai-e-volta). E o proximo ponto era
+-- recalculado a cada tick a partir do ponto mais perto de mim. Agora: longe dele (> WBOT_FOLLOW_CAVE_RETA) ou travado
+-- na reta = modo rota (F.cr), que so acaba ao chegar no ponto da rota mais perto dele (ou a WBOT_FOLLOW_CAVE_FIM dele).
+-- O alvo (F.cr.k) so muda quando chego nele; o proximo sai do alvo atual (nao do ponto mais perto de mim).
+WBOT_FOLLOW_CAVE_RETA = 15      -- mais longe que isso dele na cave = vai pela rota
+WBOT_FOLLOW_CAVE_FIM = 8        -- cheguei a isso dele = volta a reta
+WBOT_FOLLOW_CAVE_CHEGOU = 3     -- distancia do ponto da rota para dar o ponto por alcancado
+WBOT_FOLLOW_CAVE_ENTRA = 6      -- mais longe que isso da rota = vai primeiro ao ponto da rota mais perto
+WBOT_FOLLOW_CAVE_PARADO = 3     -- s sem andar indo a um ponto = pede de novo; na 2a vez pula o ponto
+WBOT_FOLLOW_CAVE_ATALHO = 9     -- pontos da rota a ate isso um do outro se ligam (a rota passa de novo)
+
+function WBOT_FollowCaveRota(agora, m, F, c0)
+	local rota = WBOT_CAVE_ROTA and c0 and WBOT_CAVE_ROTA[c0]
+	if rota == nil or c0 ~= m.c or m.x == nil or table.getn(rota) < 2 then F.cr = nil return false end
+	local _, mx, my = WBOT_Posicao()
+	if mx == nil then return false end
+	local dist = math.sqrt((mx - m.x) * (mx - m.x) + (my - m.y) * (my - m.y))
+	local function perto(px, py)
+		local mi, md = 1, nil
+		for k, q in ipairs(rota) do
+			local dd = (q[1] - px) * (q[1] - px) + (q[2] - py) * (q[2] - py)
+			if md == nil or dd < md then mi, md = k, dd end
+		end
+		return mi, math.sqrt(md or 0)
+	end
+	local R = F.cr
+	if R == nil then
+		if dist <= WBOT_FOLLOW_CAVE_RETA and not F.ap then return false end
+		if agora < (F.crFimAte or 0) and not F.ap then return false end   -- acabou ha pouco (ele fora da rota): reta
+		local i, di = perto(mx, my)
+		local j = perto(m.x, m.y)
+		local k = i
+		if di <= WBOT_FOLLOW_CAVE_ENTRA and i ~= j then k = WBOT_RotaGrafoProx(rota, i, j, WBOT_FOLLOW_CAVE_ATALHO) or i end
+		R = {k = k, pedido = 0, mx = mx, my = my, parado = agora, falhas = 0}
+		F.cr = R
+		F.ap, F.preso = nil, nil
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: from point %d (me %d,%d) to point %d (%s at %d,%d, dist %d)",
+			k, mx, my, j, m.nome, m.x, m.y, dist)) end
+	end
+	if dist <= WBOT_FOLLOW_CAVE_FIM then          -- cheguei nele
+		F.cr = nil
+		return false
+	end
+	local j = perto(m.x, m.y)
+	local q = rota[R.k]
+	local dk = math.sqrt((mx - q[1]) * (mx - q[1]) + (my - q[2]) * (my - q[2]))
+	if dk <= WBOT_FOLLOW_CAVE_CHEGOU then
+		if R.k == j then                            -- no ponto da rota mais perto dele: daqui e reta
+			F.cr, F.crFimAte = nil, agora + 6
+			return false
+		end
+		R.k = WBOT_RotaGrafoProx(rota, R.k, j, WBOT_FOLLOW_CAVE_ATALHO) or j
+		R.pedido, R.falhas, R.parado = 0, 0, agora
+		q = rota[R.k]
+	end
+	-- andando? parado WBOT_FOLLOW_CAVE_PARADO s = pede de novo; na 2a vez pula para o proximo ponto
+	if math.abs(mx - R.mx) + math.abs(my - R.my) > 1 then
+		R.mx, R.my, R.parado = mx, my, agora
+	elseif agora - R.parado >= WBOT_FOLLOW_CAVE_PARADO then
+		R.parado, R.falhas, R.pedido = agora, R.falhas + 1, 0
+		if R.falhas >= 2 and R.k ~= j then
+			local k0 = R.k
+			R.k = WBOT_RotaGrafoProx(rota, R.k, j, WBOT_FOLLOW_CAVE_ATALHO) or j
+			R.falhas = 0
+			q = rota[R.k]
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: stuck going to point %d, next %d", k0, R.k)) end
+		end
+	end
+	if R.pedido == 0 or R.pedidoK ~= R.k then    -- so pede ao mudar de ponto (ou parado): sem repedir a cada tick
+		R.pedido, R.pedidoK = agora, R.k
+		F.dest = {m.c, m.x, m.y}
+		pcall(WBOT_Andar, "follow:rota", c0, q[1], q[2])
+	end
+	F.apAgora = true
+	return true
+end
+
+WBOT_FOLLOW_PRESO = 3          -- s sem sair do lugar (com o seguido parado) = travado na reta
+WBOT_FOLLOW_PRESO_ANDOU = 1.5  -- andei mais que isso = nao travado
+WBOT_FOLLOW_PRESO_ELE = 3      -- ele andou mais que isso = recomeca a contar (nao e travar)
+WBOT_FOLLOW_AP_MOVEU = 10      -- no auto path: ele andou mais que isso do ponto pedido = volta a reta
+WBOT_FOLLOW_AP_PEDIR = 6       -- s entre pedidos do auto path (cada pedido recomeca o caminho)
+WBOT_FOLLOW_AP_MAX = 60        -- s maximos no auto path para o mesmo ponto
+WBOT_FOLLOW_PULO = 60          -- ele mudou de lugar mais que isso de uma vez (ou de mapa) = teleportou
+WBOT_FOLLOW_JUNTO = 20         -- "do meu lado" antes do pulo
+
+-- v1.167: linha de teleporte que leva de perto de "antes" (estacao de saida a ate 40) para perto de "depois" (ate 60)
+function WBOT_FollowLinhaPulo(antes, depois)
+	if WBOT_LINHAS == nil or WBOT_ESTACOES == nil then return nil end
+	local lv = WBOT_MeuNivel()
+	local melhor, md = nil, nil
+	for _, l in ipairs(WBOT_LINHAS) do
+		local a, b = WBOT_ESTACOES[l[1]], WBOT_ESTACOES[l[2]]
+		if a and b and lv >= l[3] and lv <= l[4] and a[1] == antes[1] and b[1] == depois[1] then
+			local da = math.abs(a[2] - antes[2]) + math.abs(a[3] - antes[3])
+			local db = math.abs(b[2] - depois[2]) + math.abs(b[3] - depois[3])
+			if da <= 40 and db <= 60 and (md == nil or da + db < md) then melhor, md = l, da + db end
+		end
+	end
+	return melhor
+end
+
+-- ===== v1.166: FOLLOW INTELIGENTE (pedido do usuario). Para ir ate o seguido:
+-- 1) nivel: a zona do M onde ele esta (WBOT_ZONAS, nivel = 20% mais baixos dos monstros que nascem ali) mais alta que
+--    o meu nivel + WBOT_FOLLOW_NIVEL_FOLGA = nao vai ("too dangerous", aviso no chat); cave: o nivel pedido
+--    (WBOT_CAVE_NIVEL, ectype.csv) e o da zona da cave. Excecao: ja estou na mesma cave que ele.
+-- 2) teleporte: plano (Dijkstra) entre andar direto e andar ate uma estacao + linha (WBOT_ESTACOES/WBOT_LINHAS,
+--    traffic_station/traffic_line oficiais, so linhas do meu nivel) + andar; usa se economiza WBOT_FOLLOW_GANHO.
+--    Na estacao: abre o dialogo do NPC (pacote do clique WBOTI, clique simulado WBOTC, funcao de falar) e clica no
+--    link "traffic:Station?from=&to=" pelo tratador do dialogo (como o transporte da rota da cave).
+-- 3) cave: ele numa cave e eu fora = vou ao NPC de entrada (WBOT_CAVES) e entro (em time o jogo poe na instancia do
+--    time); eu numa cave e ele fora/outra cave = saio (WBOT_QSairCave).
+WBOT_FOLLOW_NIVEL_FOLGA = 2    -- vai se meu nivel + 2 >= nivel da zona
+WBOT_FOLLOW_K_TELE = 60        -- custo de usar um teleporte (em coordenadas andadas)
+WBOT_FOLLOW_K_MAPA = 3000      -- custo de andar para outro mapa pelo auto path do jogo
+WBOT_FOLLOW_GANHO = 150        -- o caminho com teleporte tem de ser pelo menos isso mais curto
+WBOT_FOLLOW_TELE_MIN = 150     -- mais perto que isso nem procura teleporte
+WBOT_FOLLOW_PLANO = 3          -- s entre planos
+WBOT_FOLLOW_TELE_CLIQUE = 1    -- s entre tentativas na estacao (v1.171: era 1,5)
+WBOT_FOLLOW_K_SEM = 400        -- v2.78: custo a mais de estacao cujo NPC pode nao existir
+WBOT_FOLLOW_TELE_SEM = 8       -- v2.78: s em cima do ponto sem o NPC a vista = desiste
+WBOT_FOLLOW_TELE_SEM_FORA = 900
+WBOT_FOLLOW_TELE_TEMPO = 25    -- s na estacao sem teleportar = desiste dela
+WBOT_FOLLOW_TELE_RUIM = 300    -- s que a estacao que falhou fica fora do plano
+WBOT_FOLLOW_AVISO = 60         -- s entre avisos no chat
+
+-- zona do M (a menor que contem o ponto) ou nil
+function WBOT_FollowZona(c, x, y)
+	if WBOT_ZONAS == nil or c == nil or x == nil then return nil end
+	local melhor, area = nil, nil
+	for _, z in ipairs(WBOT_ZONAS) do
+		if z[2] == c and x >= z[3] and x <= z[5] and y <= z[4] and y >= z[6] then
+			local a = (z[5] - z[3]) * (z[4] - z[6])
+			if area == nil or a < area then melhor, area = z, a end
+		end
+	end
+	return melhor
+end
+
+function WBOT_FollowEhCave(c)
+	if c == nil then return false end
+	if (WBOT_CAVE_NIVEL and WBOT_CAVE_NIVEL[c] ~= nil) or (WBOT_CAVES and WBOT_CAVES[c] ~= nil) then return true end
+	-- v1.174: mapa com rota por NPC (ex.: mapa da guilda, cena 9) nao e cave para o Follow
+	if WBOT_RotaNpcTem and WBOT_RotaNpcTem(c) then return false end
+	return WBOT_FollowNaCave(c)
+end
+
+-- texto do perigo (nao vai) ou nil
+function WBOT_FollowPerigo(m, c)
+	local lv = WBOT_MeuNivel()
+	if lv <= 0 or m.c == nil then return nil end
+	if WBOT_FollowEhCave(m.c) then
+		if c == m.c then return nil end          -- ja estou na cave com ele (do lado): segue sempre
+		local req = WBOT_CAVE_NIVEL and WBOT_CAVE_NIVEL[m.c]
+		if req and lv < req then
+			return string.format("%s is in a cave that needs lv %d (you are lv %d)", m.nome, req, lv), "c" .. m.c
+		end
+	end
+	local z = WBOT_FollowZona(m.c, m.x, m.y)
+	if z and z[7] > 0 and lv + WBOT_FOLLOW_NIVEL_FOLGA < z[7] then
+		return string.format("%s is in %s (monsters lv %d+). You are lv %d: too dangerous to go",
+			m.nome, z[9] or "?", z[7], lv), "z" .. z[1]
+	end
+	return nil
+end
+
+-- plano de viagem de (c,x,y) ate (tc,tx,ty): {de, para, custo, direto} da 1a linha a usar, ou nil (andar)
+function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora)
+	if WBOT_ESTACOES == nil or WBOT_LINHAS == nil then return nil end
+	local E = WBOT_ESTACOES
+	local function andar(c1, x1, y1, c2, x2, y2)
+		if c1 == c2 then return math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)) end
+		if WBOT_FollowEhCave(c1) or WBOT_FollowEhCave(c2) then return nil end   -- cave nao se entra andando
+		return WBOT_FOLLOW_K_MAPA
+	end
+	local function usavel(k)
+		local e = E[k]
+		if e == nil or (ruim[k] or 0) > agora then return false end
+		if WBOT.estRuim and (WBOT.estRuim[k] or 0) > agora then return false end   -- v2.78
+		if WBOT_FollowEhCave(e[1]) and e[1] ~= c and e[1] ~= tc then return false end
+		return true
+	end
+	local saidas = {}               -- [de] = {para, ...}
+	local nos = {}
+	for _, l in ipairs(WBOT_LINHAS) do
+		if lv >= l[3] and lv <= l[4] and usavel(l[1]) and usavel(l[2]) then
+			saidas[l[1]] = saidas[l[1]] or {}
+			table.insert(saidas[l[1]], l[2])
+			nos[l[1]], nos[l[2]] = true, true
+		end
+	end
+	local dist, prim, feito = {}, {}, {}
+	for k in pairs(nos) do
+		local d = saidas[k] and andar(c, x, y, E[k][1], E[k][2], E[k][3])
+		if d then dist[k] = d end
+	end
+	local direto = andar(c, x, y, tc, tx, ty)
+	local melhor, melhorPrim = direto, nil
+	while true do
+		local k, dk = nil, nil
+		for n, d in pairs(dist) do
+			if not feito[n] and (dk == nil or d < dk) then k, dk = n, d end
+		end
+		if k == nil or (melhor and dk >= melhor) then break end
+		feito[k] = true
+		local ek = E[k]
+		if prim[k] then                  -- cheguei aqui por teleporte: daqui posso andar ao destino
+			local dg = andar(ek[1], ek[2], ek[3], tc, tx, ty)
+			if dg and (melhor == nil or dk + dg < melhor) then melhor, melhorPrim = dk + dg, prim[k] end
+			for n in pairs(nos) do        -- ou andar ate outra estacao
+				if not feito[n] and saidas[n] then
+					local dn = andar(ek[1], ek[2], ek[3], E[n][1], E[n][2], E[n][3])
+					if dn and (dist[n] == nil or dk + dn < dist[n]) then dist[n], prim[n] = dk + dn, prim[k] end
+				end
+			end
+		end
+		for _, j in ipairs(saidas[k] or {}) do
+			local dj = dk + WBOT_FOLLOW_K_TELE
+			-- v2.78: estacao cujo NPC nao aparece no jogo
+			if WBOT_ESTACAO_SEM and WBOT_ESTACAO_SEM[k] then dj = dj + WBOT_FOLLOW_K_SEM end
+			if not feito[j] and (dist[j] == nil or dj < dist[j]) then
+				dist[j], prim[j] = dj, prim[k] or {k, j}
+			end
+		end
+	end
+	if melhorPrim and (direto == nil or melhor + WBOT_FOLLOW_GANHO < direto) then
+		return {de = melhorPrim[1], para = melhorPrim[2], custo = melhor, direto = direto}
+	end
+	return nil
+end
+
+-- usa a estacao do plano. true = cuidando disso
+function WBOT_FollowTele(agora, F, c, x, y)
+	local T = F.tele
+	local e, ep = WBOT_ESTACOES[T.de], WBOT_ESTACOES[T.para]
+	if e == nil or ep == nil then F.tele = nil; return false end
+	-- chegou no destino do teleporte (ou trocou de mapa / pulou de lugar): pronto
+	if c == ep[1] and math.abs(x - ep[2]) + math.abs(y - ep[3]) < 40 then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW teleport ok " .. T.de .. "->" .. T.para) end
+		F.tele, F.plano, F.planoProx, F.dest = nil, nil, 0, nil
+		WBOT_IrFim()
+		return false
+	end
+	local loc = {e[1], e[2], e[3], e[5], e[4]}
+	local d = (c == e[1]) and WBOT_QDist(loc) or 99999
+	if d > WBOT_Q_PERTO_NPC then
+		T.chegou = nil
+		if agora - T.ini > 180 then        -- nao chega na estacao
+			F.ruim[T.de] = agora + WBOT_FOLLOW_TELE_RUIM
+			F.tele, F.plano = nil, nil
+			return false
+		end
+		WBOT_QIr(agora, loc)
+		WBOT_FollowSt(string.format("Follow: going to %s (teleport to %s) %s", e[5], ep[6] or ep[5],
+			d < 99999 and tostring(math.floor(d)) or "other map"))
+		return true
+	end
+	WBOT_IrFim()
+	T.chegou = T.chegou or agora
+	-- v2.78 (log do Char14): 25 s e 19 tentativas no Panda 8677 da Sky Village, que nao existe (nenhum objeto do tipo)
+	if d <= 3 and e[4] and e[4] > 0 and agora - T.chegou > WBOT_FOLLOW_TELE_SEM then
+		local dl = uiGetglobal("layWorld.frmDialogerEx")
+		if not T.clicou and not (dl and dl:getVisible()) and table.getn(WBOT_RotaObjs(e[4])) == 0 then
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW station " .. T.de .. ": NPC is not there") end
+			WBOT.estRuim = WBOT.estRuim or {}
+			WBOT.estRuim[T.de] = agora + WBOT_FOLLOW_TELE_SEM_FORA
+			F.ruim[T.de] = WBOT.estRuim[T.de]
+			F.tele, F.plano = nil, nil
+			return false
+		end
+	end
+	if agora - T.chegou > WBOT_FOLLOW_TELE_TEMPO then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW teleport failed at station " .. T.de) end
+		F.ruim[T.de] = agora + WBOT_FOLLOW_TELE_RUIM
+		F.tele, F.plano = nil, nil
+		return false
+	end
+	-- v1.167: o teleporte funciona montado (pedido do usuario): nao desce
+	if agora < (T.prox or 0) then return true end
+	T.prox = agora + WBOT_FOLLOW_TELE_CLIQUE
+	T.cliques = (T.cliques or 0) + 1
+	-- v1.168: o dialogo da estacao chega no event_interactive_with_npc; o WBOT_FollowDialogo (no WBOT_QEvento) le os
+	-- links "traffic:Station?from=&to=" que o NPC oferece de verdade e clica no do destino (ou no que deixa mais perto)
+	WBOT.followViagem = agora + 3
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local objs = (e[4] and e[4] > 0) and WBOT_RotaObjs(e[4]) or {}
+	if dlg and dlg:getVisible() then
+		T.dlgVisto = T.dlgVisto or agora
+		-- dialogo aberto sem o evento (ou sem link de estacao): o link do plano pelo tratador do clique
+		if agora - T.dlgVisto >= 3 and not T.clicou then
+			local link = "traffic:Station?from=" .. T.de .. "&to=" .. T.para
+			local ed = SAPI.GetChild(dlg, "edtdialogerTest")
+			if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
+				T.clicou = agora
+				pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, link)
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW teleport click (plan) " .. link) end
+			end
+		end
+	else
+		T.dlgVisto = nil
+		if T.clicou and agora - T.clicou > 4 then T.clicou = nil end   -- clicou e nao teleportou: tenta de novo
+		-- v1.171: o log mostrou que so a interacao por tipo abre o dialogo (o WBOTI nao; o WBOT_QFalar alterna os
+		-- dois por conta propria, por isso as vezes a 1a tentativa falhava). Interacao direta; WBOTI so a cada 3a.
+		local terceira = T.cliques - 3 * math.floor(T.cliques / 3) == 0
+		local como
+		if not terceira and e[4] and e[4] > 0 and uiUserHelpInteractiveByClassId then
+			como = "interact"
+			pcall(uiUserHelpInteractiveByClassId, e[4])
+		elseif not terceira and e[4] and e[4] > 0 then
+			como = "talk"
+			WBOT_QFalar(agora, e[5], e[4])
+		elseif objs[1] then
+			como = "WBOTI" .. objs[1]
+			pcall(uiUserSetTarget, objs[1])
+			uiSendTestEvent("WBOTI" .. objs[1])
+		elseif e[4] and e[4] > 0 then
+			como = "talk"
+			WBOT_QFalar(agora, e[5], e[4])
+		end
+		if WBOT_Log then
+			local tipos = {}
+			if WBOT_QNpcTipos then
+				local okT, tt = pcall(WBOT_QNpcTipos, e[5], e[4])
+				if okT and tt then tipos = tt end
+			end
+			pcall(WBOT_Log, string.format("FOLLOW station %d try %d: %s npc=%s type=%s objs=%d nearTypes=%s pos=%d,%d npcPos=%d,%d",
+				T.de, T.cliques, tostring(como), tostring(e[5]), tostring(e[4]), table.getn(objs), table.concat(tipos, ","),
+				math.floor(x), math.floor(y), e[2], e[3]))
+		end
+	end
+	WBOT_FollowSt(string.format("Follow: teleport %s -> %s (%d)", e[6] or e[5], ep[6] or ep[5], T.cliques))
+	return true
+end
+
+-- v1.168: dialogo do NPC da estacao (chamado pelo WBOT_QEvento). true = tratou
+function WBOT_FollowDialogo(texto)
+	local F = WBOT.follow
+	if F and F.npcV and (WBOT.followViagem or 0) > WBOT_Agora() then return WBOT_FollowNpcVDialogo(texto) end   -- v1.173
+	local T = F and F.tele
+	if T == nil or (WBOT.followViagem or 0) <= WBOT_Agora() then return false end
+	if T.clicou and WBOT_Agora() - T.clicou < 3 then return true end   -- v1.171: evento repetido: ja clicou
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW dialog text: " .. string.sub(texto, 1, 300)) end
+	local links = {}
+	for l in WBOT_Itera(texto, 'hlink="String:(traffic:Station[^"]*)"') do table.insert(links, l) end
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW station dialog: " .. table.concat(links, " | ")) end
+	if table.getn(links) == 0 then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW station dialog without traffic links: " .. string.sub(texto, 1, 400)) end
+		return false
+	end
+	local esc
+	for _, l in ipairs(links) do
+		local _, _, to = string.find(l, "to=(%d+)")
+		if tonumber(to) == T.para then esc = l end
+	end
+	if esc == nil and F.alvoViagem and WBOT_ESTACOES then   -- o destino do plano nao esta no menu: o que deixa mais perto
+		local a = F.alvoViagem
+		local md
+		for _, l in ipairs(links) do
+			local _, _, to = string.find(l, "to=(%d+)")
+			local ep = WBOT_ESTACOES[tonumber(to) or 0]
+			if ep and ep[1] == a[1] then
+				local d = math.sqrt((ep[2] - a[2]) * (ep[2] - a[2]) + (ep[3] - a[3]) * (ep[3] - a[3]))
+				if md == nil or d < md then esc, md = l, d end
+			end
+		end
+		if esc then
+			local _, _, to = string.find(esc, "to=(%d+)")
+			T.para = tonumber(to)
+		end
+	end
+	if esc == nil then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW station dialog: destination " .. T.para .. " not offered") end
+		return false
+	end
+	T.clicou = WBOT_Agora()
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local ed = dlg and SAPI.GetChild(dlg, "edtdialogerTest")
+	WBOT_Fila(function()
+		if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
+			pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, esc)
+		end
+	end, WBOT_ESPERA_DIALOGO)
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW teleport click " .. esc) end
+	return true
+end
+
+-- vai ate o seguido (fora de batalha ou em batalha longe). Devolve true se andando/esperando
+function WBOT_FollowIr(agora, m, F, c, x, y)
+	F.ruim = F.ruim or {}
+	WBOT.qProxFalar = WBOT.qProxFalar or 0   -- fora do modo Quest
+	local perigo, chave = WBOT_FollowPerigo(m, c)
+	if perigo then
+		F.tele, F.plano, F.dest = nil, nil, nil
+		WBOT_IrFim()
+		WBOT_FollowSt("Follow: " .. perigo)
+		if F.avisoChave ~= chave or agora >= (F.avisoProx or 0) then
+			F.avisoChave, F.avisoProx = chave, agora + WBOT_FOLLOW_AVISO
+			pcall(uiClientMsg, "WBOT Follow: " .. perigo .. ".", true)
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW danger " .. perigo) end
+		end
+		return true
+	end
+	-- v1.173: repetindo os links dele num NPC
+	if F.npcV and WBOT_FollowNpcV(agora, F, c, x, y) then return true end
+	-- v1.174/1.175: ele em outro mapa: passagem por NPC da base (caves, guilda, aprendidas), em cadeia (sair de uma
+	-- cave, ir a entrada de outra...). Na passagem: abre o dialogo pelo tipo do NPC e clica o link (F.npcV).
+	local tc, tx, ty = m.c, m.x, m.y
+	local rn = (c and m.c and c ~= m.c) and WBOT_RotaNpcPara(agora, c, m.c) or nil
+	F.rotaNpc = rn
+	local cave
+	if rn and not F.npcV then
+		local dn = (rn[1] == c) and math.sqrt((x - rn[2]) * (x - rn[2]) + (y - rn[3]) * (y - rn[3])) or 99999
+		if dn <= WBOT_Q_PERTO_NPC then
+			F.npcV = {r = {cena = rn[1], x = rn[2], y = rn[3], obj = 0, nome = rn[4], links = rn[6], tipo = rn[7] or nil},
+				i = 1, ini = agora, cliques = 0}
+			F.tele, F.plano = nil, nil
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW %s is in map %d: using %s type %s (%s) to map %d", m.nome, m.c,
+				rn[4], tostring(rn[7]), table.concat(rn[6], " > "), rn[5])) end
+			return WBOT_FollowNpcV(agora, F, c, x, y)
+		end
+		tc, tx, ty = rn[1], rn[2], rn[3]
+		WBOT_FollowSt(string.format("Follow: going to %s (to %s's map) %s", rn[4], m.nome, dn < 99999 and tostring(math.floor(dn)) or "other map"))
+	elseif not rn then
+		-- sem passagem conhecida: regras antigas (sair da cave / entrada da cave dele)
+		if c and c ~= m.c and WBOT_FollowEhCave(c) then
+			WBOT.followViagem = agora + 2
+			if WBOT_QSairCave(agora, m.c) then
+				WBOT_FollowSt("Follow: leaving cave to follow " .. m.nome)
+				return true
+			end
+		end
+		cave = (c ~= m.c and WBOT_FollowEhCave(m.c)) and WBOT_CAVES and WBOT_CAVES[m.c] and WBOT_CAVES[m.c][1]
+		if c ~= m.c and WBOT_FollowEhCave(m.c) and not cave then
+			WBOT_FollowSt("Follow: " .. m.nome .. " is in another map (no known way: use the NPC once with WBOT on both)")
+			return true
+		end
+		if cave then tc, tx, ty = cave[4], cave[5], cave[6] end
+	end
+	F.alvoViagem = {tc, tx, ty}   -- v1.168: o WBOT_FollowDialogo escolhe o destino mais perto daqui
+	local dist = 99999
+	if c == tc then dist = math.sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty)) end
+	-- teleporte em andamento continua; senao, planeja de tempos em tempos
+	if F.tele == nil and dist > WBOT_FOLLOW_TELE_MIN and agora >= (F.planoProx or 0) then
+		F.planoProx = agora + WBOT_FOLLOW_PLANO
+		local ok, p = pcall(WBOT_FollowPlano, c, x, y, tc, tx, ty, WBOT_MeuNivel(), F.ruim, agora)
+		F.plano = ok and p or nil
+		if not F.plano and WBOT_Log then
+			pcall(WBOT_Log, string.format("FOLLOW plan: walk (lv %d, %s)", WBOT_MeuNivel(), ok and "no faster teleport" or tostring(p)))
+		end
+		if F.plano then
+			F.tele = {de = F.plano.de, para = F.plano.para, ini = agora}
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW plan station %d->%d cost %d (walk %s)",
+				F.plano.de, F.plano.para, math.floor(F.plano.custo), tostring(F.plano.direto and math.floor(F.plano.direto)))) end
+		end
+	end
+	if F.tele and WBOT_FollowTele(agora, F, c, x, y) then return true end
+	if cave then
+		-- entrada da cave dele
+		WBOT.followViagem = agora + 2
+		WBOT.qCave = m.c
+		local ent = {cave[4], cave[5], cave[6], cave[3], cave[2]}
+		if dist > WBOT_Q_PERTO_NPC then
+			WBOT_QIr(agora, ent)
+			if dist < 99999 then WBOT_CaveTentar(agora, m.c) end
+			WBOT_FollowSt(string.format("Follow: %s is in a cave, going to the entrance (%s)", m.nome,
+				dist < 99999 and tostring(math.floor(dist)) or "other map"))
+		else
+			WBOT_IrFim()
+			local temLink = WBOT_CaveTentar(agora, m.c)
+			if not temLink or agora >= (WBOT.caveReabrir or 0) then
+				if temLink then WBOT.caveReabrir = agora + WBOT_CAVE_REABRIR end
+				WBOT_QFalar(agora, ent[4], ent[5])
+			end
+			WBOT_FollowSt("Follow: entering " .. m.nome .. "'s cave (try " .. tostring(WBOT.caveTent or 0) .. ")")
+		end
+		return true
+	end
+	if WBOT.qCave and (WBOT.followViagem or 0) > 0 then WBOT.qCave = nil end
+	if rn then                                       -- v1.174: indo ao NPC da rota
+		-- v2.97 (log do Char9 na Snake Cave): dentro da cave o caminho reto ate o NPC de saida batia na pedra e o
+		-- seguidor ficava parado; com rota desenhada na cave, vai pela rota ate o ponto mais perto do NPC
+		if F.tele == nil and c == rn[1] and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[c] then
+			local alvo = {c = rn[1], x = rn[2], y = rn[3], nome = rn[4]}
+			local okR, rR = pcall(WBOT_FollowCaveRota, agora, alvo, F, c)
+			if okR and rR then return true end
+		end
+		if F.tele == nil then WBOT_QIr(agora, {rn[1], rn[2], rn[3], rn[4], 0}) end
+		return true
+	end
+	WBOT_FollowAndar(agora, m, F)
+	return true
+end
+
+-- ===== v1.172: SYNC MOUNT (pedido do usuario). Caixa "Sync Mount" (WBotFollowMonta) + tecla do "Mount / key".
+-- Ja cheguei nele (a ate WBOT_FOLLOW_MONTA_PERTO): ele montado = monto; ele a pe = desco. No caminho (mais longe,
+-- outro mapa ou indo para uma estacao) = sempre montado. Montado dele: campo 9 do arquivo do WBOT dele; sem o WBOT,
+-- o efeito de montaria na lista de buffs do time (uiTeamGetMemberInfo). Em batalha perto dele nao mexe (a luta manda).
+WBOT_FOLLOW_MONTA_PERTO = 10   -- "ja cheguei" para copiar a montaria dele
+WBOT_FOLLOW_MONTA_ESPERA = 4   -- s esperando o efeito de montaria aparecer/sumir depois de cada aperto
+WBOT_FOLLOW_MONTA_VEZES = 3    -- apertos seguidos sem efeito = desiste por WBOT_FOLLOW_MONTA_FALHOU s
+WBOT_FOLLOW_MONTA_FALHOU = 30
+
+function WBOT_FollowMontaLigado()
+	return WBOT_GetCfg("WBotFollowMonta") == "1"
+end
+
+-- true = parado montando/descendo (o tick para aqui)
+function WBOT_FollowMontaSync(agora, F, m, dist, c)
+	if not WBOT_FollowMontaLigado() then return false end
+	local tecla = WBOT_MontaTecla()
+	if tecla == nil then return false end
+	if c and WBOT_FollowEhCave(c) then return false end   -- v1.179: na cave nao se monta (o log tentava sem parar)
+	local emRota = dist > WBOT_FOLLOW_MONTA_PERTO or F.tele ~= nil or c ~= m.c
+	local quer
+	if emRota then
+		quer = true
+	elseif m.montado ~= nil then
+		quer = m.montado
+	else
+		return false                     -- nao sei se ele esta montado: nao mexe
+	end
+	local montado = WBOT_Montado()
+	if montado == quer then
+		F.montaN, F.montaAte = 0, nil
+		return false
+	end
+	if agora < (F.montaFalhou or 0) then return false end
+	if quer and WBOT_EmBatalha(agora) then return false end   -- em batalha nao monta
+	if F.montaAte and agora < F.montaAte then                -- apertou ha pouco: espera o efeito
+		WBOT_FollowSt(quer and "Follow: mounting" or "Follow: dismounting")
+		return quer and emRota                                -- no caminho, para enquanto monta
+	end
+	if (F.montaN or 0) >= WBOT_FOLLOW_MONTA_VEZES then
+		F.montaN, F.montaFalhou = 0, agora + WBOT_FOLLOW_MONTA_FALHOU
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW mount: key " .. tecla .. " did not work") end
+		return false
+	end
+	if not WBOT_ApertarMontaria(tecla) then
+		F.montaFalhou = agora + WBOT_FOLLOW_MONTA_FALHOU
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW mount: no shortcut button with key " .. tecla .. " (" .. (quer and "mount" or "dismount") .. ")") end
+		return false
+	end
+	F.montaN = (F.montaN or 0) + 1
+	F.montaAte = agora + WBOT_FOLLOW_MONTA_ESPERA
+	if WBOT_Log then
+		pcall(WBOT_Log, string.format("FOLLOW mount: %s (%s, %s %s)", quer and "mount" or "dismount",
+			emRota and "on the way" or "arrived", m.nome, tostring(m.montado)))
+	end
+	WBOT_FollowSt(quer and "Follow: mounting" or "Follow: dismounting")
+	return quer and emRota
+end
+
+function WBOT_FollowMontaClique(self)
+	WBOT_SetCfg("WBotFollowMonta", (self:getChecked() == true) and "1" or "0")
+	WBOT_FollowCarregar()
+end
+
+-- executa: anda ate o NPC, abre o dialogo (o WBOT_FollowDialogo clica). true = cuidando disso
+function WBOT_FollowNpcV(agora, F, c, x, y)
+	local V = F.npcV
+	local r = V.r
+	if V.pos0 == nil then V.pos0 = {c, x, y} end
+	-- pulei (outro mapa ou longe de onde estava): pronto
+	if V.clicou and (c ~= V.pos0[1] or math.abs(x - V.pos0[2]) + math.abs(y - V.pos0[3]) > WBOT_FOLLOW_PULO) then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW repeat ok (" .. r.nome .. ")") end
+		F.npcV = nil
+		return false
+	end
+	if agora - V.ini > WBOT_LINK_TEMPO then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW repeat failed at " .. r.nome .. " (step " .. V.i .. ")") end
+		F.npcV = nil
+		return false
+	end
+	WBOT.followViagem = agora + 3
+	local loc = {r.cena, r.x, r.y, r.nome, 0}
+	local d = (c == r.cena) and WBOT_QDist(loc) or 99999
+	if d > WBOT_Q_PERTO_NPC and not V.clicou then
+		V.pos0 = {c, x, y}
+		WBOT_QIr(agora, loc)
+		WBOT_FollowSt("Follow: going to " .. r.nome)
+		return true
+	end
+	WBOT_IrFim()
+	if not V.clicou then V.pos0 = {c, x, y} end
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	if dlg and dlg:getVisible() then
+		WBOT_FollowSt(string.format("Follow: %s, step %d/%d", r.nome, V.i, table.getn(r.links)))
+		return true
+	end
+	if agora < (V.prox or 0) then return true end
+	V.prox = agora + WBOT_FOLLOW_TELE_CLIQUE
+	if V.clicou and agora - V.clicou < 4 then return true end   -- clicou: espera o pulo (ou a proxima pagina)
+	V.cliques = V.cliques + 1
+	local tipos = WBOT_QNpcTipos(r.nome, r.tipo or WBOT_TipoPorNome(r.nome, r.cena)) or {}   -- v1.175: tipo da base
+	local terceira = V.cliques - 3 * math.floor(V.cliques / 3) == 0
+	local objs = (r.tipo and WBOT_RotaObjs(r.tipo)) or {}
+	local oid = (r.obj and r.obj ~= 0) and r.obj or objs[1]
+	if (terceira or tipos[1] == nil) and oid then
+		pcall(uiUserSetTarget, oid)
+		uiSendTestEvent("WBOTI" .. oid)
+	elseif tipos[1] and uiUserHelpInteractiveByClassId then
+		local t = tipos[1 + math.mod(V.cliques, table.getn(tipos))]
+		pcall(uiUserHelpInteractiveByClassId, t)
+	end
+	if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW repeat try %d: %s types=%s obj=%s", V.cliques, r.nome,
+		table.concat(tipos, ","), tostring(r.obj))) end
+	WBOT_FollowSt(string.format("Follow: opening %s (%d)", r.nome, V.cliques))
+	return true
+end
+
+-- dialogo durante a repeticao: clica o link do passo (ou o primeiro que bate com algum passo seguinte)
+function WBOT_FollowNpcVDialogo(texto)
+	local F = WBOT.follow
+	local V = F and F.npcV
+	if V == nil then return false end
+	if V.clicou and WBOT_Agora() - V.clicou < 1.5 then return true end   -- evento repetido
+	local ofer = {}
+	for l in WBOT_Itera(texto, 'hlink="([^"]*)"') do table.insert(ofer, l) end
+	local n = table.getn(V.r.links)
+	if V.i > n then return true end   -- v1.178: todos os passos clicados: so espera o pulo (sem repetir no log)
+	for i = V.i, n do
+		for _, l in ipairs(ofer) do
+			if WBOT_LinkBate(V.r.links[i], l) then
+				V.i, V.clicou = i + 1, WBOT_Agora()
+				local esc = string.gsub(string.gsub(l, "&amp;", "&"), "^String:", "")
+				local dlg = uiGetglobal("layWorld.frmDialogerEx")
+				local ed = dlg and SAPI.GetChild(dlg, "edtdialogerTest")
+				WBOT_Fila(function()
+					if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
+						pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, esc)
+					end
+				end, WBOT_ESPERA_DIALOGO)
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW repeat click " .. esc) end
+				return true
+			end
+		end
+	end
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW repeat: step " .. V.i .. " (" .. tostring(V.r.links[V.i]) .. ") not in dialog; links: " .. table.concat(ofer, " | ")) end
+	return false
+end
+
+-- ===== v2.33/v2.35 (pedidos do usuario): Stone City Return Charm e Guild Token pela tecla escolhida no painel Team.
+-- Os dois levam a Stone City (item.dat oficial: Charm 1089 = Teleport(178,-516,1), 2 s, nao funciona em combate nem
+-- dentro de cave (IsInDungeon=0); Token 4034 = Teleport(241,-478,1), so fora de combate, recarga 10 min). v2.35: o item
+-- e mais um "teleporte" no plano de viagem: usa quando ir por Stone City (custo WBOT_FOLLOW_SC_CUSTO + o melhor caminho
+-- de Stone City ate ele, com andar e as Transport Fay) sai pelo menos WBOT_FOLLOW_SC_GANHO mais barato que o melhor
+-- caminho daqui. Vale com ele em Stone City e tambem em Moon Dragon Village, Jade City etc. (Stone City e o centro das
+-- linhas). Antes de usar: para de andar e DESCE da montaria (montado o jogo nao usa: log da v2.33, o Charm nao levou);
+-- depois de chegar: monta de novo (tecla do "Mount / key") e segue ele. Ordem: Charm, depois Token; sem pulo em
+-- WBOT_FOLLOW_SC_ESPERA s = o proximo; nenhum = WBOT_FOLLOW_SC_FALHOU s sem tentar. Em combate nao usa.
+-- Seguindo um teleporte que ele clicou (F.tele.seguiu) ou repetindo os links dele num NPC (F.npcV) tambem nao.
+WBOT_FOLLOW_SC_ESPERA = 15
+WBOT_FOLLOW_SC_FALHOU = 120
+WBOT_FOLLOW_SC_CUSTO = 60       -- custo do item no plano (como um teleporte: 2 s de uso + carregar)
+WBOT_FOLLOW_SC_GANHO = 100      -- ir por Stone City tem de sair pelo menos isso mais barato
+WBOT_FOLLOW_SC_MIN = 150        -- mais perto dele que isso (mesmo mapa) nem pensa no item
+WBOT_FOLLOW_SC_DESCE = 3        -- s esperando descer da montaria (por aperto) antes de usar o item
+WBOT_FOLLOW_SC_ITENS = {
+	{"cbFollowCharm", "WBotFollowCharmOn", "ebFollowCharm", "WBotFollowCharm", "Stone City Return Charm", 1, 178, -516, true},
+	{"cbFollowToken", "WBotFollowTokenOn", "ebFollowToken", "WBotFollowToken", "Guild Token", 1, 241, -478, false},
+}
+
+function WBOT_EmStoneCity(c, x, y)
+	local z = WBOT_FollowZona(c, x, y)
+	local nome = z and z[9]
+	return nome ~= nil and string.sub(nome, 1, 10) == "Stone City"
+end
+
+function WBOT_FollowScTecla(it)
+	if WBOT_GetCfg(it[2]) ~= "1" then return nil end
+	local eb = WBOT_Filho(it[3])
+	local t = eb and eb:getText()
+	if type(t) ~= "string" or t == "" then t = WBOT_GetCfg(it[4]) end
+	if type(t) ~= "string" then return nil end
+	t = string.upper(string.gsub(t, "%s", ""))
+	if t == "" then return nil end
+	return t
+end
+
+-- custo do melhor caminho (andar ou com teleportes de estacao) de (c,x,y) ate (tc,tx,ty); 99999 = nao da
+function WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, ruim, agora)
+	local ok, p = pcall(WBOT_FollowPlano, c, x, y, tc, tx, ty, lv, ruim or {}, agora)
+	if ok and p then return p.custo end
+	if c == tc then return math.sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty)) end
+	if WBOT_FollowEhCave(c) or WBOT_FollowEhCave(tc) then return 99999 end
+	return WBOT_FOLLOW_K_MAPA
+end
+
+-- itens disponiveis agora (marcados, com tecla e botao na barra, e que valem aqui)
+function WBOT_FollowScItens(c)
+	local lst = {}
+	for i, it in ipairs(WBOT_FOLLOW_SC_ITENS) do
+		local tecla = WBOT_FollowScTecla(it)
+		if tecla and not (it[9] and WBOT_FollowEhCave(c)) and WBOT_BotaoDaTecla(tecla) then
+			table.insert(lst, i)
+		end
+	end
+	return lst
+end
+
+-- vale ir por Stone City com o item? (texto do motivo ou nil)
+function WBOT_FollowScVale(agora, F, m, c, x, y, dist)
+	if m.c == nil or m.x == nil or c == nil then return nil end
+	if c == m.c and dist <= WBOT_FOLLOW_SC_MIN then return nil end
+	if WBOT_EmStoneCity(c, x, y) then return nil end              -- ja estou em Stone City: anda/teleporta daqui
+	local tc, tx, ty = m.c, m.x, m.y
+	if c ~= m.c and WBOT_FollowEhCave(m.c) then                  -- ele numa cave: o destino e a entrada
+		local cave = WBOT_CAVES and WBOT_CAVES[m.c] and WBOT_CAVES[m.c][1]
+		if cave == nil then return nil end
+		tc, tx, ty = cave[4], cave[5], cave[6]
+	end
+	local lv = WBOT_MeuNivel()
+	local daqui = WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, F.ruim, agora)
+	local deSC = WBOT_FOLLOW_SC_CUSTO + WBOT_FollowCusto(1, 178, -516, tc, tx, ty, lv, F.ruim, agora)
+	if deSC + WBOT_FOLLOW_SC_GANHO < daqui then
+		return string.format("from here %d, via Stone City %d", math.floor(math.min(daqui, 99999)), math.floor(deSC))
+	end
+	return nil
+end
+
+-- v2.36 (teste do usuario: o Charm nunca saia): o uso do item leva WBOT_FOLLOW_SC_USO s (Charm: 2 s, item.dat) e
+-- qualquer movimento corta. Na v2.33-2.35 o bot mandava "andar ate onde estou" (coordenada arredondada) no mesmo instante
+-- do aperto: o personagem andava ~1 e o uso era cortado (log do Char2: -335,-298 -> -334,-297). Agora: (1) desce da
+-- montaria; (2) se esta andando, um unico pedido de parar e espera ficar PARADO WBOT_FOLLOW_SC_PARADO s; (3) aperta e,
+-- durante o uso e a carga, nao manda nada (sem andar, sem pocao: WBOT.usandoItemAte); (4) se o personagem se mexer
+-- durante o uso (sem pular), espera parar e aperta de novo (ate WBOT_FOLLOW_SC_VEZES por item).
+WBOT_FOLLOW_SC_PARADO = 1.0     -- s parado (a pe) antes de apertar
+WBOT_FOLLOW_SC_USO = 3          -- s de uso (Charm 2 s + folga): nao mexe em nada
+WBOT_FOLLOW_SC_VEZES = 2        -- apertos por item (o 2o so se o uso foi cortado por movimento)
+
+-- true = cuidando disso (o Follow para aqui)
+function WBOT_FollowStoneCity(agora, F, m, c, x, y, dist)
+	local V = F.volta
+	-- parado? (posicao igual desde o tick anterior)
+	if V then
+		if V.px == nil or math.abs(x - V.px) + math.abs(y - V.py) > 0.2 or c ~= V.pc then
+			V.paradoDesde, V.movendo = agora, true
+		end
+		V.pc, V.px, V.py = c, x, y
+	end
+	if V and V.ate then
+		if c ~= V.c or math.abs(x - V.x) + math.abs(y - V.y) > WBOT_FOLLOW_PULO then   -- pulei
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: " .. V.nome .. " ok, now at " .. tostring(c) .. " " ..
+				math.floor(x) .. "," .. math.floor(y)) end
+			F.volta, WBOT.usandoItemAte = nil, nil
+			F.tele, F.plano, F.ap, F.preso, F.dest, F.cr, F.planoProx = nil, nil, nil, nil, nil, nil, 0
+			F.montarAte = agora + 12                    -- monta de novo e vai atras dele
+			return false
+		end
+		local mexeu = math.abs(x - V.x) + math.abs(y - V.y) > 0.5
+		if agora < (WBOT.hpCaiuAte or 0) then           -- apanhando: o golpe cortou e nao adianta repetir agora
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: attacked while using " .. V.nome) end
+			F.volta, WBOT.usandoItemAte = nil, nil
+			F.scProx = agora + WBOT_FOLLOW_PLANO
+			return false
+		end
+		if mexeu and agora < V.usoAte + 1 then          -- mexeu durante o uso: cortou; espera parar e aperta de novo
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW Stone City: moved while using %s (%d,%d -> %d,%d), again",
+				V.nome, math.floor(V.x), math.floor(V.y), math.floor(x), math.floor(y))) end
+			V.ate, WBOT.usandoItemAte = nil, nil
+			if (V.vezes or 0) >= WBOT_FOLLOW_SC_VEZES then V.i, V.vezes = V.i + 1, 0 end
+		elseif agora < V.ate then
+			WBOT_FollowSt(string.format("Follow: using %s (key %s), %d s", V.nome, V.tecla, math.ceil(V.ate - agora)))
+			return true
+		else
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: " .. V.nome .. " did not teleport") end
+			V.i, V.ate, V.vezes, WBOT.usandoItemAte = V.i + 1, nil, 0, nil
+		end
+	end
+	if V == nil then
+		if agora < (F.voltaFalhou or 0) then return false end
+		if agora < (WBOT.hpCaiuAte or 0) or WBOT_EmBatalha(agora) then return false end
+		if (F.tele and F.tele.seguiu) or F.npcV then return false end
+		if agora < (F.scProx or 0) then return false end
+		F.scProx = agora + WBOT_FOLLOW_PLANO
+		local itens = WBOT_FollowScItens(c)
+		if itens[1] == nil then return false end
+		local motivo = WBOT_FollowScVale(agora, F, m, c, x, y, dist)
+		if motivo == nil then return false end
+		V = {i = 1, itens = itens, c = c, x = x, y = y, pc = c, px = x, py = y, paradoDesde = agora}
+		F.volta = V
+		F.tele, F.plano = nil, nil
+		WBOT_IrFim()
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW Stone City: %s at %d %d,%d, %s: using the item",
+			m.nome, m.c, math.floor(m.x), math.floor(m.y), motivo)) end
+	end
+	if agora < (WBOT.hpCaiuAte or 0) then F.volta = nil return false end
+	-- 1) desce da montaria (montado o jogo nao usa)
+	if WBOT_Montado() then
+		local mt = WBOT_MontaTecla()
+		if mt and (V.desceN or 0) < 3 then
+			if agora >= (V.desceAte or 0) then
+				WBOT.followMontadoAte = 0
+				WBOT_ApertarMontaria(mt)
+				V.desceN, V.desceAte = (V.desceN or 0) + 1, agora + WBOT_FOLLOW_SC_DESCE
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: dismounting to use the item") end
+			end
+			WBOT_FollowSt("Follow: dismounting to use the item")
+			return true
+		end
+	end
+	-- 2) parado: andando = um pedido de parar (onde estou) e espera ficar quieto
+	if agora - (V.paradoDesde or agora) < WBOT_FOLLOW_SC_PARADO then
+		if V.movendo and not V.parou then
+			V.parou = true
+			pcall(WBOT_Andar, "follow:item", c, x, y)
+		end
+		WBOT_FollowSt("Follow: stopping to use the item")
+		return true
+	end
+	-- 3) aperta o item (Charm, depois Token) e espera o pulo sem mexer em nada
+	while V.i <= table.getn(V.itens) do
+		local it = WBOT_FOLLOW_SC_ITENS[V.itens[V.i]]
+		local tecla = WBOT_FollowScTecla(it)
+		if tecla then
+			if WBOT_ApertarMontaria(tecla) then
+				V.vezes = (V.vezes or 0) + 1
+				V.tecla, V.nome = tecla, it[5]
+				V.ate, V.usoAte = agora + WBOT_FOLLOW_SC_ESPERA, agora + WBOT_FOLLOW_SC_USO
+				V.c, V.x, V.y, V.parou, V.movendo = c, x, y, nil, nil
+				WBOT.usandoItemAte = V.ate
+				if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW Stone City: using %s (key %s) at %d,%d, try %d",
+					it[5], tecla, math.floor(x), math.floor(y), V.vezes)) end
+				WBOT_FollowSt("Follow: using " .. it[5])
+				return true
+			end
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: no shortcut button with key " .. tecla .. " (" .. it[5] .. ")") end
+		end
+		V.i, V.vezes = V.i + 1, 0
+	end
+	F.volta, F.voltaFalhou, WBOT.usandoItemAte = nil, agora + WBOT_FOLLOW_SC_FALHOU, nil
+	return false
+end
+
+-- depois do item: monta de novo (tecla do "Mount / key") para ir atras dele. true = parado montando
+function WBOT_FollowScMontar(agora, F)
+	if F.montarAte == nil then return false end
+	if agora > F.montarAte or WBOT_Montado() then F.montarAte, F.montarN = nil, nil return false end
+	local mt = WBOT_MontaTecla()
+	if mt == nil or agora < (WBOT.hpCaiuAte or 0) then F.montarAte = nil return false end
+	if agora >= (F.montarProx or 0) then
+		if (F.montarN or 0) >= 3 then F.montarAte = nil return false end
+		F.montarN, F.montarProx = (F.montarN or 0) + 1, agora + 4
+		WBOT_ApertarMontaria(mt)
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: mounting to go after him") end
+	end
+	WBOT.followMontadoAte = agora + 1.5
+	WBOT_FollowSt("Follow: mounting")
+	return true
+end
+
+function WBOT_FollowScClique(self, n)
+	WBOT_SetCfg(WBOT_FOLLOW_SC_ITENS[n][2], (self:getChecked() == true) and "1" or "0")
+	if WBOT.follow then WBOT.follow.volta, WBOT.follow.voltaFalhou = nil, nil end
+	WBOT_FollowCarregar()
+end
+
+-- true = o tick para aqui (seguindo / esperando); false = a caca normal ataca (WBOT.ini = minha posicao)
+function WBOT_Follow(agora)
+	if not WBOT_FollowLigado() then return false end
+	local n = WBOT_FollowAlvoN()
+	if n == nil then
+		WBOT_FollowSt("Follow: choose who (Team panel)")
+		return true
+	end
+	local m = WBOT_FollowMembro(n)
+	if m == nil then
+		WBOT_FollowSt("Follow: no team member " .. n)
+		return true
+	end
+	local F = WBOT.follow
+	if F == nil or F.nome ~= m.nome then
+		F = {nome = m.nome}
+		WBOT.follow = F
+	end
+	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
+	F.hp = m.hp
+	local inimigo, posArq, teleArq, montArq, _, _, sitArq = WBOT_FollowLerLuta(agora, m.nome)
+	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
+	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
+	local emLuta = (inimigo ~= nil and inimigo ~= 0) or agora - (F.hpCaiu or -999) < WBOT_FOLLOW_LUTA
+	if emLuta then
+		if F.lutaDesde == nil then F.lutaDesde = agora end
+	else
+		F.lutaDesde = nil
+	end
+	local c, x, y = WBOT_Posicao()
+	-- v1.163: na cave, sem arquivo, a posicao do time aponta para outro mapa (errada): nao anda
+	if posArq == nil and m.c and c and m.c ~= c and WBOT_FollowNaCave(c) then m.x, m.c, m.semPos = nil, nil, true end
+	local dist = 99999
+	if c and m.c and c == m.c then dist = math.sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y)) end
+	-- v1.167: ele estava do meu lado e "pulou" (outro mapa ou mais de WBOT_FOLLOW_PULO de uma vez) = pegou um
+	-- teleporte: uso a mesma linha (estacao perto de onde ele estava -> estacao perto de onde ele apareceu). Sem linha
+	-- conhecida (ou eu nao estava perto) = planeja de novo na hora (o plano escolhe teleporte ou andar).
+	-- v1.171: ele CLICOU num teleporte (campos 6-8 do arquivo dele) e eu estava do lado: vou para a mesma estacao ja
+	if posArq and teleArq == nil and F.teleSeqVisto == nil then F.teleSeqVisto = 0 end   -- arquivo sem teleporte ainda
+	if teleArq then
+		if F.teleSeqVisto == nil then
+			F.teleSeqVisto = teleArq[1]          -- 1a leitura: so guarda (pode ser de antes)
+		elseif F.teleSeqVisto ~= teleArq[1] then
+			F.teleSeqVisto = teleArq[1]
+			local e = WBOT_ESTACOES and WBOT_ESTACOES[teleArq[2]]
+			local perto = e and c == e[1] and math.abs(x - e[2]) + math.abs(y - e[3]) <= 60
+			if perto and (agora <= (F.pertoAte or 0) or dist <= WBOT_FOLLOW_JUNTO) then
+				if not (F.tele and F.tele.para == teleArq[3]) then
+					F.tele, F.plano = {de = teleArq[2], para = teleArq[3], ini = agora, seguiu = true}, nil
+					F.ap, F.preso, F.dest = nil, nil, nil
+					WBOT_IrFim()
+				end
+				if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW %s clicked teleport %d->%d: going too", m.nome, teleArq[2], teleArq[3])) end
+			end
+		end
+	end
+	-- v1.173: links que ele clicou em qualquer NPC
+	pcall(WBOT_LinkSeguir, agora, F, m, c, x, y, dist)
+	if F.linkPend then
+		if F.linkPend.viagem then
+			WBOT_LinkComecar(agora, F, "travel link")
+		elseif agora - F.linkPend.t > WBOT_LINK_ESPERA then
+			F.linkPend = nil
+		end
+	end
+	if m.x and m.c then
+		local u = F.ultPos
+		local pulou = u and (u[1] ~= m.c or math.abs(u[2] - m.x) + math.abs(u[3] - m.y) > WBOT_FOLLOW_PULO)
+		if pulou and F.linkPend then                -- v1.173: clicou num NPC e pulou: repito os links dele
+			WBOT_LinkComecar(agora, F, "he moved")
+			F.ultPos = {m.c, m.x, m.y}
+			pulou = false
+		elseif pulou and F.npcV then                -- ja repetindo: o pulo dele nao muda nada
+			F.ultPos = {m.c, m.x, m.y}
+			pulou = false
+		end
+		if pulou then
+			local l = agora <= (F.pertoAte or 0) and WBOT_FollowLinhaPulo(u, {m.c, m.x, m.y}) or nil
+			if l and F.tele and F.tele.para == l[2] then
+				-- ja indo pela mesma linha (clique dele visto antes): segue
+			elseif l then
+				F.tele, F.plano = {de = l[1], para = l[2], ini = agora, seguiu = true}, nil
+				if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW %s took teleport %d->%d: same", m.nome, l[1], l[2])) end
+			else
+				F.tele, F.plano, F.planoProx = nil, nil, 0
+				if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW %s jumped (no line found, lv %d, near %s): new plan",
+					m.nome, WBOT_MeuNivel(), tostring(agora <= (F.pertoAte or 0)))) end
+			end
+			F.ap, F.preso, F.dest = nil, nil, nil
+			F.scProx = 0                     -- v2.35: ele pulou: ve na hora se vale o item para Stone City
+			WBOT_IrFim()
+		end
+		F.ultPos = {m.c, m.x, m.y}
+		if dist <= WBOT_FOLLOW_JUNTO then F.pertoAte = agora + 5 end
+		if agora >= (F.logPos or 0) and WBOT_Log then   -- v1.169: a cada 5 s, onde ele esta e de onde veio a posicao
+			F.logPos = agora + 5
+			pcall(WBOT_Log, string.format("FOLLOW %s at %d %d,%d (%s) me %s %d,%d dist %d tele=%s", m.nome, m.c, math.floor(m.x),
+				math.floor(m.y), posArq and "file" or "team map", tostring(c), math.floor(x or 0), math.floor(y or 0),
+				math.floor(math.min(dist, 99999)), F.tele and (F.tele.de .. "->" .. F.tele.para) or "-"))
+		end
+	end
+	-- v2.33: ele foi para Stone City e estou longe: Return Charm / Guild Token pela tecla
+	local okSc, rSc = pcall(WBOT_FollowStoneCity, agora, F, m, c, x, y, dist)
+	if okSc and rSc then return true end
+	local okMo, rMo = pcall(WBOT_FollowScMontar, agora, F)   -- v2.35: chegou pelo item: monta e vai
+	if okMo and rMo then return true end
+	local function cacaAqui()
+		WBOT.followAte = agora + 1
+		if c then WBOT.ini = {c, x, y} end
+		WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = false, false, false
+		return false
+	end
+	-- v1.168: montaria: fora de batalha (ou longe dele) nunca desce; o WBOT_Desmontar respeita WBOT.followMontadoAte
+	local pertoDele = dist <= WBOT_FOLLOW_LONGE
+	if not (pertoDele and (emLuta or agora < (WBOT.hpCaiuAte or 0))) then
+		WBOT.followMontadoAte = agora + 1.5
+		-- v1.172: Sync Mount (fora de batalha perto dele)
+		local okM, rM = pcall(WBOT_FollowMontaSync, agora, F, m, dist, c)
+		if okM and rM then return true end
+	end
+	-- apanhando: luta com quem bate se estou perto dele; longe, sigo montado (nao paro para brigar no caminho)
+	if agora < (WBOT.hpCaiuAte or 0) and pertoDele then
+		WBOT_FollowSt("Follow: attacked, fighting")
+		return cacaAqui()
+	end
+	-- v2.96: Sync Sit Down (X): ele sentado = sento junto e nao ataco
+	local okSit, rSit = pcall(WBOT_FollowSit, agora, F, m, dist, sitArq)
+	if not okSit and WBOT_Log then pcall(WBOT_Log, "FOLLOW sit error: " .. tostring(rSit)) end
+	if okSit and rSit then return true end
+	if not m.online then
+		WBOT_FollowSt("Follow: " .. m.nome .. " offline")
+		return true
+	end
+	-- v2.94: "Take leader's quests, deliver when he delivers"
+	if not emLuta or (WBOT.qProx and WBOT.qProx.follow) or (F.q and F.q.ent) then
+		local okQ, rQ = pcall(WBOT_FollowQuest, agora, F, m, c, x, y, dist)
+		if not okQ and WBOT_Log then pcall(WBOT_Log, "FOLLOW quest error: " .. tostring(rQ)) end
+		if okQ and rQ then return true end
+	end
+	if emLuta then
+		local espera = WBOT_FollowEspera()
+		local falta = espera - (agora - F.lutaDesde)
+		if m.x and dist > WBOT_FOLLOW_LONGE then
+			WBOT_FollowIr(agora, m, F, c, x, y)   -- v1.166: nivel, teleporte, cave
+			if dist < 99999 and not F.tele and not F.npcV and not WBOT_FollowPerigo(m, c) then
+				WBOT_FollowSt(string.format("Follow: %s in battle, going (%d)", m.nome, math.floor(dist)))
+			end
+			return true
+		end
+		if falta > 0 then
+			WBOT_FollowSt(string.format("Follow: %s in battle, attack in %d s", m.nome, math.ceil(falta)))
+			return true
+		end
+		inimigo = WBOT_AlvoDeOutro(inimigo)   -- v1.188
+		if inimigo ~= nil and inimigo ~= 0 and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, inimigo, 1.5,
+				"follow " .. m.nome) then   -- v2.0: arbitro (os filtros nao trocam o alvo)
+			WBOT_FollowSt("Follow: attacking " .. m.nome .. "'s target")
+		else
+			WBOT_FollowSt("Follow: " .. m.nome .. " in battle (nearest enemy)")
+		end
+		return cacaAqui()
+	end
+	-- fora de batalha: segue
+	if m.x == nil then
+		if m.semPos then
+			WBOT_FollowSt("Follow: " .. m.nome .. " position unknown in cave (open WBOT on " .. m.nome .. ")")
+		else
+			WBOT_FollowSt("Follow: " .. m.nome .. " position unknown")
+		end
+		return true
+	end
+	-- v2.2: faixa de folga: parado do lado dele, so volta a andar a mais de 2x WBOT_FOLLOW_PERTO (antes, a cada passo
+	-- dele, "next to" <-> "Following" sem parar)
+	local limite = F.junto and WBOT_FOLLOW_PERTO * 2 or WBOT_FOLLOW_PERTO
+	F.junto = dist <= limite and not F.tele and not F.npcV
+	if dist > limite or F.tele or F.npcV then   -- v1.171/1.173: teleporte ou NPC do lado dele tambem
+		WBOT_FollowIr(agora, m, F, c, x, y)   -- v1.166: nivel, teleporte, cave
+		if not F.tele and not F.npcV and not F.rotaNpc and not WBOT_FollowPerigo(m, c) and not (c ~= m.c and (WBOT_FollowEhCave(c) or WBOT_FollowEhCave(m.c))) then
+			if dist >= 99999 then
+				WBOT_FollowSt("Following " .. m.nome .. " (other map)")
+			else
+				WBOT_FollowSt(string.format("Following %s (%d)%s", m.nome, math.floor(dist), F.apAgora and " - auto path" or ""))
+			end
+		end
+	else
+		F.dest = nil
+		WBOT_FollowSt("Follow: next to " .. m.nome)
+	end
+	return true
+end
+
+-- ===== v2.94 (pedido do usuario): no Follow, "Take leader's quests, deliver when he delivers" (WBotFollowQuest; so
+-- vale com o Follow ligado). O seguido precisa do WBOT carregado: ele grava no wbot_qtem_<nome>.txt as quests que tem
+-- (linha 1) e as que acabou de entregar (linha 4), tambem jogando na mao. Quem segue, perto dele e fora de batalha:
+-- (1) quest pronta que ele ja entregou = vai ao NPC de entrega e entrega; (2) quest que ele tem e eu nao = vai ao NPC
+-- que da (dados da rota, a ate WBOT_FOLLOW_Q_PERTO de mim) e aceita pelo mesmo caminho do modo Quest (clique no link e
+-- no Accept). Nao entrega antes dele. Cada quest e tentada de novo so depois de WBOT_FOLLOW_Q_DENOVO s.
+WBOT_FOLLOW_Q_PERTO = 60
+WBOT_FOLLOW_Q_DENOVO = 300
+WBOT_FOLLOW_Q_ENTREGA_MAX = 60
+
+function WBOT_FollowQLigado()
+	return WBOT_FollowLigado() and WBOT_GetCfg("WBotFollowQuest") == "1"
+end
+
+function WBOT_FollowQuestClique(self)
+	WBOT_SetCfg("WBotFollowQuest", (self:getChecked() == true) and "1" or "0")
+end
+
+function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
+	if not WBOT_FollowQLigado() then WBOT.followQAte = nil; return false end
+	WBOT.followQAte = agora + 2               -- o WBOT_QEvento trata os dialogos de quest
+	if WBOT_QConcluir(agora) then return true end
+	if WBOT_QReaceitar(agora) then return true end
+	local FQ = F.q or {tent = {}}
+	F.q = FQ
+	local px = WBOT.qProx
+	if px and px.follow then
+		if WBOT_QProximas(agora) then
+			WBOT_FollowSt("Follow: taking " .. tostring(px.alvo) .. " like " .. m.nome)
+			return true
+		end
+		if WBOT.qProx == px then WBOT.qProx = nil end
+	end
+	local LT = WBOT_QTemLer(m.nome)
+	if LT == nil then return false end
+	-- (1) entregar o que ele ja entregou
+	for _, v in ipairs(WBOT_QLista()) do
+		local q = v[1]
+		if LT.feita[q] and uiTaskCanFinishTask(q) == true and (FQ.tent["f" .. q] or 0) <= agora then
+			local e
+			local okA, a = pcall(WBOT_QAnalisar, q)
+			if okA and a and a.entrega then e = a.entrega end
+			local r = WBOT_QROTA and WBOT_QROTA[q]
+			local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[8]]
+			if e == nil and n then e = {n[2], n[3], n[4], n[1], r[8]} end
+			if e and (FQ.ent == q or (e[1] == c and WBOT_QDist(e) <= WBOT_FOLLOW_Q_PERTO)) then
+				if FQ.ent ~= q then
+					FQ.ent, FQ.entDesde = q, agora
+					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " delivered quest " .. q .. ": delivering mine") end
+				end
+				if agora - FQ.entDesde > WBOT_FOLLOW_Q_ENTREGA_MAX then
+					FQ.tent["f" .. q], FQ.ent = agora + WBOT_FOLLOW_Q_DENOVO, nil
+					WBOT.qEntregando = nil
+				else
+					WBOT.qEntregando = q
+					WBOT_QNpcAjustar(e)   -- v2.95
+					if WBOT_QDist(e) > WBOT_Q_PERTO_NPC then
+						WBOT_QIr(agora, e)
+					else
+						WBOT_QFalar(agora, e[4], e[5])
+					end
+					WBOT_FollowSt("Follow: delivering " .. tostring(v[2] or q) .. " (" .. m.nome .. " did)")
+					return true
+				end
+			end
+		end
+	end
+	if FQ.ent then FQ.ent = nil; WBOT.qEntregando = nil end
+	-- (2) pegar o que ele tem e eu nao (so perto dele)
+	if dist > WBOT_FOLLOW_LONGE then return false end
+	for _, q in ipairs(LT.lista) do
+		local fim = uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q)
+		if not WBOT_QAceitaJa(q) and not fim and (FQ.tent[q] or 0) <= agora then
+			local r = WBOT_QROTA and WBOT_QROTA[q]
+			local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
+			local npc = n and {n[2], n[3], n[4], n[1], r[7]}
+			if npc and npc[1] == c and WBOT_QDist(npc) <= WBOT_FOLLOW_Q_PERTO then
+				FQ.tent[q] = agora + WBOT_FOLLOW_Q_DENOVO
+				WBOT.qProx = {npc = npc, ate = agora + 90, falas = 0, proxFalar = agora, tentou = {}, alvo = q,
+					sync = true, follow = true}
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(n[1])) end
+				WBOT_FollowSt("Follow: taking " .. q .. " like " .. m.nome)
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- painel
+function WBOT_FollowNomes()
+	local padrao = {"First", "Second", "Third", "Fourth"}
+	for i = 1, 4 do
+		local l = WBOT_Filho("lbFoT" .. i)
+		if l then
+			local t = padrao[i]
+			if uiTeamGetMemberInfo then
+				local ok, _, _, _, _, _, _, nome = pcall(uiTeamGetMemberInfo, i)
+				if ok and nome ~= nil and tostring(nome) ~= "" then t = tostring(nome) end
+			end
+			l:SetText(t)
+		end
+	end
+end
+
+function WBOT_FollowCarregar()
+	local cb = WBOT_Filho("cbFollow")
+	if cb then cb:SetChecked(WBOT_FollowLigado()) end
+	local alvo = WBOT_FollowAlvoN()
+	for i = 1, 4 do
+		local ci = WBOT_Filho("cbFoT" .. i)
+		if ci then ci:SetChecked(i == alvo) end
+	end
+	local cw = WBOT_Filho("cbFollowWait")
+	if cw then cw:SetChecked(WBOT_GetCfg("WBotFollowWaitOn") == "1") end
+	for n, it in ipairs(WBOT_FOLLOW_SC_ITENS) do   -- v2.33
+		local cs = WBOT_Filho(it[1])
+		if cs then cs:SetChecked(WBOT_GetCfg(it[2]) == "1") end
+	end
+	local cq = WBOT_Filho("cbFollowQuest")   -- v2.94
+	if cq then cq:SetChecked(WBOT_GetCfg("WBotFollowQuest") == "1") end
+	local cs2 = WBOT_Filho("cbFollowSit")   -- v2.96
+	if cs2 then cs2:SetChecked(WBOT_FollowSitLigado()) end
+	local cm = WBOT_Filho("cbFollowMonta")   -- v1.172
+	if cm then cm:SetChecked(WBOT_FollowMontaLigado()) end
+	local eb = WBOT_Filho("ebFollowWait")
+	if eb and (eb:getText() == nil or eb:getText() == "") then eb:SetText(WBOT_GetCfg("WBotFollowWait") or "2") end
+	pcall(WBOT_FollowNomes)
+end
+
+function WBOT_FollowClique(self)
+	WBOT_SetCfg("WBotFollow", (self:getChecked() == true) and "1" or "0")
+	WBOT.follow, WBOT.followMontadoAte = nil, nil
+	if not WBOT_FollowLigado() then
+		local lb = WBOT_Filho("lbFollowSt")
+		if lb then lb:SetText("") end
+	end
+	WBOT_FollowCarregar()
+end
+
+function WBOT_FollowAlvoClique(self, n)
+	WBOT_SetCfg("WBotFollowAlvo", tostring(n))
+	WBOT.follow = nil
+	WBOT_FollowCarregar()
+end
+
+function WBOT_FollowEsperaClique(self)
+	WBOT_SetCfg("WBotFollowWaitOn", (self:getChecked() == true) and "1" or "0")
+	WBOT_FollowCarregar()
+end
+
+
+-- ===== v2.96 (pedido do usuario): Follow, "Sync Sit Down (X)" (WBotFollowSit). O seguido aperta X (sentar) = quem
+-- segue senta tambem; enquanto ele esta sentado quem segue nao ataca (so se defende se apanhar); ele levantou = quem
+-- segue levanta (se foi o bot que sentou). O Lua do jogo nao diz se o personagem esta sentado: o ajudante (WBOT.bat,
+-- wbot_client.py) le na memoria de cada client (acao atual do personagem = Sit) e grava wbot_sit_<nome>.txt
+-- ("seq 1/0"); o Lua pede pelo nome com uiSendTestEvent("WBOTEN<nome>") + "WBOTN". O seguido repassa no campo 13
+-- do wbot_luta_<nome>.txt (precisa do WBOT carregado nele e do WBOT.bat aberto). Sentar/levantar =
+-- uiSkill_MiscAction(EV_UI_SHORTCUT_OBJECTID_MISC_SIT), o mesmo do botao Sit / tecla X.
+WBOT_SIT_ANUNCIA = 5     -- s entre os pedidos do nome ao ajudante
+WBOT_SIT_VELHO = 3       -- s sem o arquivo mudar = nao sei (WBOT.bat fechado)
+WBOT_SIT_APERTO = 2.5    -- s entre apertos de X
+WBOT_SIT_VEZES = 4       -- apertos sem sentar = desiste por WBOT_SIT_FALHOU s
+WBOT_SIT_FALHOU = 30
+WBOT_SIT_VISTO = WBOT_SIT_VISTO or {}
+
+function WBOT_SitArq(nome)
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	return WBOT_CFG_DIR .. "wbot_sit_" .. limpo .. ".txt"
+end
+
+function WBOT_SitAnunciar(agora, me)
+	if agora < (WBOT.sitAnuncia or 0) or me == nil then return end
+	WBOT.sitAnuncia = agora + WBOT_SIT_ANUNCIA
+	uiSendTestEvent("WBOTEN" .. me)
+	uiSendTestEvent("WBOTN")
+end
+
+-- true = sentado, false = nao, nil = nao sei (sem o ajudante)
+function WBOT_SentadoEu(agora)
+	local me = WBOT_CfgNome()
+	if me == nil or io == nil or io.open == nil then return nil end
+	local ls = WBOT_LerLinhas(WBOT_SitArq(me), 1)
+	if ls == nil then return nil end
+	local _, _, seq, st = string.find(ls[1] or "", "^(%d+) (%d)")
+	if seq == nil then return nil end
+	local v = WBOT_SIT_VISTO[me]
+	if v == nil or v.seq ~= seq then
+		v = {seq = seq, quando = agora}
+		WBOT_SIT_VISTO[me] = v
+	end
+	if agora - v.quando > WBOT_SIT_VELHO then return nil end
+	return st == "1"
+end
+
+function WBOT_FollowSitLigado()
+	return WBOT_GetCfg("WBotFollowSit") == "1"
+end
+
+function WBOT_FollowSitClique(self)
+	WBOT_SetCfg("WBotFollowSit", (self:getChecked() == true) and "1" or "0")
+	if WBOT.follow then WBOT.follow.sit = nil end
+	WBOT_FollowCarregar()
+end
+
+function WBOT_SitApertar(motivo)
+	local ok = pcall(uiSkill_MiscAction, EV_UI_SHORTCUT_OBJECTID_MISC_SIT or 1)
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW sit: " .. motivo .. (ok and "" or " (no uiSkill_MiscAction)")) end
+end
+
+-- true = sentado/sentando com ele (o tick para aqui: nao ataca)
+function WBOT_FollowSit(agora, F, m, dist, sentadoDele)
+	if not WBOT_FollowSitLigado() then
+		F.sit = nil
+		return false
+	end
+	local S = F.sit
+	if S == nil then
+		S = {}
+		F.sit = S
+	end
+	local eu = WBOT_SentadoEu(agora)
+	if sentadoDele ~= true then
+		-- ele levantou (ou nao sei): levanto se fui eu que sentei
+		if S.sentei and agora >= (S.prox or 0) then
+			if eu == true or (eu == nil and S.semInfo) then
+				S.prox = agora + WBOT_SIT_APERTO
+				WBOT_SitApertar(m.nome .. " stood up, standing up")
+				if eu == nil then S.sentei = nil end
+			end
+		end
+		if eu == false then S.sentei = nil end
+		S.n, S.semInfo = 0, nil
+		return false
+	end
+	if agora < (WBOT.hpCaiuAte or 0) then return false end           -- apanhando: defende
+	if dist > WBOT_FOLLOW_PERTO * 2 then return false end            -- vai ate ele primeiro
+	WBOT.followMontadoAte = 0
+	if eu == true then
+		S.sentei, S.n = true, 0
+		WBOT_FollowSt("Follow: sitting with " .. m.nome)
+		return true
+	end
+	if WBOT_Montado() then                                            -- montado nao senta: desce antes
+		local tecla = WBOT_MontaTecla()
+		if tecla and agora >= (S.desce or 0) then
+			S.desce = agora + 3
+			WBOT_ApertarMontaria(tecla)
+		end
+		WBOT_FollowSt("Follow: " .. m.nome .. " sat down, dismounting")
+		return true
+	end
+	if agora < (S.falhou or 0) then
+		WBOT_FollowSt("Follow: " .. m.nome .. " sitting (could not sit)")
+		return true
+	end
+	if eu == nil and S.semInfo then
+		WBOT_FollowSt("Follow: " .. m.nome .. " sitting (sit state unknown: open WBOT.bat)")
+		return true
+	end
+	if agora >= (S.prox or 0) then
+		if (S.n or 0) >= WBOT_SIT_VEZES then
+			S.n, S.falhou = 0, agora + WBOT_SIT_FALHOU
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW sit: X did not work " .. WBOT_SIT_VEZES .. " times") end
+			return true
+		end
+		S.n = (S.n or 0) + 1
+		S.prox = agora + WBOT_SIT_APERTO
+		if eu == nil then S.semInfo = true end
+		S.sentei = true
+		WBOT_SitApertar(string.format("%s sat down, sitting (try %d%s)", m.nome, S.n, eu == nil and ", no sit state" or ""))
+	end
+	WBOT_FollowSt("Follow: " .. m.nome .. " sat down, sitting")
+	return true
+end

@@ -1,0 +1,300 @@
+-- WBOT modulo 12_fay: Fay: cura e buff do time.
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- ===== Fay: cura e buff do time (painel a esquerda, abre com a caixa "Fay") =====
+-- Time: o proprio personagem (uiGetMyInfo) + uiTeamGetMemberInfo(1..4) (id, buffs, online, HP), o mesmo do painel do
+-- time (frm_team_ex.lua). Para lancar a skill num membro: uiUserSetTarget(id) e a tecla; se a skill pedir o cursor de
+-- alvo, Local_Skill_UseSkillDispatcher:Target(id), igual ao clique no retrato do time. Depois devolve o alvo inimigo
+-- (senao a caca atacaria o aliado).
+-- Buff: Robust Spell (skill 425/455) poe o efeito 424 "Defense Increase (Robust Spell)" (+HP). Membro sem o 424 (nem
+-- outro efeito com o mesmo icone) recebe o buff.
+-- Cura: alguem abaixo de "Heal at HP %" -> cura o de menor HP ate "Heal until HP %"; durante a cura, se outro cair
+-- abaixo de "Switch below %" (e o atual estiver acima disso), troca para ele.
+-- Super skill: quando ao menos N membros (contando voce) estao abaixo da %, usa a tecla (em voce).
+WBOT_FAY_BUFF_EFEITO = 424
+WBOT_FAY_INTERVALO = 1.0     -- s entre uma acao da Fay e outra (tempo de lancar)
+WBOT_FAY_REBUFF = 6          -- s sem tentar de novo o buff no mesmo membro (a lista de buffs demora a chegar)
+
+function WBOT_FayLigada()
+	local cb = WBOT_Filho("cbFay")
+	return cb ~= nil and cb:getChecked() == true
+end
+
+function WBOT_FaySemSkills()
+	local eb = WBOT_Filho("ebSkills")
+	local s = eb and eb:getText() or ""
+	return not string.find(s, "%d")
+end
+
+function WBOT_FayBuffLigado()
+	local cb = WBOT_Filho("cbFayBuff")
+	return cb ~= nil and cb:getChecked() == true
+end
+
+function WBOT_FayCarregar()
+	local cb, cbb = WBOT_Filho("cbFay"), WBOT_Filho("cbFayBuff")
+	local liga = WBOT_GetCfg("WBotFay") == "1"
+	if cb then cb:SetChecked(liga) end
+	if cbb then cbb:SetChecked(WBOT_GetCfg("WBotFayBuff") ~= "0") end
+	local cbn = WBOT_Filho("cbFayNonstop")
+	local ns = WBOT_GetCfg("WBotFayNS") == "1"
+	if cbn then cbn:SetChecked(ns) end
+	local alvo = WBOT_FayAlvo()
+	local lt = WBOT_Filho("lbFayTime")
+	if lt then if ns then lt:Show() else lt:Hide() end end
+	for n = 0, 4 do
+		local c, l = WBOT_Filho("cbFayT" .. n), WBOT_Filho("lbFayT" .. n)
+		if c then
+			c:SetChecked(n == alvo)
+			if ns then c:Show() else c:Hide() end
+		end
+		if l then if ns then l:Show() else l:Hide() end end
+	end
+	-- v2.3: a caixa Fay liga a funcao; a pagina abre pela aba Fay
+end
+
+function WBOT_FayClique(self)
+	WBOT_SetCfg("WBotFay", (self:getChecked() == true) and "1" or "0")
+	WBOT_FayCarregar()
+end
+
+function WBOT_FayBuffClique(self)
+	WBOT_SetCfg("WBotFayBuff", (self:getChecked() == true) and "1" or "0")
+end
+
+function WBOT_FayNonstop()
+	local cb = WBOT_Filho("cbFayNonstop")
+	return cb ~= nil and cb:getChecked() == true
+end
+
+function WBOT_FayNonstopClique(self)
+	WBOT_SetCfg("WBotFayNS", (self:getChecked() == true) and "1" or "0")
+	WBOT_FayCarregar()
+end
+
+-- quem o "Heal nonstop" cura: 0 = voce, 1-4 = membros (a mesma ordem do painel do time)
+function WBOT_FayAlvo()
+	local n = tonumber(WBOT_GetCfg("WBotFayAlvo") or "")
+	if n == nil or n < 0 or n > 4 then n = 1 end
+	return n
+end
+
+-- so uma caixa marcada por vez
+function WBOT_FayAlvoClique(self, n)
+	WBOT_SetCfg("WBotFayAlvo", tostring(n))
+	WBOT_FayCarregar()
+end
+
+-- "Start Fay only": liga so a Fay (pocoes + buff + cura + super skill), sem caca
+function WBOT_FayLigarDesligar()
+	if WBOT.ligado then
+		WBOT_Desligar()
+		return
+	end
+	if not WBOT_PodeUsar() then
+		WBOT_Estado("GM only")
+		return
+	end
+	WBOT_Salvar()
+	WBOT.ligado = true
+	WBOT.soFay = true
+	WBOT.ini = nil
+	WBOT.voltando = false
+	WBOT.loot, WBOT.lootados, WBOT.nLootados = nil, {}, 0
+	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, {}, false
+	WBOT.fayIdx, WBOT.fayEspera = 0, nil
+	local bt = WBOT_Filho("btLigar")
+	if bt then bt:SetText("Stop") end
+	local bf = WBOT_Filho("btFayLigar")
+	if bf then bf:SetText("Stop Fay") end
+	WBOT_Estado("Fay only: watching team")
+end
+
+function WBOT_FayTime()
+	local t = {}
+	local eu = uiGetMyInfo("ObjectId")
+	local hp, maxhp = uiGetMyInfo("Hp")
+	if eu and hp and maxhp and maxhp > 0 then
+		table.insert(t, {id = eu, n = 0, hp = hp, max = maxhp, pct = hp * 100 / maxhp, nome = "me", eu = true,
+			buffs = uiGetMyInfo("EffectList")})
+	end
+	for i = 1, 4 do
+		local evid, id, _, buffs, online, _, nome, _, _, mhp, mmax = uiTeamGetMemberInfo(i)
+		if evid and id and id ~= 0 and id ~= eu and online and mhp and mmax and mmax > 0 then
+			table.insert(t, {id = id, n = i, hp = mhp, max = mmax, pct = mhp * 100 / mmax, nome = nome or "?", buffs = buffs})
+		end
+	end
+	return t
+end
+
+function WBOT_FayTemBuff(m)
+	if type(m.buffs) ~= "table" then return true end    -- sem lista: nao insiste
+	local _, icone = uiSkill_GetEffectClassInfo(WBOT_FAY_BUFF_EFEITO)
+	for _, e in pairs(m.buffs) do
+		e = tonumber(e)
+		if e == WBOT_FAY_BUFF_EFEITO then return true end
+		if e and icone then
+			local _, ic = uiSkill_GetEffectClassInfo(e)
+			if ic == icone then return true end
+		end
+	end
+	return false
+end
+
+-- guarda o alvo inimigo antes de mirar num aliado
+function WBOT_FayMirar(m, time)
+	if not WBOT.fayTrocou then
+		local id = uiUserGetTargetInfo()
+		local aliado = false
+		for _, x in ipairs(time) do
+			if x.id == id then aliado = true end
+		end
+		WBOT.fayAlvoAntes = (not aliado) and id or nil
+		WBOT.fayTrocou = true
+	end
+	pcall(uiUserSetTarget, m.id)
+end
+
+-- aperta a tecla em cima do membro m; true = apertou
+function WBOT_FayLancar(tecla, m, time)
+	local bt = WBOT_Botao(tecla)
+	if not WBOT_Pronto(bt) then return false end
+	WBOT_FayMirar(m, time)
+	Shortcut_TemplateShortcutShortcutButton_Process(bt, m.eu)
+	if Local_Skill_UseSkillDispatcher and Local_Skill_UseSkillDispatcher:IsProcessing() then
+		Local_Skill_UseSkillDispatcher:Target(m.id)
+	end
+	return true
+end
+
+function WBOT_FayTeclas()
+	local l = {}
+	local eb = WBOT_Filho("ebFKeys")
+	local s = eb and eb:getText() or ""
+	for i = 1, string.len(s) do
+		local c = string.sub(s, i, i)
+		if string.find(c, "%d") then table.insert(l, c) end
+	end
+	return l
+end
+
+-- buff em quem estiver sem; true = lancou
+function WBOT_FayBuffar(time, agora)
+	local bk = WBOT_Num("ebFBuff", nil)
+	if not bk or not WBOT_FayBuffLigado() then return false end
+	WBOT.fayBuffou = WBOT.fayBuffou or {}
+	for _, m in ipairs(time) do
+		if m.hp > 0 and agora >= (WBOT.fayBuffou[m.id] or 0) and not WBOT_FayTemBuff(m) then
+			if WBOT_FayLancar(bk, m, time) then
+				WBOT.fayBuffou[m.id] = agora + WBOT_FAY_REBUFF
+				WBOT.fayProx = agora + WBOT_FAY_INTERVALO
+				WBOT_Estado("Fay: buff on " .. tostring(m.nome))
+				return true
+			end
+			return false     -- tecla em recarga: tenta depois
+		end
+	end
+	return false
+end
+
+-- true = a Fay esta ocupada (o tick para aqui)
+function WBOT_Fay(agora)
+	if not WBOT_FayLigada() then return false end
+	if agora < (WBOT.fayProx or 0) then return true end
+	local time = WBOT_FayTime()
+	if table.getn(time) == 0 then return false end
+
+	local ini, ate = WBOT_Num("ebFIni", 70), WBOT_Num("ebFAte", 95)
+	local emerg = WBOT_Num("ebFEmerg", 30)
+	local menor = nil
+	for _, m in ipairs(time) do
+		if m.hp > 0 and (menor == nil or m.pct < menor.pct) then menor = m end
+	end
+
+	-- Super skill: N membros (contando voce) abaixo da %
+	local sup = WBOT_Num("ebFSup", nil)
+	if sup then
+		local n, pct = WBOT_Num("ebFSupN", 3), WBOT_Num("ebFSupPct", 50)
+		if n < 2 then n = 2 end
+		if n > 5 then n = 5 end
+		local abaixo = 0
+		for _, m in ipairs(time) do
+			if m.hp > 0 and m.pct < pct then abaixo = abaixo + 1 end
+		end
+		if abaixo >= n and time[1].eu and WBOT_FayLancar(sup, time[1], time) then
+			WBOT.fayProx = agora + WBOT_FAY_INTERVALO
+			WBOT_Estado(string.format("Fay: super skill (%d low)", abaixo))
+			return true
+		end
+	end
+
+	-- cura
+	local teclas = WBOT_FayTeclas()
+	if table.getn(teclas) > 0 and menor then
+		local atual = nil
+		for _, m in ipairs(time) do
+			if m.id == WBOT.fayCura then atual = m end
+		end
+		if atual == nil or atual.hp <= 0 or atual.pct >= ate then
+			atual = nil
+		elseif menor.id ~= atual.id and menor.pct < emerg and atual.pct >= emerg then
+			atual = menor      -- alguem ficou com a vida muito baixa: troca
+		end
+		if atual == nil and menor.pct < ini then atual = menor end
+		WBOT.fayCura = atual and atual.id or nil
+		-- "Heal nonstop": as regras acima (Heal at / until / Switch below) continuam valendo para o time todo, e o
+		-- buff tambem; so quando ninguem precisa, cura o escolhido na tabela (sem guardar em fayCura, para que cada
+		-- ciclo confira o time de novo)
+		if atual == nil and WBOT_FayNonstop() then
+			if WBOT_FayBuffar(time, agora) then return true end
+			local alvo = WBOT_FayAlvo()
+			for _, m in ipairs(time) do
+				if m.n == alvo and m.hp > 0 then atual = m end
+			end
+		end
+		if atual then
+			-- rodizio igual ao ataque: depois de apertar uma tecla, espera a recarga dela comecar (no maximo
+			-- WBOT_ESPERA_SKILL) e a proxima procura comeca na tecla seguinte, pulando as que estao em recarga
+			local livre = true
+			if WBOT.fayEspera then
+				local r = WBOT_Recarga(WBOT_Botao(WBOT.fayEspera[1]))
+				if (r == nil or r <= 0) and agora - WBOT.fayEspera[2] < WBOT_ESPERA_SKILL then
+					livre = false
+				else
+					WBOT.fayEspera = nil
+				end
+			end
+			if livre then
+				local n = table.getn(teclas)
+				for k = 1, n do
+					local i = (WBOT.fayIdx or 0) + k
+					while i > n do i = i - n end
+					if WBOT_FayLancar(teclas[i], atual, time) then
+						WBOT.fayIdx = i
+						WBOT.fayEspera = {teclas[i], agora}
+						WBOT.fayProx = agora + 0.3
+						break
+					end
+				end
+			end
+			WBOT_Estado(string.format("Fay: healing %s (%d%%)", tostring(atual.nome), math.floor(atual.pct)))
+			return true          -- curando: espera a recarga sem atacar
+		end
+	end
+
+	-- buff
+	if WBOT_FayBuffar(time, agora) then return true end
+
+	-- nada a fazer (terminou a cura/buff): solta o aliado e da TAB (monstro mais perto)
+	if WBOT.fayTrocou then
+		WBOT.fayTrocou = false
+		WBOT.fayAlvoAntes = nil
+		pcall(uiUserSetTarget, 0)
+		uiSendTestEvent("TargetNearestEnemy")
+		WBOT.proxAlvo = WBOT_Agora() + 0.6
+		WBOT_Estado("Fay: done, TAB")
+		WBOT.fayProx = agora + 0.3
+		return true
+	end
+	return false
+end

@@ -1,0 +1,32 @@
+-- ===== WBOT_CAVE_NOMES (gerado por ferramentas/evtool/wbot_caves_nomes.py; nao editar) =====
+-- WBOT_CAVE_NOMES[cena] = nome da cave (texto do link de entrada traduzido; pagina Caves)
+WBOT_CAVE_NOMES = {
+  [2] = "Cloud Mountain Snake Cave",
+  [3] = "Mercy Temple Happiness Hall",
+  [4] = "Whorl Mountain Fantasy Palace",
+  [5] = "Tiger Mountain Rattan Cave",
+  [6] = "Lotus Cave",
+  [7] = "Tide Cave",
+  [8] = "Vast Mountain Bewitcher Cave",
+  [10] = "Laurel Mountain Laurel Wonderland",
+  [13] = "Ichthyoid Cave Seven Stars Stage",
+  [15] = "Spider Catacomb",
+  [16] = "Simen Mountain Silver Fox Cave",
+  [18] = "Barbarian Mountain Chill Wind Cave",
+  [19] = "Cloud Mountain Bamboo Valley",
+  [20] = "North Resting Place Ease Cloud Cave",
+  [22] = "Murk Woods",
+  [23] = "Dark Stone Area",
+  [26] = "Snake Cave (scenario)",
+  [33] = "Devil Realm",
+  [34] = "Peacock River Sorrow Cave",
+  [44] = "West Palace",
+  [45] = "Purple Cloud Palace",
+  [63] = "Space Hole",
+  [67] = "Strange Hollow",
+  [68] = "Gu Huang Forbidden Area",
+  [69] = "Sorcerer's Grave",
+  [73] = "Peak of Meteorolite Mountain",
+  [74] = "Saturn Palace",
+}
+-- ===== fim WBOT_CAVE_NOMES =====

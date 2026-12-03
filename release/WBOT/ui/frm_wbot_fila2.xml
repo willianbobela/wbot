@@ -1,0 +1,15 @@
+<Widget Location="0,0,1,1" Name="wbWLogin2" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
+<Form Inherit="NoTitleBarForm" Location="40,140,360,86" Name="frmWL" Show="false">
+<Label BackgroundColor="#C0000000" Inherit="" Location="0,0,360,86" Name="lbWLf" Show="true" />
+<Label AlignCol="CENTER" Location="8,8,344,40" Name="lbWL2" Show="true" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Button Inherit="PushButton" Location="140,54,80,24" Name="btWLx" Show="true" Text="Cancel"><Scripts><OnLClick>WLOGIN_Cancelar()</OnLClick></Scripts></Button>
+</Form>
+<Scripts><OnUpdate>
+if self.wlGer == nil then
+WLOGIN_GER2 = (WLOGIN_GER2 or 0) + 1; self.wlGer = WLOGIN_GER2
+WLOGIN_DIR = "@DIR@"; pcall(dofile, "@LUA@")
+end
+if self.wlGer ~= WLOGIN_GER2 then local f = SAPI.GetChild(self, "frmWL"); if f then f:Hide() end; self:Hide(); return end
+if WLOGIN_Tick then pcall(WLOGIN_Tick, self, delta) end
+</OnUpdate></Scripts>
+</Widget>
