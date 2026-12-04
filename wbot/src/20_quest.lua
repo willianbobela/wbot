@@ -1225,7 +1225,7 @@ function WBOT_Quest(agora)
 					WBOT.qPular[id] = agora + 3600
 					if not WBOT.qZonaAvisada[id] then
 						WBOT.qZonaAvisada[id] = true
-						WBOT_Log(string.format("QUEST %d skipped: in %s (ignored map)", id, z))
+						WBOT_Log(string.format(WBOT_Q_NPCS_IGNORAR and WBOT_QNpcIgnorado(nil, z) and "QUEST %d skipped: %s (ignored NPC)" or "QUEST %d skipped: in %s (ignored map)", id, z))
 					end
 				end
 			end

@@ -1892,9 +1892,13 @@ def bestiario():
         r.checa(gn == corpos and dn == corpos, "ouro %d e Wolf Fur %d por corpo" % (gn, dn))
         c.lua("WBOT_Alternar(); WBOT_Pagina('best')")
         r.checa(c.L.eval("SIM_WIDGET('wbBest')._visivel") is True, "aba Bestiary abre")
+        # v2.102: na vista All chars a area aparece sem visitar; na This char so depois de visitar
+        ta0 = c.L.eval("SIM_WIDGET('btBs1')._texto or ''")
+        r.checa("Outside Black Wind Camp" in str(ta0), "v2.102: All chars mostra a area sem visitar: %s" % ta0)
+        c.lua("WBOT.bestVer = 'eu'; WBOT_BestDesenhar()")
         vis = c.L.eval("SIM_WIDGET('btBs1')._visivel")
-        r.checa(vis is not True, "v2.60: area do spawn (Outside Black Wind Camp) escondida antes de visitar")
-        c.lua("WBOT_BestVisitas()['Outside Black Wind Camp'] = true; WBOT_BestDesenhar()")
+        r.checa(vis is not True, "v2.60: This char: area do spawn (Outside Black Wind Camp) escondida antes de visitar")
+        c.lua("WBOT.bestVer = 'todos'; WBOT_BestVisitas()['Outside Black Wind Camp'] = true; WBOT_BestDesenhar()")
         ta = c.L.eval("SIM_WIDGET('btBs1')._texto or ''")
         r.checa("Outside Black Wind Camp (1)" in str(ta), "v2.60: area do spawn depois de visitar: %s" % ta)
         c.lua("WBOT_BestLinha(1); WBOT_BestLinha(1)")   # abre a area, depois o mob
@@ -1913,6 +1917,46 @@ def bestiario():
         m2 = int(c.L.eval("WBOT_BestEstado().mobs['Wild Wolf'].kills"))
         r.checa(m2 == mortes + 1, "soma no arquivo sem perder (%d -> %d)" % (mortes, m2))
         checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+def bestiario_por_char():
+    """v2.101 (print do usuario: char nv1 recem criado vendo 275 mortes dos outros; "deixe esse global, e individual"):
+    o arquivo comum continua somando todos; cada char grava tambem o seu e o botao troca All chars / This char."""
+    r = Relatorio("Bestiary: All chars e This char")
+    w = sim.Mundo(1)
+    try:
+        a = w.add_char("BcA", campos=CAMPOS)
+        b = w.add_char("BcB", campos=CAMPOS)
+        n = w.add_char("BcNovo", campos=CAMPOS)
+        a.carregar(); b.carregar(); n.carregar()
+        d = str(a.L.eval("WBOT_CFG_DIR"))
+        mata = "WBOT_BestAplicar(function(B) local m = WBOT_BestMob(B, 'Wild Wolf'); m.kills = m.kills + %d end); WBOT_BestGravar(0, true)"
+        a.lua(mata % 3)
+        b.lua(mata % 2)
+        for c in (a, b, n):
+            c.lua("WBOT.best = nil; WBOT.bestEu = nil; WBOT_BestEstado()")
+        def kills(c):
+            return int(c.L.eval("(WBOT_BestVista().mobs['Wild Wolf'] or {kills=0}).kills"))
+        r.checa(c.L.eval("WBOT_BestVerEu()") is False, "padrao = All chars")
+        r.checa(kills(b) == 5 and kills(n) == 5, "All chars: todos somados (%d, %d)" % (kills(b), kills(n)))
+        for c in (a, b, n):
+            c.lua("WBOT_BestVerClique()")
+        r.checa(kills(a) == 3 and kills(b) == 2, "This char: so as minhas (%d, %d)" % (kills(a), kills(b)))
+        r.checa(kills(n) == 0, "char novo sem mortes ve nada (%d)" % kills(n))
+        r.checa(os.path.exists(os.path.join(d, "wbot_best_BcA.txt")), "arquivo do personagem gravado")
+        n.lua("WBOT.bestVer = nil")
+        r.checa(n.L.eval("WBOT_BestVerEu()") is True, "a escolha fica salva no cfg do personagem")
+        n.lua("WBOT_BestVerClique()")
+        r.checa(kills(n) == 5, "volta para All chars (%d)" % kills(n))
+        # v2.102: All chars lista todas as areas com mortes; This char so as que ESTE char visitou
+        n.lua("WBOT.bestVis = {}; WBOT.bestArea = nil; WBOT.bestAba = 'mob'")
+        areas = lambda c: int(c.L.eval("table.getn(WBOT_BestLista())"))
+        r.checa(areas(n) >= 1, "All chars mostra as areas mesmo sem ter visitado (%d)" % areas(n))
+        a.lua("WBOT.bestVis = {}; WBOT.bestArea = nil; WBOT.bestAba = 'mob'; WBOT.bestVer = 'eu'")
+        r.checa(areas(a) == 0, "This char sem area visitada nao mostra (%d)" % areas(a))
+        checa_erros(r, [a, b, n])
     finally:
         w.fechar()
     return r
@@ -2536,6 +2580,29 @@ def akgir06_spawn_e_encantar():
     return r
 
 
+def quest_lady_cristina_ignorada():
+    """v2.100 (print do usuario: "Going to Lady Cristina for next quests"; pedido: excluir esse NPC da quest route):
+    as quests da Lady Cristina 5306 (874, 875) ficam fora da rota e o "Take next quests" nao vai ate ela."""
+    r = Relatorio("Quests da Lady Cristina sao ignoradas")
+    w = sim.Mundo(100)
+    try:
+        c = w.add_char("Lc", campos=CAMPOS)
+        c.carregar()
+        for q in (874, 875):
+            r.checa(c.L.eval("WBOT_QZonaIgnorada(%d)" % q) == "Lady Cristina", "quest %d da Lady Cristina (%s)"
+                    % (q, c.L.eval("WBOT_QZonaIgnorada(%d)" % q)))
+            r.checa(c.L.eval("WBOT_QProxTipoOk(%d, '', true)" % q) is False, "rota nao pega a %d" % q)
+        r.checa(c.L.eval("WBOT_QZonaIgnorada(11)") is None, "quest 11 (Villager) continua valendo")
+        c.L.execute("WBOT.qProx = nil; WBOT_QProxLigado = function() return true end; "
+                    "WBOT_QProxComecar({1, 473, -517, 'Lady Cristina', 5306})")
+        r.checa(c.L.eval("WBOT.qProx") is None, "nao vai a Lady Cristina pegar quest nova")
+        c.L.execute("WBOT_QProxComecar({1, 100, 100, 'Villager', 89})")
+        r.checa(c.L.eval("WBOT.qProx ~= nil"), "vai a outro NPC normalmente")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
 def quest_darkness_valley_ignorada():
     """v2.99 (print do M da Darkness Valley: "retire as quests desse mapa"): quests com NPC/alvo na Darkness Valley
     inteira (zona 13 e as areas de reborn em volta, ate a Living Zone em x ~500) sao ignoradas."""
@@ -2557,5 +2624,5 @@ def quest_darkness_valley_ignorada():
         w.fechar()
     return r
 
-TODOS = [quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+TODOS = [bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

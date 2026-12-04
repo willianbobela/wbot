@@ -55,6 +55,22 @@ WBOT_Q_AREAS_IGNORAR = {{1, -518, -1535, -261, -1795, "Flowers Mountain"}, {1, -
 -- v2.92: quests do NPC Charm Shop 5373 (npc.dat): 1374 Costume Party, 2618 Charm Shop
 WBOT_Q_IDS_IGNORAR = {[1374] = "Charm Shop", [2618] = "Charm Shop"}
 
+-- v2.100 (print do usuario: "Going to Lady Cristina for next quests"; pedido: excluir esse NPC da quest route): NPCs
+-- ignorados (tipo = nome). Quest que esse NPC da ou recebe fica fora da rota e do "Take next quests" (como a zona
+-- ignorada) e nunca se vai a ele pegar quest nova. Lady Cristina 5306 (Stone City 473,-517): quests 874 e 875.
+WBOT_Q_NPCS_IGNORAR = {[5306] = "Lady Cristina"}
+
+function WBOT_QNpcIgnorado(tipo, nome)
+	if tipo and WBOT_Q_NPCS_IGNORAR[tipo] then return WBOT_Q_NPCS_IGNORAR[tipo] end
+	if nome then
+		local n = string.lower(tostring(nome))
+		for _, v in pairs(WBOT_Q_NPCS_IGNORAR) do
+			if string.lower(v) == n then return v end
+		end
+	end
+	return nil
+end
+
 function WBOT_QPontoIgnorado(c, x, y)
 	if c == nil or x == nil or y == nil or WBOT_ZONAS == nil then return nil end
 	for _, id in ipairs(WBOT_Q_ZONAS_IGNORAR) do
@@ -77,6 +93,14 @@ function WBOT_QZonaIgnorada(id)
 	if cc ~= nil then return cc or nil end
 	local pts = {}
 	local r = WBOT_QROTA and WBOT_QROTA[id]
+	local dq0 = WBOT_QDADOS and WBOT_QDADOS[id]
+	local npcIg = (r and (WBOT_QNpcIgnorado(r[7]) or WBOT_QNpcIgnorado(r[8])))   -- v2.100
+		or (dq0 and dq0.e and WBOT_QNpcIgnorado(dq0.e[1], dq0.e[2]))
+		or (dq0 and dq0.r and WBOT_QNpcIgnorado(dq0.r[1], dq0.r[2]))
+	if npcIg then
+		WBOT.qZonaCache[id] = npcIg
+		return npcIg
+	end
 	if r then
 		for _, tp in ipairs({r[7], r[8]}) do
 			local n = WBOT_QROTA_NPC and WBOT_QROTA_NPC[tp]
@@ -140,6 +164,7 @@ end
 
 function WBOT_QProxComecar(npc)
 	if not WBOT_QProxLigado() or npc == nil then return end
+	if WBOT_QNpcIgnorado(npc[5], npc[4]) then return end   -- v2.100
 	if WBOT_SouMembroTime() then return end   -- v2.88
 	if (WBOT.followQAte or 0) > WBOT_Agora() then return end   -- v2.94
 	local agora = WBOT_Agora()

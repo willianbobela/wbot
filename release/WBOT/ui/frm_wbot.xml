@@ -138,7 +138,7 @@
     </Form>
     <Form Inherit="NoTitleBarForm" Location="180,120,990,480" MouseEvent="true" MouseMove="true" Movable="true" Name="frmWBot" ClipChildren="false" Pick="false" Show="false" Size="990,480">
       <Label BackgroundColor="#A0000000" Inherit="" Location="0,0,990,480" Name="lbFundo" Show="true" />
-      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.99">
+      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.102">
         <BackgroundImage Blend="true" File="tz_012" Source="366,368,147,24" />
         <Scripts>
           <OnLDown>WBOT_Arrastar_Inicio(self)</OnLDown>
@@ -1495,6 +1495,11 @@
         <Button Inherit="PushButton" Location="104,30,90,24" Name="btBsBoss" Show="true" Text="Bosses">
           <Scripts>
             <OnLClick>WBOT_BestAbaClique("boss");</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="198,30,100,24" Name="btBsVer" Show="true" Text="All chars">
+          <Scripts>
+            <OnLClick>WBOT_BestVerClique();</OnLClick>
           </Scripts>
         </Button>
         <Button Inherit="" Location="10,60,30,30" MouseEvent="true" Name="btBsI1" Show="true">

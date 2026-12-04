@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.99, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.102, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,15 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.102
+- Bestiary: "All chars" now lists every area with kills; "This char" lists only the areas this character has visited.
+
+Changes in v2.101
+- Bestiary: new button "All chars" / "This char". All chars = everything killed by the characters on this PC (as before); This char = only this character's kills.
+
+Changes in v2.100
+- Quest route: Lady Cristina (Stone City) is skipped; the bot no longer goes to her for quests.
 
 Changes in v2.99
 - Quests: quests in Darkness Valley are now ignored (like Golden Peak and Flowers Mountain).

@@ -10,7 +10,7 @@ do -- ===== modulo 00_base.lua =====
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.99"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "2.102"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 WBOT = {
@@ -2428,6 +2428,34 @@ do -- ===== modulo 15_best.lua =====
 --  * Arquivo comum a todos os personagens do PC: <pasta ui>/wbot_bestiario.txt. Cada client guarda o que mudou
 --    (WBOT.bestDelta) e, ao gravar, le o arquivo de novo e soma (dois clients abertos nao apagam o do outro).
 WBOT_BEST_ARQ = "wbot_bestiario.txt"
+-- v2.101 (pedido do usuario: "deixe esse global, e individual"): cada personagem grava tambem as mortes DELE em
+-- <pasta ui>/wbot_best_<nome>.txt (so este client escreve nele). O botao btBsVer troca a vista entre "All chars"
+-- (o arquivo comum, como antes) e "This char" (WBotBestVer = "eu" no cfg do personagem).
+function WBOT_BestArqEu()
+	local nome = string.gsub(tostring(WBOT_CfgNome and WBOT_CfgNome() or "x"), "[^%w]", "_")
+	return "wbot_best_" .. nome .. ".txt"
+end
+
+function WBOT_BestVerEu()
+	if WBOT.bestVer == nil then
+		WBOT.bestVer = (WBOT_GetCfg and WBOT_GetCfg("WBotBestVer") == "eu") and "eu" or "todos"
+	end
+	return WBOT.bestVer == "eu"
+end
+
+function WBOT_BestVerClique()
+	WBOT.bestVer = WBOT_BestVerEu() and "todos" or "eu"
+	if WBOT_SetCfg then pcall(WBOT_SetCfg, "WBotBestVer", WBOT.bestVer) end
+	WBOT.bestPag = 0
+	WBOT_BestDesenhar()
+end
+
+-- o que a aba mostra
+function WBOT_BestVista()
+	local B = WBOT_BestEstado()
+	if WBOT_BestVerEu() then return WBOT.bestEu end
+	return B
+end
 WBOT_BEST_GRAVAR = 15        -- s entre gravacoes
 WBOT_BEST_LINHAS = 10        -- linhas da lista
 WBOT_BEST_DROPS = 6          -- drops mostrados
@@ -2560,6 +2588,10 @@ function WBOT_BestEstado()
 		WBOT.bestDelta = WBOT_BestNovo()
 		WBOT.bestGravar = 0
 	end
+	if WBOT.bestEu == nil then   -- v2.101
+		WBOT.bestEu = WBOT_BestLer(WBOT_BestArqEu())
+		WBOT.bestEuSujo = false
+	end
 	return WBOT.best
 end
 
@@ -2588,6 +2620,23 @@ function WBOT_BestGravar(agora, forcar)
 	if not forcar and agora < (WBOT.bestGravar or 0) then return end
 	WBOT.bestGravar = agora + WBOT_BEST_GRAVAR
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
+	if WBOT.bestEuSujo then   -- v2.101: arquivo do personagem (so este client grava)
+		local arq = WBOT_BestArqEu()
+		local tmp = arq .. ".tmp"
+		if WBOT_BestEscrever(WBOT.bestEu, tmp) then
+			local okR = false
+			if os and os.rename then
+				pcall(os.remove, WBOT_CFG_DIR .. arq)
+				local ok, r = pcall(os.rename, WBOT_CFG_DIR .. tmp, WBOT_CFG_DIR .. arq)
+				okR = ok and r
+			end
+			if not okR then
+				WBOT_BestEscrever(WBOT.bestEu, arq)
+				if os and os.remove then pcall(os.remove, WBOT_CFG_DIR .. tmp) end
+			end
+			WBOT.bestEuSujo = false
+		end
+	end
 	local B, lido = WBOT_BestLer()
 	if B.fim then WBOT.bestViuFim = true end
 	if lido and (B.fim or not WBOT.bestViuFim) and WBOT_BestTotal(B) >= (WBOT.bestTotalArq or 0) then
@@ -2626,6 +2675,8 @@ function WBOT_BestAplicar(fn)
 	WBOT_BestEstado()
 	fn(WBOT.best)
 	fn(WBOT.bestDelta)
+	fn(WBOT.bestEu)   -- v2.101
+	WBOT.bestEuSujo = true
 	WBOT.bestSujo = true
 	WBOT.bestMudou = true
 end
@@ -2817,17 +2868,18 @@ function WBOT_BestNivel(nome, m)
 end
 
 function WBOT_BestLista()
-	local B = WBOT_BestEstado()
+	local B = WBOT_BestVista()
 	local boss = WBOT.bestAba == "boss"
 	local l = {}
 	local area = WBOT.bestArea
 	if area == nil then   -- v2.59: primeiro as areas
 		local cont = {}
 		local V = WBOT_BestVisitas()
+		local todas = not WBOT_BestVerEu()   -- v2.102: All chars = todas as areas; This char = so as visitadas
 		for nome, m in pairs(B.mobs) do
 			if m.kills > 0 and WBOT_BestEhBoss(nome, m) == boss then
 				for a in pairs(WBOT_BestAreasMob(nome, m)) do
-					if V[a] or a == WBOT_BEST_SEM_AREA then cont[a] = (cont[a] or 0) + 1 end
+					if todas or V[a] or a == WBOT_BEST_SEM_AREA then cont[a] = (cont[a] or 0) + 1 end
 				end
 			end
 		end
@@ -2910,7 +2962,7 @@ function WBOT_BestDesenhar()
 	if pg < 0 then pg = 0 end
 	WBOT.bestPag = pg
 	WBOT.bestLinhas = {}
-	local B = WBOT_BestEstado()
+	local B = WBOT_BestVista()
 	for i = 1, WBOT_BEST_LINHAS do
 		local nome = l[pg * WBOT_BEST_LINHAS + i]
 		WBOT.bestLinhas[i] = nome
@@ -2936,11 +2988,12 @@ function WBOT_BestDesenhar()
 	if volta then if WBOT.bestArea then volta:Show() else volta:Hide() end end
 	WBOT_BestTexto("btBsMobs", (WBOT.bestAba ~= "boss") and "> Mobs" or "Mobs")
 	WBOT_BestTexto("btBsBoss", (WBOT.bestAba == "boss") and "> Bosses" or "Bosses")
+	WBOT_BestTexto("btBsVer", WBOT_BestVerEu() and "This char" or "All chars")   -- v2.101
 	WBOT_BestDetalhe()
 end
 
 function WBOT_BestDetalhe()
-	local B = WBOT_BestEstado()
+	local B = WBOT_BestVista()
 	local nome = WBOT.bestSel
 	local m = nome and B.mobs[nome]
 	local vazio = (m == nil)
@@ -2967,7 +3020,7 @@ function WBOT_BestDetalhe()
 		"Weakness: " .. ((f and f[8] ~= "") and f[8] or "none"),
 		"Strong against: " .. ((f and f[9] ~= "") and f[9] or "none"),
 		"Immune: " .. ((f and f[10] ~= "") and f[10] or "none"),
-		"Kills seen: " .. m.kills,
+		(WBOT_BestVerEu() and "Kills (this char): " or "Kills seen (all chars): ") .. m.kills,
 	}
 	for k = 1, 8 do WBOT_BestTexto("lbBsL" .. k, linhas[k]) end
 	local med = (m.gn > 0) and (m.gsum / m.gn) or 0
@@ -4285,7 +4338,7 @@ function WBOT_Quest(agora)
 					WBOT.qPular[id] = agora + 3600
 					if not WBOT.qZonaAvisada[id] then
 						WBOT.qZonaAvisada[id] = true
-						WBOT_Log(string.format("QUEST %d skipped: in %s (ignored map)", id, z))
+						WBOT_Log(string.format(WBOT_Q_NPCS_IGNORAR and WBOT_QNpcIgnorado(nil, z) and "QUEST %d skipped: %s (ignored NPC)" or "QUEST %d skipped: in %s (ignored map)", id, z))
 					end
 				end
 			end
@@ -5119,6 +5172,22 @@ WBOT_Q_AREAS_IGNORAR = {{1, -518, -1535, -261, -1795, "Flowers Mountain"}, {1, -
 -- v2.92: quests do NPC Charm Shop 5373 (npc.dat): 1374 Costume Party, 2618 Charm Shop
 WBOT_Q_IDS_IGNORAR = {[1374] = "Charm Shop", [2618] = "Charm Shop"}
 
+-- v2.100 (print do usuario: "Going to Lady Cristina for next quests"; pedido: excluir esse NPC da quest route): NPCs
+-- ignorados (tipo = nome). Quest que esse NPC da ou recebe fica fora da rota e do "Take next quests" (como a zona
+-- ignorada) e nunca se vai a ele pegar quest nova. Lady Cristina 5306 (Stone City 473,-517): quests 874 e 875.
+WBOT_Q_NPCS_IGNORAR = {[5306] = "Lady Cristina"}
+
+function WBOT_QNpcIgnorado(tipo, nome)
+	if tipo and WBOT_Q_NPCS_IGNORAR[tipo] then return WBOT_Q_NPCS_IGNORAR[tipo] end
+	if nome then
+		local n = string.lower(tostring(nome))
+		for _, v in pairs(WBOT_Q_NPCS_IGNORAR) do
+			if string.lower(v) == n then return v end
+		end
+	end
+	return nil
+end
+
 function WBOT_QPontoIgnorado(c, x, y)
 	if c == nil or x == nil or y == nil or WBOT_ZONAS == nil then return nil end
 	for _, id in ipairs(WBOT_Q_ZONAS_IGNORAR) do
@@ -5141,6 +5210,14 @@ function WBOT_QZonaIgnorada(id)
 	if cc ~= nil then return cc or nil end
 	local pts = {}
 	local r = WBOT_QROTA and WBOT_QROTA[id]
+	local dq0 = WBOT_QDADOS and WBOT_QDADOS[id]
+	local npcIg = (r and (WBOT_QNpcIgnorado(r[7]) or WBOT_QNpcIgnorado(r[8])))   -- v2.100
+		or (dq0 and dq0.e and WBOT_QNpcIgnorado(dq0.e[1], dq0.e[2]))
+		or (dq0 and dq0.r and WBOT_QNpcIgnorado(dq0.r[1], dq0.r[2]))
+	if npcIg then
+		WBOT.qZonaCache[id] = npcIg
+		return npcIg
+	end
 	if r then
 		for _, tp in ipairs({r[7], r[8]}) do
 			local n = WBOT_QROTA_NPC and WBOT_QROTA_NPC[tp]
@@ -5204,6 +5281,7 @@ end
 
 function WBOT_QProxComecar(npc)
 	if not WBOT_QProxLigado() or npc == nil then return end
+	if WBOT_QNpcIgnorado(npc[5], npc[4]) then return end   -- v2.100
 	if WBOT_SouMembroTime() then return end   -- v2.88
 	if (WBOT.followQAte or 0) > WBOT_Agora() then return end   -- v2.94
 	local agora = WBOT_Agora()

@@ -10,6 +10,34 @@
 --  * Arquivo comum a todos os personagens do PC: <pasta ui>/wbot_bestiario.txt. Cada client guarda o que mudou
 --    (WBOT.bestDelta) e, ao gravar, le o arquivo de novo e soma (dois clients abertos nao apagam o do outro).
 WBOT_BEST_ARQ = "wbot_bestiario.txt"
+-- v2.101 (pedido do usuario: "deixe esse global, e individual"): cada personagem grava tambem as mortes DELE em
+-- <pasta ui>/wbot_best_<nome>.txt (so este client escreve nele). O botao btBsVer troca a vista entre "All chars"
+-- (o arquivo comum, como antes) e "This char" (WBotBestVer = "eu" no cfg do personagem).
+function WBOT_BestArqEu()
+	local nome = string.gsub(tostring(WBOT_CfgNome and WBOT_CfgNome() or "x"), "[^%w]", "_")
+	return "wbot_best_" .. nome .. ".txt"
+end
+
+function WBOT_BestVerEu()
+	if WBOT.bestVer == nil then
+		WBOT.bestVer = (WBOT_GetCfg and WBOT_GetCfg("WBotBestVer") == "eu") and "eu" or "todos"
+	end
+	return WBOT.bestVer == "eu"
+end
+
+function WBOT_BestVerClique()
+	WBOT.bestVer = WBOT_BestVerEu() and "todos" or "eu"
+	if WBOT_SetCfg then pcall(WBOT_SetCfg, "WBotBestVer", WBOT.bestVer) end
+	WBOT.bestPag = 0
+	WBOT_BestDesenhar()
+end
+
+-- o que a aba mostra
+function WBOT_BestVista()
+	local B = WBOT_BestEstado()
+	if WBOT_BestVerEu() then return WBOT.bestEu end
+	return B
+end
 WBOT_BEST_GRAVAR = 15        -- s entre gravacoes
 WBOT_BEST_LINHAS = 10        -- linhas da lista
 WBOT_BEST_DROPS = 6          -- drops mostrados
@@ -142,6 +170,10 @@ function WBOT_BestEstado()
 		WBOT.bestDelta = WBOT_BestNovo()
 		WBOT.bestGravar = 0
 	end
+	if WBOT.bestEu == nil then   -- v2.101
+		WBOT.bestEu = WBOT_BestLer(WBOT_BestArqEu())
+		WBOT.bestEuSujo = false
+	end
 	return WBOT.best
 end
 
@@ -170,6 +202,23 @@ function WBOT_BestGravar(agora, forcar)
 	if not forcar and agora < (WBOT.bestGravar or 0) then return end
 	WBOT.bestGravar = agora + WBOT_BEST_GRAVAR
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
+	if WBOT.bestEuSujo then   -- v2.101: arquivo do personagem (so este client grava)
+		local arq = WBOT_BestArqEu()
+		local tmp = arq .. ".tmp"
+		if WBOT_BestEscrever(WBOT.bestEu, tmp) then
+			local okR = false
+			if os and os.rename then
+				pcall(os.remove, WBOT_CFG_DIR .. arq)
+				local ok, r = pcall(os.rename, WBOT_CFG_DIR .. tmp, WBOT_CFG_DIR .. arq)
+				okR = ok and r
+			end
+			if not okR then
+				WBOT_BestEscrever(WBOT.bestEu, arq)
+				if os and os.remove then pcall(os.remove, WBOT_CFG_DIR .. tmp) end
+			end
+			WBOT.bestEuSujo = false
+		end
+	end
 	local B, lido = WBOT_BestLer()
 	if B.fim then WBOT.bestViuFim = true end
 	if lido and (B.fim or not WBOT.bestViuFim) and WBOT_BestTotal(B) >= (WBOT.bestTotalArq or 0) then
@@ -208,6 +257,8 @@ function WBOT_BestAplicar(fn)
 	WBOT_BestEstado()
 	fn(WBOT.best)
 	fn(WBOT.bestDelta)
+	fn(WBOT.bestEu)   -- v2.101
+	WBOT.bestEuSujo = true
 	WBOT.bestSujo = true
 	WBOT.bestMudou = true
 end
@@ -399,17 +450,18 @@ function WBOT_BestNivel(nome, m)
 end
 
 function WBOT_BestLista()
-	local B = WBOT_BestEstado()
+	local B = WBOT_BestVista()
 	local boss = WBOT.bestAba == "boss"
 	local l = {}
 	local area = WBOT.bestArea
 	if area == nil then   -- v2.59: primeiro as areas
 		local cont = {}
 		local V = WBOT_BestVisitas()
+		local todas = not WBOT_BestVerEu()   -- v2.102: All chars = todas as areas; This char = so as visitadas
 		for nome, m in pairs(B.mobs) do
 			if m.kills > 0 and WBOT_BestEhBoss(nome, m) == boss then
 				for a in pairs(WBOT_BestAreasMob(nome, m)) do
-					if V[a] or a == WBOT_BEST_SEM_AREA then cont[a] = (cont[a] or 0) + 1 end
+					if todas or V[a] or a == WBOT_BEST_SEM_AREA then cont[a] = (cont[a] or 0) + 1 end
 				end
 			end
 		end
@@ -492,7 +544,7 @@ function WBOT_BestDesenhar()
 	if pg < 0 then pg = 0 end
 	WBOT.bestPag = pg
 	WBOT.bestLinhas = {}
-	local B = WBOT_BestEstado()
+	local B = WBOT_BestVista()
 	for i = 1, WBOT_BEST_LINHAS do
 		local nome = l[pg * WBOT_BEST_LINHAS + i]
 		WBOT.bestLinhas[i] = nome
@@ -518,11 +570,12 @@ function WBOT_BestDesenhar()
 	if volta then if WBOT.bestArea then volta:Show() else volta:Hide() end end
 	WBOT_BestTexto("btBsMobs", (WBOT.bestAba ~= "boss") and "> Mobs" or "Mobs")
 	WBOT_BestTexto("btBsBoss", (WBOT.bestAba == "boss") and "> Bosses" or "Bosses")
+	WBOT_BestTexto("btBsVer", WBOT_BestVerEu() and "This char" or "All chars")   -- v2.101
 	WBOT_BestDetalhe()
 end
 
 function WBOT_BestDetalhe()
-	local B = WBOT_BestEstado()
+	local B = WBOT_BestVista()
 	local nome = WBOT.bestSel
 	local m = nome and B.mobs[nome]
 	local vazio = (m == nil)
@@ -549,7 +602,7 @@ function WBOT_BestDetalhe()
 		"Weakness: " .. ((f and f[8] ~= "") and f[8] or "none"),
 		"Strong against: " .. ((f and f[9] ~= "") and f[9] or "none"),
 		"Immune: " .. ((f and f[10] ~= "") and f[10] or "none"),
-		"Kills seen: " .. m.kills,
+		(WBOT_BestVerEu() and "Kills (this char): " or "Kills seen (all chars): ") .. m.kills,
 	}
 	for k = 1, 8 do WBOT_BestTexto("lbBsL" .. k, linhas[k]) end
 	local med = (m.gn > 0) and (m.gsum / m.gn) or 0
