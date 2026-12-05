@@ -214,6 +214,7 @@ def versao(mods):
 
 
 FILA = ("frm_wbot_fila.lua", "frm_wbot_fila1.xml", "frm_wbot_fila2.xml")
+CYC = ("wbot_cyc_o.lua", "wbot_cyc_n.lua")   # v2.119: dados da aba Cyclopedia (ferramentas/evtool/wbot_cyclo.py)
 
 
 def montar(gravar=True, saida=SAIDA):
@@ -233,6 +234,8 @@ def montar(gravar=True, saida=SAIDA):
         # v2.77: tela da fila (arquivos a parte: carregam antes do resto do WBOT)
         for n in FILA:
             open(os.path.join(RELEASE, "ui", n), "wb").write(open(os.path.join(AQUI, "fila", n), "rb").read())
+        for n in CYC:
+            open(os.path.join(RELEASE, "ui", n), "wb").write(open(os.path.join(AQUI, "cyclo", n), "rb").read())
     return versao(mods), len(mods), tudo
 
 

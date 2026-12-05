@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.114, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.123, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,42 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.123
+- Auction: Read market now also searches by the name of each item in the Auction grid (the game returns at most 48 listings per search, so items like Medium Emerald were missed).
+- Suggest: start price = cheapest start price on the market minus 5%.
+
+Changes in v2.122
+- Fay: when someone needs healing and is out of range, the Fay walks until she is in heal range (about 9 away, not on top of him) and heals. Mounted, she gets off the mount before healing (also with Follow).
+
+Changes in v2.121
+- Auction: items whose start price (or buy now price) is not above the auction fee are no longer listed. The fee seen appears in the price editor.
+
+Changes in v2.120
+- New Loot tab "Auction": drag items, click one and set its own start price, buy now price, time and "price per unit". Items without a price are never listed; prices below what an NPC pays are refused.
+- "Read market" goes to the nearest Auctioneer and reads everything on sale; "Suggest" fills a price from the cheapest offer. "Go auctioneer" lists your items one by one (never automatic).
+
+Changes in v2.119
+- New side button "Cyclopedia" (below Save): every item of the game by category (weapons, assistants, armor by part, jewelry, potions, gems, refining, pets/mounts, packages, scrolls/charms, quest items, others), with search and level filter.
+- Click an item: icon, description, quests that need / use / give it, and who drops it (quest drops, server drops on Nimbus, and drops seen in the Bestiary). Click a mob seen in the Bestiary to open it there.
+
+Changes in v2.118
+- Loot: Auto sell, Warehouse and Mail are now independent, each with its own "Use when bag is full".
+- New Loot > Mail page: grid of items to mail when the bag is full (one per mail), Mail to and the mail box.
+- A full warehouse no longer sends items by mail; only the Mail grid is mailed.
+- Go sell, Go warehouse and Go mail buttons are now inside each section.
+
+Changes in v2.117
+- Loot > Auto sell: new "Go sell" button (goes now to the nearest NPC with Sell Item and sells the checked items).
+- Loot > Warehouse: new "Go warehouse" button (goes now to the nearest warehouse and stores the grid items).
+- Both work with the bot started or stopped; click again to cancel.
+
+Changes in v2.116
+- Auto sell: changing the table (or the grids) now checks the bag right away; before, after "nothing marked" the bot waited 10 minutes.
+- The log now says why no bag item could be sold.
+
+Changes in v2.115
+- Loot > Auto sell: new "Never sell" grid. Drag items there and the bot never sells them (right click clears a slot).
 
 Changes in v2.114
 - Follow: members deliver the quest as soon as the leader clicks to deliver it (no more waiting for the quest to leave his list).

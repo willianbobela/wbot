@@ -751,6 +751,10 @@ function WBOT_FollowMontaSync(agora, F, m, dist, c)
 	local tecla = WBOT_MontaTecla()
 	if tecla == nil then return false end
 	if c and WBOT_FollowEhCave(c) then return false end   -- v1.179: na cave nao se monta (o log tentava sem parar)
+	-- v2.118 (log da AKG09: o aperto da montaria saiu no mesmo segundo do clique em RequestIntoEctype e cancelou a
+	-- entrada na Snake Cave; quem nao montou entrou): repetindo o link de um NPC (cave/mapa) nao monta, nem 8 s depois
+	if F.npcV then F.semMontarAte = agora + 8 end
+	if agora < (F.semMontarAte or 0) then return false end
 	local emRota = dist > WBOT_FOLLOW_MONTA_PERTO or F.tele ~= nil or c ~= m.c
 	local quer
 	if emRota then

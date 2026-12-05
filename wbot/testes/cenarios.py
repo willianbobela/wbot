@@ -892,6 +892,44 @@ def quest_elite_wolf_king_ponto():
     return r
 
 
+def fay_longe_e_montada():
+    """v2.122 (log das Fays e pedido do usuario): a Fay nao fazia nada com alguem precisando de cura quando estava
+    longe (apertava a cura de onde estava, fora do alcance de 15, e desistia em 10 s) ou montada (o Follow segura a
+    montaria e a cura nao sai montada). Agora anda ate ficar ao alcance (sem ir na coordenada dele) e desce para curar."""
+    r = Relatorio("Fay: vai ao alcance de quem precisa e desce da montaria")
+    for parte in ("longe", "montada"):
+        w = sim.Mundo(122 if parte == "longe" else 123)
+        try:
+            if parte == "longe":
+                ferido = w.add_char("Ferido", x=40, y=0, campos=CAMPOS)
+                cfg = {"WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "60", "WBotFAte": "95"}
+                fay = w.add_char("Fada", x=0, y=0, classe="EV_PARTY_BH", campos=CAMPOS, cfg=cfg)
+            else:
+                ferido = w.add_char("Ferido", x=5, y=0, campos=CAMPOS)
+                cfg = {"WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "60", "WBotFAte": "95", "WBotFollow": "1",
+                       "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowMonta": "1", "WBotMontar": "1"}
+                fay = w.add_char("Fada", x=0, y=0, classe="EV_PARTY_BH", campos=CAMPOS, cfg=cfg)
+                fay.montado = True
+            w.formar_time("Ferido", ["Ferido", "Fada"])
+            ferido.hp = int(ferido.maxhp * 0.45)
+            for c in (ferido, fay):
+                c.carregar()
+            fay.lua("SIM_LIGAR_CURA(); SIM_CAMPO('ebFKeys', '7'); SIM_CAMPO('ebFIni', '60'); SIM_CAMPO('ebFAte', '95'); WBOT_FayCarregar(); WBOT_LigarDesligar()")
+            sim.rodar(w, 45)
+            pct = 100.0 * ferido.hp / ferido.maxhp
+            d = ((ferido.x - fay.x) ** 2 + (ferido.y - fay.y) ** 2) ** 0.5
+            r.checa(pct >= 90, "%s: a Fay curou o ferido (%.0f%%, curas ok %d, longe %d, montada %d)" % (
+                parte, pct, getattr(fay, "curas_ok", 0), getattr(fay, "curas_longe", 0), getattr(fay, "curas_montado", 0)))
+            if parte == "longe":
+                r.checa(4 <= d <= 15, "longe: parou ao alcance, nao em cima dele (dist %.1f)" % d)
+            else:
+                r.checa(not fay.montado or getattr(fay, "curas_ok", 0) > 0, "montada: desceu para curar")
+            checa_erros(r, [fay])
+        finally:
+            w.fechar()
+    return r
+
+
 def follow_fay_cura_sem_efeito():
     """v2.105 (log do AKG e das Fays AKG04/06/07): as Fays em Follow ficaram 2min44s em "Fay: healing AKG09 (45%)" (a
     vida dele nao subia) e nao seguiram o lider, que foi 180 a frente. A cura que nao muda a vida e desistida e, com o
@@ -1011,7 +1049,7 @@ def correio_caixa_wbot():
                 r.checa(len(cartas) == 2, "%s: 2o envio pelo Post Officer (%s, %s)" % (nome, cartas, c.L.eval("WBOT.mailSt")))
             checa_erros(r, [c])
             # 2) bolsa cheia, armazem cheio: correio
-            g = w.add_char("Bag", x=0, y=0, campos=CAMPOS, cfg={"WBotBanco": "1:202", "WBotCorreio": "Alt"})
+            g = w.add_char("Bag", x=0, y=0, campos=CAMPOS, cfg={"WBotMailGrade": "1:202", "WBotCorreio": "Alt"})
             g.carregar()
             g.lua(w.lua_bolsa_dados())
             if modo != "oficial":
@@ -1110,10 +1148,266 @@ def bolsa_cheia_vende():
     return r
 
 
+def bolsa_nao_vende():
+    """v2.115 (pedido do usuario): grade "Never sell" na pagina Auto sell: item dela nunca e vendido, mesmo com a
+    linha/cor marcada na tabela; os 30 espacos btNV1..30 existem no XML."""
+    r = Relatorio("Bolsa cheia: grade Never sell")
+    w = sim.Mundo(115)
+    try:
+        w.add_item(101, "White Robe", 3)
+        w.add_item(103, "White Belt", 8)
+        loja = w.add_npc(9500, "Grocer", 1, 60, 0)
+        loja["func"] = ["shop"]
+        c = w.add_char("Vendedor", campos=CAMPOS, cfg={"WBotVendeK": "3:0,8:0", "WBotNaoVende": "4:103"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        for _ in range(5):
+            c.dar_item(101, cor=0)
+        for _ in range(5):
+            c.dar_item(103, cor=0)
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 150)
+        r.checa(len(c.vendidos) == 5 and all(v[1] == 101 for v in c.vendidos), "vendeu so as 5 robes (%s)" % c.vendidos)
+        sobra = sorted(v["cid"] for v in c.bolsa.values())
+        r.checa(sobra == [103] * 5, "os cintos da grade Never sell ficaram (%s)" % sobra)
+        r.checa(c.L.eval("WBOT_NaoVendeTem(103) and not WBOT_NaoVendeTem(101)"), "WBOT_NaoVendeTem le o cfg")
+        xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "frm_wbot.xml"), encoding="utf-8").read()
+        r.checa(all(('Name="btNV%d"' % i) in xml for i in range(1, 31)), "XML com os 30 espacos btNV1..30")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def bolsa_marca_depois():
+    """v2.116 (log do AKG09: Others marcado depois do aviso "nothing marked" e o bot nao foi vender): marcar a tabela
+    depois do aviso confere a bolsa na hora; o log diz por que nada contava."""
+    r = Relatorio("Bolsa cheia: marcar depois do aviso vende na hora")
+    w = sim.Mundo(116)
+    try:
+        w.add_item(102, "Healing Potion", 0)
+        loja = w.add_npc(9500, "Grocer", 1, 60, 0)
+        loja["func"] = ["shop"]
+        c = w.add_char("Vendedor", campos=CAMPOS, cfg={})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        for _ in range(10):
+            c.dar_item(102, cor=0)
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 10)
+        r.checa(c.L.eval("WBOT.bolsaTxt ~= nil and string.find(WBOT.bolsaTxt, 'nothing marked') ~= nil"), "aviso nothing marked")
+        porque = c.L.eval("WBOT_BolsaPorque(WBOT_BolsaItens())")
+        r.checa("0:0x10" in str(porque), "o log diz Others/branco nao marcado (%s)" % porque)
+        c.lua('WBOT_SetCfg("WBotVendeK", "0:0"); WBOT_BolsaMudou()')
+        sim.rodar(w, 40)
+        r.checa(len(c.vendidos) == 10, "vendeu as 10 depois de marcar (%d)" % len(c.vendidos))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def leilao_precos():
+    """v2.120 (pedido do usuario): aba Loot > Auction. Cada item tem o seu preco; sem preco nao anuncia; abaixo do que
+    o NPC paga nao anuncia; "Read market" le a busca (todas + cada categoria, a "todas" tem limite) e o "Suggest"
+    usa o menor preco por unidade; "Go auctioneer" vai ao Auctioneer mais perto e anuncia um por vez."""
+    r = Relatorio("Auctioneer: precos por item, Read market e Go auctioneer")
+    w = sim.Mundo(120)
+    try:
+        w.add_item(301, "Hp Potion", 21, contavel=True, mx=50, valor=100)
+        w.add_item(302, "Jade Ring", 9, valor=1000)
+        w.add_item(303, "Old Boots", 5, valor=50)
+        w.add_item(304, "Junk Amulet", 10, valor=1000)
+        w.add_item(305, "Bound Gem", 33, valor=0, preso=True)
+        leil = w.add_npc(9600, "Auctioneer", 1, 50, 0)
+        leil["func"] = ["auction"]
+        w.add_item(307, "Gold Ring", 9, valor=1000)
+        w.leilao_cap = 1
+        w.leilao_cap_cat = 2         # v2.123: cada busca volta no maximo isso (oficial: 48)
+        w.leilao_mercado = [
+            {"id": 7101, "cid": 307, "n": 1, "base": 100, "uni": 200, "bid": 0, "cat": "EV_ITEM_TYPE_RING"},
+            {"id": 7102, "cid": 307, "n": 1, "base": 100, "uni": 200, "bid": 0, "cat": "EV_ITEM_TYPE_RING"},
+            {"id": 7001, "cid": 301, "n": 10, "base": 300, "uni": 600, "bid": 0, "cat": "EV_AUCTION_BROWSE_TYPE_MEDIC"},
+            {"id": 7002, "cid": 301, "n": 5, "base": 200, "uni": 400, "bid": 0, "cat": "EV_AUCTION_BROWSE_TYPE_MEDIC"},
+            {"id": 7003, "cid": 302, "n": 1, "base": 5000, "uni": 9000, "bid": 6000, "cat": "EV_ITEM_TYPE_RING"}]
+        c = w.add_char("Leiloeiro", campos=CAMPOS, cfg={"WBotLeilao": "1:301:::3:0,2:302:2000:5000:2:0,3:304:10:0:3:0,4:305:500:0:3:0"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        c.dar_item(301, n=20)
+        c.lua("WBOT_LeilaoIrClique()")
+        r.checa(c.L.eval("WBOT.bolsa == nil and string.find(WBOT.leSt or '', 'no price') ~= nil"),
+                "item da grade sem preco: nao sai e avisa (%s)" % c.L.eval("WBOT.leSt"))
+        c.lua("WBOT_LeilaoMercadoClique()")
+        sim.rodar(w, 90)
+        r.checa(c.L.eval("WBOT.bolsa == nil"), "Read market terminou")
+        r.checa(c.L.eval("WBOT.leMerc ~= nil and WBOT.leMerc[301] ~= nil and WBOT.leMerc[301].uni == 60"),
+                "mercado: menor compra ja por unidade da Hp Potion = 60 (%s)" % c.L.eval("WBOT.leMerc and WBOT.leMerc[301] and WBOT.leMerc[301].uni"))
+        r.checa(c.L.eval("WBOT.leMerc[302] ~= nil and WBOT.leMerc[302].uni == 9000"),
+                "a busca pelo nome achou o Jade Ring que a categoria (limite 2) e a 'todas' (limite 1) nao trouxeram")
+        r.checa("Jade Ring" in getattr(w, "leilao_nomes_buscados", []) and "Hp Potion" in w.leilao_nomes_buscados,
+                "buscou pelo nome dos itens da grade (%s)" % getattr(w, "leilao_nomes_buscados", None))
+        r.checa(len(w.leiloes) == 0, "ler o mercado nao anuncia nada")
+        c.lua("WBOT.leSel = 1; WBOT_LeilaoDesenhar(); WBOT_LeilaoSugerirClique()")
+        r.checa(c.L.eval("WBOT_LeLerDinheiro('ebLeB') == 57 and WBOT_LeLerDinheiro('ebLeI') == 31"),
+                "sugestao: compra ja 57 (60 x 0,95), lance 31 (menor lance 30 x 0,95, minimo NPC+1) (%s / %s)" % (
+                    c.L.eval("WBOT_LeLerDinheiro('ebLeI')"), c.L.eval("WBOT_LeLerDinheiro('ebLeB')")))
+        c.lua("WBOT_LeilaoSalvarClique()")
+        r.checa(c.L.eval("string.find(WBOT_GetCfg('WBotLeilao'), '1:301:31:57:3:1', 1, true) ~= nil"),
+                "preco salvo por unidade (%s)" % c.L.eval("WBOT_GetCfg('WBotLeilao')"))
+        c.lua("SIM_WIDGET('ebLeIG'):SetText(''); SIM_WIDGET('ebLeIA'):SetText(''); SIM_WIDGET('ebLeIC'):SetText('20'); WBOT_LeilaoSalvarClique()")
+        r.checa(c.L.eval("string.find(WBOT.leSt, 'Not saved') ~= nil and string.find(WBOT_GetCfg('WBotLeilao'), '1:301:31:57', 1, true) ~= nil"),
+                "lance abaixo do que o NPC paga: nao salva")
+        for cid in (302, 303, 304, 305):
+            c.dar_item(cid)
+        c.lua("WBOT_LeilaoIrClique()")
+        sim.rodar(w, 90)
+        lst = {x[2]: x for x in w.leiloes}
+        r.checa(301 in lst and lst[301][3] == 20 and lst[301][4] == 31 * 20 and lst[301][5] == 57 * 20 and lst[301][6] == 2,
+                "Hp Potion x20: lance 620, compra ja 1140, 3a duracao (%s)" % (lst.get(301),))
+        r.checa(302 in lst and lst[302][4] == 2000 and lst[302][5] == 5000 and lst[302][6] == 1,
+                "Jade Ring: 2000 / 5000, 2a duracao (%s)" % (lst.get(302),))
+        r.checa(303 not in lst, "Old Boots (fora da grade) nao foi anunciada")
+        r.checa(304 not in lst, "Junk Amulet (lance 10 abaixo do NPC, 300) nao foi anunciado")
+        r.checa(305 not in lst, "Bound Gem (o jogo recusa) nao foi anunciada")
+        r.checa(c.L.eval("WBOT.bolsa == nil and string.find(WBOT.leSt or '', 'listed 2') ~= nil"),
+                "terminou: listed 2 (%s)" % c.L.eval("WBOT.leSt"))
+        r.checa(c.L.eval("SIM_WIDGET('frmBuyAllEx')._visivel ~= true"), "fechou a janela do leilao")
+        # v2.121: taxa de 360c (print do usuario); lance 300 / compra ja 340 = prejuizo, nao anuncia
+        w.leilao_taxa = 360
+        w.add_item(306, "Cheap Pill", 21, valor=100)
+        c.lua("WBOT_SetCfg('WBotLeilao', WBOT_GetCfg('WBotLeilao') .. ',5:306:300:340:3:0'); WBOT.leDe = nil")
+        c.dar_item(306)
+        c.dar_item(302)
+        n0 = len(w.leiloes)
+        c.lua("WBOT_LeilaoIrClique()")
+        sim.rodar(w, 90)
+        lst2 = [x[2] for x in w.leiloes[n0:]]
+        r.checa(306 not in lst2, "lance/compra ja abaixo da taxa (360): nao anunciou (%s)" % lst2)
+        r.checa(302 in lst2, "Jade Ring (2000 acima da taxa) anunciado")
+        r.checa(c.L.eval("string.find(WBOT.leSt or '', 'skipped') ~= nil"), "status avisa o pulado (%s)" % c.L.eval("WBOT.leSt"))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def bolsa_botoes_ir():
+    """v2.117 (pedido do usuario): botoes "Go sell" e "Go warehouse": vao ao NPC mais perto agora, sem a bolsa estar
+    cheia e com o bot parado; Go sell so vende (nao guarda), Go warehouse so guarda (nao vende)."""
+    r = Relatorio("Botoes Go sell e Go warehouse")
+    w = sim.Mundo(117)
+    try:
+        w.add_item(101, "White Robe", 3)
+        w.add_item(202, "Blue ID", 100)
+        loja = w.add_npc(9500, "Grocer", 1, 60, 0)
+        loja["func"] = ["shop"]
+        arm = w.add_npc(9501, "Warehouse Man", 1, -40, 0)
+        arm["func"] = ["bank"]
+        c = w.add_char("Botao", campos=CAMPOS, cfg={"WBotVendeK": "3:0", "WBotBanco": "1:202"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        for _ in range(3):
+            c.dar_item(101, cor=0)
+        c.dar_item(202)
+        c.dar_item(202)
+        r.checa(c.L.eval("not WBOT_BolsaCheia()"), "bolsa nao esta cheia")
+        c.lua("WBOT_BolsaIrVenderClique()")
+        sim.rodar(w, 60)
+        r.checa(len(c.vendidos) == 3, "Go sell (bot parado) vendeu as 3 robes (%d)" % len(c.vendidos))
+        r.checa(len(c.banco) == 0, "Go sell nao guardou nada no armazem")
+        r.checa(c.L.eval("WBOT.bolsa == nil"), "terminou o Go sell")
+        c.lua("WBOT_BolsaIrBancoClique()")
+        sim.rodar(w, 80)
+        guard = [v for v in c.banco.values() if v["cid"] == 202]
+        r.checa(len(guard) == 2, "Go warehouse guardou os 2 Blue ID (%d)" % len(guard))
+        c.lua("WBOT_BolsaIrVenderClique()")
+        r.checa(c.L.eval("WBOT.bolsa == nil and string.find(WBOT.bolsaTxt, 'nothing in the bag to sell') ~= nil"),
+                "sem nada para vender: avisa e nao sai")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def bolsa_independentes():
+    """v2.118 (pedido do usuario): Auto sell, Warehouse e Mail independentes (cada um com a sua caixa); o armazem
+    cheio nao manda mais por correio (so a grade da aba Mail, um por carta); botao Go mail com o bot parado."""
+    r = Relatorio("Bolsa: vender, armazem e correio independentes + Go mail")
+    w = sim.Mundo(118)
+    try:
+        w.add_item(101, "White Robe", 3)
+        w.add_item(202, "Blue ID", 100)
+        w.add_item(203, "Junk", 100, vende=False)
+        w.add_item(299, "Other", 100)
+        loja = w.add_npc(9500, "Grocer", 1, 60, 0)
+        loja["func"] = ["shop"]
+        arm = w.add_npc(9501, "Warehouse Man", 1, 40, 0)
+        arm["func"] = ["bank"]
+        post = w.add_npc(9502, "Post Officer", 1, -40, 0)
+        post["func"] = ["mail"]
+        c = w.add_char("Indep", campos=CAMPOS, cfg={"WBotVendeK": "3:0", "WBotBolsaOn": "0", "WBotBancoOn": "1",
+                                                    "WBotMailOn": "1", "WBotBanco": "1:202", "WBotMailGrade": "1:203",
+                                                    "WBotCorreio": "Alt"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        for k in [(i, j) for i in range(1, 3) for j in range(1, 4)]:          # armazem 2x3 quase cheio: 1 espaco livre
+            if k != (2, 3):
+                c.banco[k] = {"oid": 900 + k[0] * 10 + k[1], "cid": 299, "n": 1, "cor": 0}
+        for _ in range(3):
+            c.dar_item(101, cor=0)
+        for _ in range(3):
+            c.dar_item(202)
+        for _ in range(4):
+            c.dar_item(203)
+        r.checa(c.L.eval("WBOT_BolsaCheia()"), "bolsa cheia")
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 250)
+        r.checa(len(c.vendidos) == 0, "Auto sell desligado: nada vendido (%d)" % len(c.vendidos))
+        guard = [v for v in c.banco.values() if v["cid"] == 202]
+        r.checa(len(guard) == 1, "armazem guardou 1 Blue ID no espaco livre (%d)" % len(guard))
+        cartas = [x for x in w.cartas if x[1] == "Indep"]
+        r.checa(len(cartas) == 4 and all(x[4] == 203 for x in cartas), "correio mandou so os 4 Junk da grade (%s)" % [x[4] for x in cartas])
+        sobra = sorted(v["cid"] for v in c.bolsa.values())
+        r.checa(sobra == [101, 101, 101, 202, 202], "Blue ID que nao coube ficou na bolsa (nao foi por correio) (%s)" % sobra)
+        c.lua("WBOT_LigarDesligar()")
+        c.lua('WBOT_SetCfg("WBotMailGrade", "1:101"); WBOT_MailGradeLer(); WBOT_BolsaMudou()')
+        c.dinheiro = 10000
+        c.lua("WBOT_BolsaIrCorreioClique()")
+        sim.rodar(w, 120)
+        cartas = [x for x in w.cartas if x[1] == "Indep" and x[4] == 101]
+        r.checa(len(cartas) == 3, "Go mail (bot parado, bolsa nao cheia) mandou as 3 robes da grade (%d)" % len(cartas))
+        xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "frm_wbot.xml"), encoding="utf-8").read()
+        r.checa(all(('Name="btM%d"' % i) in xml for i in range(1, 31)) and 'Name="wbMail"' in xml, "XML com a aba Mail e a grade btM1..30")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_nao_monta_no_link():
+    """v2.118 (log da AKG09: Sync Mount apertou a montaria no mesmo segundo do clique no link da Snake Cave e a
+    entrada foi cancelada): repetindo o link de um NPC o Sync Mount nao monta (nem 8 s depois)."""
+    r = Relatorio("Follow: Sync Mount nao monta durante o link da cave")
+    w = sim.Mundo(119)
+    try:
+        c = w.add_char("Tamer", campos=CAMPOS, cfg={"WBotFollowMonta": "1", "WBotMonta": "w", "WBotMontar": "1"})
+        c.carregar()
+        c.lua("SIM_F1 = {npcV = {r = {}}}; SIM_R1 = WBOT_FollowMontaSync(100, SIM_F1, {c = 2, nome = 'AKG', montado = false}, 99999, 1)")
+        r.checa(c.L.eval("SIM_R1 == false and SIM_F1.montaN == nil and SIM_F1.montaFalhou == nil"), "com o link em andamento nao aperta a montaria")
+        c.lua("SIM_F1.npcV = nil; SIM_R2 = WBOT_FollowMontaSync(104, SIM_F1, {c = 2, nome = 'AKG', montado = false}, 99999, 1)")
+        r.checa(c.L.eval("SIM_R2 == false and SIM_F1.montaN == nil and SIM_F1.montaFalhou == nil"), "4 s depois do link ainda nao monta")
+        c.lua("SIM_R3 = WBOT_FollowMontaSync(110, SIM_F1, {c = 2, nome = 'AKG', montado = false}, 99999, 1)")
+        r.checa(c.L.eval("(SIM_F1.montaN or 0) > 0 or SIM_F1.montaFalhou ~= nil"), "depois de 8 s volta a montar no caminho")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
 def bolsa_cheia_armazem_correio():
     """v2.110: itens da grade "Warehouse items": empilhavel vai para cima do igual ja guardado; o resto num espaco
     vazio; com o armazem cheio vai por correio ao personagem do "Mail to" (Subject = quem manda, 1 item por carta)."""
-    r = Relatorio("Bolsa cheia: armazem (empilha / espaco vazio) e correio")
+    r = Relatorio("Bolsa cheia: armazem (empilha / espaco vazio) e correio da grade Mail")
     w = sim.Mundo(111)
     try:
         w.add_item(201, "Jackstraw", 100, contavel=True, mx=20)
@@ -1124,7 +1418,7 @@ def bolsa_cheia_armazem_correio():
         arm["func"] = ["bank"]
         post = w.add_npc(9502, "Post Officer", 1, -40, 0)
         post["func"] = ["mail"]
-        c = w.add_char("Guarda", campos=CAMPOS, cfg={"WBotBanco": "1:201,2:202", "WBotCorreio": "Alt"})
+        c = w.add_char("Guarda", campos=CAMPOS, cfg={"WBotBanco": "1:201,2:202", "WBotCorreio": "Alt", "WBotMailGrade": "1:202"})
         c.carregar()
         c.lua(w.lua_bolsa_dados())
         c.banco[(1, 1)] = {"oid": 1, "cid": 201, "n": 5, "cor": 0}
@@ -2423,6 +2717,67 @@ def bestiario():
         w.fechar()
     return r
 
+def cyclopedia():
+    """v2.119 (pedido do usuario): aba Cyclopedia: itens por categoria (m_Type), busca, nivel, parte da armadura,
+    detalhe com icone/descricao/quests e quem dropa (dados + Bestiary); clicar num mob visto abre o Bestiary."""
+    r = Relatorio("Cyclopedia: categorias, busca, quests, drops e Bestiary")
+    w = sim.Mundo(1)
+    try:
+        c = w.add_char("Cyc", campos=CAMPOS)
+        c.carregar()
+        d = str(c.L.eval("WBOT_CFG_DIR"))
+        for n in ("wbot_cyc_o.lua", "wbot_cyc_n.lua"):
+            open(os.path.join(d, n), "wb").write(open(os.path.join(AQUI, "..", "cyclo", n), "rb").read())
+        c.lua("WBOT_BestAplicar(function(B) local m = WBOT_BestMob(B, 'Golden Horn Boa'); m.kills = 10; "
+              "m.drops['Brass Ring'] = {n = 2, icone = 'ic_iring03'} end)")
+        c.lua("WBOT_Alternar(); WBOT_Pagina('cyc')")
+        r.checa(c.L.eval("SIM_WIDGET('wbCyc')._visivel") is True, "aba Cyclopedia abre")
+        r.checa(c.L.eval("WBOT_CYC ~= nil and WBOT_CYC.I[240] ~= nil") is True, "dados do oficial carregados (dofile)")
+        t0 = c.L.eval("SIM_WIDGET('lbCyCont')._texto or ''")
+        r.checa("choose" in str(t0), "sem categoria: %s" % t0)
+        c.lua("WBOT_CycCategoria(4)")
+        n4 = int(c.L.eval("table.getn(WBOT_CycLista())"))
+        tipos = c.L.eval("(function() local t = {} for _, id in ipairs(WBOT_CycLista()) do t[WBOT_CYC.I[id][1]] = true end "
+                         "local n = 0 for k in pairs(t) do if k ~= 9 and k ~= 10 then n = n + 1 end end return n end)()")
+        r.checa(n4 > 300 and int(tipos) == 0, "Jewelry = so Ring e Amulet (%d itens)" % n4)
+        c.lua("for i, id in ipairs(WBOT_CycLista()) do if WBOT_CYC.I[id][2] > 0 then WBOT.cycPag = math.floor((i - 1) / 7); "
+              "break end end WBOT_CycDesenhar()")
+        l1 = " / ".join(str(c.L.eval("SIM_WIDGET('btCy%d')._texto or ''" % k)) for k in range(1, 8))
+        r.checa("Lv" in str(l1) and c.L.eval("SIM_WIDGET('btCyI1')._visivel") is True, "linha com nivel e icone: %s" % l1)
+        c.lua("WBOT_CycCategoria(3); WBOT_CycParte()")
+        pt = c.L.eval("(function() for _, id in ipairs(WBOT_CycLista()) do if WBOT_CYC.I[id][1] ~= 3 then return false end end "
+                      "return table.getn(WBOT_CycLista()) > 0 end)()")
+        r.checa(pt is True and "Robe" in str(c.L.eval("SIM_WIDGET('btCyParte')._texto")), "Armor > Part: Robe")
+        c.lua("WBOT_CycCategoria(3); WBOT_CycLimpar()")
+        c.lua("SIM_CAMPO('ebCyBusca', '[no_use]'); WBOT_CycBuscar()")
+        nn = int(c.L.eval("table.getn(WBOT_CycLista())"))
+        r.checa(nn > 0, "[no_use] continua na lista (%d)" % nn)
+        c.lua("SIM_CAMPO('ebCyBusca', 'brass ring'); WBOT_CycBuscar()")
+        c.lua("for i = 1, 7 do if WBOT.cycLinhas[i] == 240 then WBOT_CycLinha(i) end end")
+        r.checa(c.L.eval("WBOT.cycSel") == 240, "busca 'brass ring' acha o 240")
+        sub = c.L.eval("SIM_WIDGET('lbCySub')._texto or ''")
+        r.checa("Ring" in str(sub) and "Lv 27" in str(sub), "detalhe: %s" % sub)
+        q1 = c.L.eval("SIM_WIDGET('lbCyQ1')._texto or ''")
+        r.checa("Reward" in str(q1) and "#177" in str(q1), "quest que da o anel: %s" % q1)
+        m1 = c.L.eval("SIM_WIDGET('btCyM1')._texto or ''")
+        r.checa("Golden Horn Boa" in str(m1) and "seen 2x (20.0%)" in str(m1), "drop visto no Bestiary: %s" % m1)
+        c.lua("WBOT_CycMob(1)")
+        r.checa(c.L.eval("SIM_WIDGET('wbBest')._visivel") is True and c.L.eval("WBOT.bestSel") == "Golden Horn Boa",
+                "clicar no mob abre o Bestiary nele")
+        c.lua("WBOT_Pagina('cyc'); SIM_CAMPO('ebCyBusca', 'Blaze Token'); WBOT_CycBuscar(); WBOT_CycLinha(1)")
+        qs = " / ".join(str(c.L.eval("SIM_WIDGET('lbCyQ%d')._texto or ''" % k)) for k in range(1, 6))
+        r.checa("Needs: Mystic Key" in qs and "Reward:" in qs, "Blaze Token: %s" % qs)
+        # Nimbus: drop do servidor
+        c.lua("SIM_FO = WBOT_FORM_OBJ; WBOT_FORM_OBJ = nil; WBOT.cycCarregado = nil; WBOT.cycLista = nil; "
+              "WBOT_CycDados(); WBOT.cycSel = 240; WBOT_CycDetalhe()")
+        ms = " / ".join(str(c.L.eval("SIM_WIDGET('btCyM%d')._texto or ''" % k)) for k in range(1, 6))
+        r.checa("server" in ms, "Nimbus: drop do servidor: %s" % ms[:160])
+        c.lua("WBOT_FORM_OBJ = SIM_FO")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
 def save_importar():
     """v2.103 (pedido do usuario): aba Save: salva a configuracao com um nome num arquivo comum do PC, a lista aparece
     na hora nas janelas dos outros personagens (sem -wbotr) e o botao Import de cada save copia para este personagem
@@ -3162,5 +3517,5 @@ def quest_darkness_valley_ignorada():
         w.fechar()
     return r
 
-TODOS = [follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_cheia_armazem_correio, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+TODOS = [fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

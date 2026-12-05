@@ -443,6 +443,12 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 			self:RegisterScriptEventNotify(ev)
 		end
 	end
+	if not self.WBotEventosLeilao then    -- v2.120: Auctioneer (aba Loot > Auction)
+		self.WBotEventosLeilao = true
+		for _, ev in ipairs({"EVENT_UserViewAuction", "EVENT_UserAuctionRep", "EVENT_AuctionBrowseUpdate", "EVENT_AuctionUpdate"}) do
+			self:RegisterScriptEventNotify(ev)
+		end
+	end
 	if not self.WBotEventosChat then      -- v1.126: marca propria (com -wbotr a WBotEventos ja estava ligada)
 		self.WBotEventosChat = true
 		self:RegisterScriptEventNotify("event_chat_received")   -- ordens do time pelo chat (v1.123)
@@ -487,6 +493,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	else
 		pcall(WBOT_Reunir, WBOT.relogio)   -- v1.148: "Gather team here" tambem com o bot parado
 		pcall(WBOT_LootParado, WBOT.relogio)   -- v2.71: "No Auto Loot" tambem com o bot parado
+		pcall(WBOT_BolsaParadoTick, WBOT.relogio)   -- v2.117: Go sell / Go warehouse com o bot parado
 		-- v2.72: itens que ja estao na bolsa/equipados tambem com o bot parado (a grade apaga com o bot parado)
 		if WBOT.relogio >= (WBOT.conhecidosProx or 0) then
 			WBOT.conhecidosProx = WBOT.relogio + WBOT_CONHECIDOS_INTERVALO

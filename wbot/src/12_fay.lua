@@ -18,6 +18,13 @@ WBOT_FAY_INTERVALO = 1.0     -- s entre uma acao da Fay e outra (tempo de lancar
 WBOT_FAY_SEM_EFEITO = 10     -- s curando sem a vida do membro subir
 WBOT_FAY_DESISTE = 30        -- s sem curar esse membro depois disso
 WBOT_FAY_FOLLOW_LONGE = 12   -- seguido mais longe que isto = segue (cura de novo quando chegar perto)
+-- v2.122 (log das Fays e pedido do usuario: "nao fazem nada se alguem precisa de ajuda; o erro e estarem longe ou em
+-- montarias; tem que ter o alcance minimo para curar, mas nao na coordenada absoluta de quem precisa"): as curas da
+-- fada (skill.csv SkillParty 3, Benefit 1) tem TargetRange 300 = 15 unidades do mapa (20 internas por unidade).
+-- Longe = anda ate ficar a WBOT_FAY_CHEGAR dele (na linha entre os dois, nao em cima); montada = desce antes de curar.
+WBOT_FAY_ALCANCE = 13        -- unidades: dentro disto cura dali (o alcance do jogo e 15)
+WBOT_FAY_CHEGAR = 9          -- unidades: para de andar a esta distancia de quem precisa
+WBOT_FAY_LONGE_MAX = 120     -- mais longe que isto (ou em outro mapa) = nao vai; deixa para depois
 WBOT_FAY_REBUFF = 6          -- s sem tentar de novo o buff no mesmo membro (a lista de buffs demora a chegar)
 
 function WBOT_FayLigada()
@@ -146,6 +153,42 @@ function WBOT_FayTemBuff(m)
 	return false
 end
 
+-- posicao do membro: o proprio personagem, o arquivo do WBOT dele (wbot_luta_<nome>.txt) ou o mapa do time
+function WBOT_FayPosMembro(agora, m)
+	if m.eu then return WBOT_Posicao() end
+	if WBOT_FollowLerLuta then
+		local ok, _, pos = pcall(WBOT_FollowLerLuta, agora, m.nome)
+		if ok and pos then return pos[1], pos[2], pos[3] end
+	end
+	local c = WBOT_Posicao()
+	if uiWorldMap_GetSelfTeamOtherPlayerInfo and not (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then
+		local ok, lt = pcall(uiWorldMap_GetSelfTeamOtherPlayerInfo)
+		if ok and type(lt) == "table" then
+			for _, t in ipairs(lt) do
+				if t.Name ~= nil and tostring(t.Name) == m.nome and t.PosX and t.PosY then
+					return t.ContinentId, t.PosX, t.PosY
+				end
+			end
+		end
+	end
+	return nil
+end
+
+-- v2.122: "ok" = cura dali; "andando" = indo ficar ao alcance; "longe" = outro mapa ou longe demais
+function WBOT_FayAlcance(agora, m)
+	if m.eu then return "ok", 0 end
+	local c, x, y = WBOT_Posicao()
+	local mc, mx, my = WBOT_FayPosMembro(agora, m)
+	if c == nil or mc == nil or x == nil or mx == nil then return "ok", nil end   -- posicao desconhecida: tenta dali
+	if mc ~= c then return "longe", nil end
+	local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
+	if d <= WBOT_FAY_ALCANCE then return "ok", d end
+	if d > WBOT_FAY_LONGE_MAX then return "longe", d end
+	local k = WBOT_FAY_CHEGAR / d
+	WBOT_Andar("fay", c, mx + (x - mx) * k, my + (y - my) * k)
+	return "andando", d
+end
+
 -- guarda o alvo inimigo antes de mirar num aliado
 function WBOT_FayMirar(m, time)
 	if not WBOT.fayTrocou then
@@ -211,8 +254,14 @@ function WBOT_Fay(agora)
 
 	local ini, ate = WBOT_Num("ebFIni", 70), WBOT_Num("ebFAte", 95)
 	local emerg = WBOT_Num("ebFEmerg", 30)
+	WBOT.fayDesiste = WBOT.fayDesiste or {}
+	-- v2.122: alguem precisa de cura (abaixo de "Heal at") = a Fay vai ate ele, mesmo com o seguido longe
+	local precisa = false
+	for _, m in ipairs(time) do
+		if m.hp > 0 and m.pct < ini and agora >= (WBOT.fayDesiste[m.id] or 0) then precisa = true end
+	end
 	-- v2.105: Follow com o seguido longe: a Fay nao segura (o Follow anda; cura de novo perto dele)
-	if WBOT_FollowLigado and WBOT_FollowLigado() and WBOT.followDistT and agora - WBOT.followDistT < 2
+	if not precisa and WBOT_FollowLigado and WBOT_FollowLigado() and WBOT.followDistT and agora - WBOT.followDistT < 2
 			and (WBOT.followDist or 0) > WBOT_FAY_FOLLOW_LONGE then
 		if WBOT.fayCura and WBOT_Log and not WBOT.fayLongeLog then
 			WBOT.fayLongeLog = true
@@ -222,7 +271,6 @@ function WBOT_Fay(agora)
 		return false
 	end
 	WBOT.fayLongeLog = nil
-	WBOT.fayDesiste = WBOT.fayDesiste or {}
 	local menor = nil
 	for _, m in ipairs(time) do
 		if m.hp > 0 and agora >= (WBOT.fayDesiste[m.id] or 0) and (menor == nil or m.pct < menor.pct) then menor = m end
@@ -286,6 +334,40 @@ function WBOT_Fay(agora)
 			end
 		else
 			WBOT.fayProg = nil
+		end
+		-- v2.122: alcance e montaria antes de apertar a cura
+		if atual then
+			local st, d = WBOT_FayAlcance(agora, atual)
+			if st == "longe" then
+				WBOT.fayDesiste[atual.id] = agora + WBOT_FAY_DESISTE
+				WBOT.fayProg, WBOT.fayCura, WBOT.fayEspera = nil, nil, nil
+				if WBOT_Log then pcall(WBOT_Log, string.format("FAY %s needs heal but is too far (%s): skipping %d s",
+					tostring(atual.nome), d and tostring(math.floor(d)) or "other map", WBOT_FAY_DESISTE)) end
+				return false
+			end
+			if st == "andando" then
+				WBOT.fayProg = {id = atual.id, pct = atual.pct, desde = agora}   -- andando nao conta como cura sem efeito
+				if WBOT.fayIndo ~= atual.id and WBOT_Log then
+					pcall(WBOT_Log, string.format("FAY going to heal %s: %d away (range %d)", tostring(atual.nome), math.floor(d), WBOT_FAY_ALCANCE))
+				end
+				WBOT.fayIndo = atual.id
+				WBOT.fayProx = agora + 0.5
+				WBOT_Estado(string.format("Fay: going to heal %s (%d)", tostring(atual.nome), math.floor(d)))
+				return true
+			end
+			WBOT.fayIndo = nil
+			if WBOT_Montado() then
+				WBOT.followMontadoAte = 0             -- o Follow segura a montaria; para curar tem de descer
+				WBOT.fayProg = {id = atual.id, pct = atual.pct, desde = agora}
+				if WBOT_Desmontar(agora) then
+					if not WBOT.fayDesceuLog and WBOT_Log then pcall(WBOT_Log, "FAY dismounting to heal " .. tostring(atual.nome)) end
+					WBOT.fayDesceuLog = true
+					WBOT_Estado("Fay: dismounting to heal " .. tostring(atual.nome))
+					return true
+				end
+			else
+				WBOT.fayDesceuLog = nil
+			end
 		end
 		if atual then
 			-- rodizio igual ao ataque: depois de apertar uma tecla, espera a recarga dela comecar (no maximo

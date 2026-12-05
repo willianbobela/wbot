@@ -171,6 +171,8 @@ function WBOT_SaveImportar(i)
 	pcall(WBOT_Bloq_Carregar)
 	pcall(WBOT_FayCarregar)
 	pcall(WBOT_FollowCarregar)
+	WBOT.leDe = nil                  -- v2.120: precos do leilao
+	pcall(WBOT_LeilaoDesenhar)
 	pcall(WBOT_QPontoMostrar)
 	WBOT_SaveMsg("Imported: " .. s.nome .. " (from " .. (s.char or "?") .. ")")
 	pcall(WBOT_Log, "SAVE import " .. s.nome .. " from " .. (s.char or "?"))

@@ -74,7 +74,14 @@ local TECLAS = {["Shortcut(16,1)"] = "W", ["Shortcut(16,2)"] = "J", ["Shortcut(1
 function uiHotkeyGetHotkeyName(ev) return TECLAS[ev] end
 function uiItemGetBagItemMaskValueByObjectId() return 0 end
 function uiSkill_GetMySkillMaskValue() return 0 end
-function Shortcut_TemplateShortcutShortcutButton_Process(bt) if bt == btMonta then PY.montar() elseif btUsos[bt] then PY.usar_item(btUsos[bt]) end end
+function Shortcut_TemplateShortcutShortcutButton_Process(bt) if bt == btMonta then PY.montar() elseif btUsos[bt] then PY.usar_item(btUsos[bt]) elseif bt == SIM_BT_CURA then PY.curar() end end
+-- v2.122: tecla 7 da barra principal = cura da Fay (so nos cenarios que chamam)
+function SIM_LIGAR_CURA()
+	SIM_WIDGET("MainBarShortcutGroup1")._visivel = true
+	SIM_BT_CURA = SIM_WIDGET("btShortcut7")
+	SIM_BT_CURA._dados = {EV_UI_SHORTCUT_TYPE_KEY = "EV_SHORTCUT_OBJECT_SKILL", EV_UI_SHORTCUT_CLASSID_KEY = 9001}
+	Local_Skill_UseSkillDispatcher = {IsProcessing = function() return false end, Target = function() end}
+end
 
 -- ===== jogo =====
 function uiGetMyInfo(k) return PY.my_info(k) end
@@ -179,4 +186,16 @@ function SIM_LIGAR_BOLSA()
 	uiMailCanSendItem = function(oid) return PY.item_info(oid) ~= nil end
 	uiMailSendMail = function(t, para, txt, oid, din) PY.mandar_carta(t, para, txt, oid, din) end
 	layWorld_frmMailEx_CheckButton_OnLClick = function(i) if i == 1 then PY.mostrar_outbox() end end
+	-- v2.120: leilao
+	uiAuctionSetSaleItemObjectId = function(oid) return PY.le_item(oid) end
+	uiAuctionSetSaleDuration = function(d) return PY.le_dur(d) end
+	uiAuctionSetSalePrice = function(i, b) return PY.le_preco(i, b) end
+	uiAuctionGetHandlingCharge = function() return PY.le_taxa() end
+	uiAuctionSaleItem = function() return PY.le_vender() end
+	uiAuctionSetBrowseItemType = function(t, s) PY.le_tipo(t) end
+	uiAuctionBrowseItem = function() PY.le_buscar() end
+	uiAuctionSetBrowseName = function(n) PY.le_nome(n) end
+	uiAuctionGetItemInfo = function() return PY.le_n(), 0, 0 end
+	uiAuctionGetBrowseItemInfo = function(i) return PY.le_info(i) end
+	uiAuctionGetItemInfoByObjectId = function(oid) return PY.le_obj(oid) end
 end

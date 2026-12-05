@@ -6,6 +6,9 @@
 --  2. guarda no armazem (Warehouse Man) os itens da grade "Warehouse items": empilhavel com um igual ja guardado vai
 --     para cima dele (o mesmo que soltar o item da bolsa no espaco do armazem); senao num espaco vazio;
 --  3. com o armazem cheio, manda esses itens por correio (Post Officer) ao personagem do campo "Mail to".
+-- v2.118 (pedido do usuario): as 3 sao independentes, cada uma com a sua caixa "Use when bag is full" e o seu botao
+-- (Go sell / Go warehouse / Go mail); o correio manda so os itens da grade da aba Mail (um por carta) e o armazem
+-- cheio nao vai mais para o correio (o item fica na bolsa).
 -- Depois volta ao que fazia. Ordem decidida pelo usuario: vender, armazem, correio.
 -- Links do dialogo (strings do game_server): "npc_shop:sale?owner_table_id=..&owner_object_id=..", "bank:show",
 -- "mail:NA?NA=0"; clicados pelo tratador do clique no dialogo (layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink),
@@ -25,6 +28,7 @@ WBOT_BOLSA_LINK = 1.5         -- s entre cliques no link do dialogo
 WBOT_BOLSA_CORREIO_RESPOSTA = 10   -- s esperando o resultado do envio
 WBOT_BOLSA_POSTAGEM = 1000    -- cobres (frm_mail_ex.lua: com anexo precisa de 1000)
 WBOT_BANCO_N = 30             -- espacos da grade "Warehouse items"
+WBOT_BOLSA_SEM_NADA = 60      -- s ate conferir de novo quando nada estava marcado (v2.115; mexer na aba confere na hora)
 
 -- linhas da tabela "Auto sell": {m_Type, constante do client, nome}; 0 = Others (todo o resto vendavel)
 WBOT_VENDE_PARTES = {
@@ -62,6 +66,41 @@ end
 
 function WBOT_BolsaLigadaClique(self)
 	WBOT_SetCfg("WBotBolsaOn", (self:getChecked() == true) and "1" or "0")
+	WBOT_BolsaMudou()
+end
+
+-- v2.118: Auto sell, Warehouse e Mail independentes, cada um com a sua caixa "Use when bag is full"
+-- (WBotBolsaOn = vender, WBotBancoOn, WBotMailOn; os dois novos, se nunca mexidos, seguem a WBotBolsaOn antiga)
+function WBOT_BancoLigado()
+	local v = WBOT_GetCfg("WBotBancoOn")
+	if v == nil or v == "" then return WBOT_BolsaLigada() end
+	return v ~= "0"
+end
+
+function WBOT_CorreioLigado()
+	local v = WBOT_GetCfg("WBotMailOn")
+	if v == nil or v == "" then return WBOT_BolsaLigada() end
+	return v ~= "0"
+end
+
+function WBOT_BancoOnClique(self)
+	WBOT_SetCfg("WBotBancoOn", (self:getChecked() == true) and "1" or "0")
+	WBOT_BolsaMudou()
+end
+
+function WBOT_CorreioOnClique(self)
+	WBOT_SetCfg("WBotMailOn", (self:getChecked() == true) and "1" or "0")
+	WBOT_BolsaMudou()
+end
+
+-- v2.115: mexeu na configuracao (Auto sell, Never sell, Warehouse) = confere a bolsa de novo na hora
+function WBOT_BolsaMudou()
+	WBOT.bolsaSemAte = nil
+	WBOT.bolsaProx = 0
+	if WBOT.bolsa == nil and WBOT.bolsaTxt and string.find(WBOT.bolsaTxt, "nothing marked", 1, true) then
+		WBOT.bolsaTxt = ""
+		pcall(WBOT_BolsaDesenharSt)
+	end
 end
 
 -- "WBotVendeK" = "3:0,3:2,0:0,..." (o que se vende)
@@ -80,6 +119,7 @@ function WBOT_VendeClique(self)
 		end
 	end
 	WBOT_SetCfg("WBotVendeK", table.concat(l, ","))
+	WBOT_BolsaMudou()
 end
 
 function WBOT_Banco_Desenha(i)
@@ -115,6 +155,14 @@ end
 function WBOT_BolsaCarregar()
 	WBOT_BancoLer()
 	for i = 1, WBOT_BANCO_N do WBOT_Banco_Desenha(i) end
+	WBOT_NaoVendeLer()
+	for i = 1, WBOT_NVENDA_N do WBOT_NaoVende_Desenha(i) end
+	WBOT_MailGradeLer()
+	for i = 1, WBOT_CGRADE_N do WBOT_MailGrade_Desenha(i) end
+	local cbb = WBOT_Filho("cbBancoOn")
+	if cbb then cbb:SetChecked(WBOT_BancoLigado()) end
+	local cbm = WBOT_Filho("cbCorreioOn")
+	if cbm then cbm:SetChecked(WBOT_CorreioLigado()) end
 	local m = WBOT_VendeMarcados()
 	for _, p in ipairs(WBOT_VENDE_PARTES) do
 		for _, c in ipairs(WBOT_EQ_CORES) do
@@ -159,6 +207,7 @@ function WBOT_Banco_DragIn(self, drag)
 	WBOT_BANCO[i] = c
 	WBOT_Banco_Desenha(i)
 	WBOT_Banco_Salvar()
+	WBOT_BolsaMudou()
 end
 
 function WBOT_Banco_Limpar(self)
@@ -167,11 +216,160 @@ function WBOT_Banco_Limpar(self)
 	WBOT_BANCO[i] = nil
 	WBOT_Banco_Desenha(i)
 	WBOT_Banco_Salvar()
+	WBOT_BolsaMudou()
 end
 
 function WBOT_BancoTem(c)
 	if WBOT.bancoDe == nil or (WBOT_CfgNome and WBOT.bancoDe ~= WBOT_CfgNome()) then WBOT_BancoLer() end
 	for _, v in pairs(WBOT_BANCO) do
+		if v == c then return true end
+	end
+	return false
+end
+
+-- ===== grade "Never sell" (v2.115, aba Loot > Auto sell): itens que o bot nunca vende =====
+WBOT_NVENDA_N = 30
+WBOT_NVENDA = {}   -- [espaco] = tipo do item
+
+function WBOT_NaoVende_Desenha(i)
+	local bt = WBOT_Filho("btNV" .. i)
+	if bt == nil then return end
+	local icon = 0
+	local c = WBOT_NVENDA[i]
+	if c then
+		local info = uiItemGetItemClassInfoByTableIndex(c)
+		if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+	end
+	bt:SetNormalImage(icon)
+end
+
+function WBOT_NaoVende_Salvar()
+	local partes = {}
+	for i = 1, WBOT_NVENDA_N do
+		if WBOT_NVENDA[i] then table.insert(partes, i .. ":" .. WBOT_NVENDA[i]) end
+	end
+	WBOT_SetCfg("WBotNaoVende", table.concat(partes, ","))
+end
+
+function WBOT_NaoVendeLer()
+	WBOT_NVENDA = {}
+	for i, c in WBOT_Itera(WBOT_GetCfg("WBotNaoVende") or "", "(%d+):(%d+)") do
+		i, c = tonumber(i), tonumber(c)
+		if i and c and i >= 1 and i <= WBOT_NVENDA_N then WBOT_NVENDA[i] = c end
+	end
+	WBOT.nvendaDe = WBOT_CfgNome and WBOT_CfgNome() or true
+end
+
+function WBOT_NaoVende_Espaco(self)
+	local _, _, n = string.find(self:getName() or "", "btNV(%d+)$")
+	return tonumber(n)
+end
+
+function WBOT_NaoVende_DragIn(self, drag)
+	local src = uiGetglobal(drag)
+	if src == nil or src:Get(EV_UI_SHORTCUT_OWNER_KEY) ~= EV_UI_SHORTCUT_OWNER_ITEM then return end
+	local c = src:Get(EV_UI_SHORTCUT_CLASSID_KEY)
+	local i = WBOT_NaoVende_Espaco(self)
+	if c == nil or c == 0 or i == nil then return end
+	if uiClearDrag then uiClearDrag() end
+	for k, v in pairs(WBOT_NVENDA) do         -- o mesmo tipo nao fica em dois espacos
+		if v == c then WBOT_NVENDA[k] = nil; WBOT_NaoVende_Desenha(k) end
+	end
+	WBOT_NVENDA[i] = c
+	WBOT_NaoVende_Desenha(i)
+	WBOT_NaoVende_Salvar()
+	WBOT_BolsaMudou()
+end
+
+function WBOT_NaoVende_Limpar(self)
+	local i = WBOT_NaoVende_Espaco(self)
+	if i == nil or WBOT_NVENDA[i] == nil then return end
+	WBOT_NVENDA[i] = nil
+	WBOT_NaoVende_Desenha(i)
+	WBOT_NaoVende_Salvar()
+	WBOT_BolsaMudou()
+end
+
+function WBOT_NaoVendeTem(c)
+	if WBOT.nvendaDe == nil or (WBOT_CfgNome and WBOT.nvendaDe ~= WBOT_CfgNome()) then WBOT_NaoVendeLer() end
+	for _, v in pairs(WBOT_NVENDA) do
+		if v == c then return true end
+	end
+	return false
+end
+
+-- ===== grade "Mail items" (v2.118, aba Loot > Mail): bolsa cheia = manda esses itens por correio, um por carta =====
+WBOT_CGRADE_N = 30
+WBOT_CGRADE = {}   -- [espaco] = tipo do item
+
+function WBOT_MailGrade_Desenha(i)
+	local bt = WBOT_Filho("btM" .. i)
+	if bt == nil then return end
+	local icon = 0
+	local c = WBOT_CGRADE[i]
+	if c then
+		local info = uiItemGetItemClassInfoByTableIndex(c)
+		if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+	end
+	bt:SetNormalImage(icon)
+end
+
+function WBOT_MailGrade_Salvar()
+	local partes = {}
+	for i = 1, WBOT_CGRADE_N do
+		if WBOT_CGRADE[i] then table.insert(partes, i .. ":" .. WBOT_CGRADE[i]) end
+	end
+	WBOT_SetCfg("WBotMailGrade", table.concat(partes, ","))
+end
+
+function WBOT_MailGradeLer()
+	WBOT_CGRADE = {}
+	for i, c in WBOT_Itera(WBOT_GetCfg("WBotMailGrade") or "", "(%d+):(%d+)") do
+		i, c = tonumber(i), tonumber(c)
+		if i and c and i >= 1 and i <= WBOT_CGRADE_N then WBOT_CGRADE[i] = c end
+	end
+	WBOT.cgradeDe = WBOT_CfgNome and WBOT_CfgNome() or true
+end
+
+function WBOT_MailGrade_Espaco(self)
+	local _, _, n = string.find(self:getName() or "", "btM(%d+)$")
+	return tonumber(n)
+end
+
+function WBOT_MailGrade_DragIn(self, drag)
+	local src = uiGetglobal(drag)
+	if src == nil or src:Get(EV_UI_SHORTCUT_OWNER_KEY) ~= EV_UI_SHORTCUT_OWNER_ITEM then return end
+	local c = src:Get(EV_UI_SHORTCUT_CLASSID_KEY)
+	local oid = src:Get(EV_UI_SHORTCUT_OBJECTID_KEY)
+	local i = WBOT_MailGrade_Espaco(self)
+	if c == nil or c == 0 or i == nil then return end
+	if uiClearDrag then uiClearDrag() end
+	if oid and oid ~= 0 and uiMailCanSendItem and uiMailCanSendItem(oid) == false then
+		local info = uiItemGetItemClassInfoByTableIndex(c)
+		uiClientMsg("WBOT: " .. tostring(info and info.Name or c) .. " cannot be mailed.", false)
+		return
+	end
+	for k, v in pairs(WBOT_CGRADE) do
+		if v == c then WBOT_CGRADE[k] = nil; WBOT_MailGrade_Desenha(k) end
+	end
+	WBOT_CGRADE[i] = c
+	WBOT_MailGrade_Desenha(i)
+	WBOT_MailGrade_Salvar()
+	WBOT_BolsaMudou()
+end
+
+function WBOT_MailGrade_Limpar(self)
+	local i = WBOT_MailGrade_Espaco(self)
+	if i == nil or WBOT_CGRADE[i] == nil then return end
+	WBOT_CGRADE[i] = nil
+	WBOT_MailGrade_Desenha(i)
+	WBOT_MailGrade_Salvar()
+	WBOT_BolsaMudou()
+end
+
+function WBOT_MailGradeTem(c)
+	if WBOT.cgradeDe == nil or (WBOT_CfgNome and WBOT.cgradeDe ~= WBOT_CfgNome()) then WBOT_MailGradeLer() end
+	for _, v in pairs(WBOT_CGRADE) do
 		if v == c then return true end
 	end
 	return false
@@ -196,8 +394,10 @@ function WBOT_CorreioSalvaClique(self)
 end
 
 function WBOT_BolsaDesenharSt()
-	local lb = WBOT_Filho("lbBolsaSt")
-	if lb then lb:SetText(WBOT.bolsaTxt or "") end
+	for _, n in ipairs({"lbBolsaSt", "lbBancoSt", "lbCorreioSt"}) do   -- v2.118: o mesmo aviso nas 3 abas
+		local lb = WBOT_Filho(n)
+		if lb then lb:SetText(WBOT.bolsaTxt or "") end
+	end
 end
 
 function WBOT_BolsaAviso(agora, txt, chat)
@@ -258,7 +458,8 @@ function WBOT_VendeLinha(tipo)
 end
 
 function WBOT_VendeItem(it, marcados)
-	if it.cid == nil or not WBOT_ItemVendavel(it.cid) or WBOT_BancoTem(it.cid) or WBOT_BolsaItemEnc(it) then return false end
+	if it.cid == nil or not WBOT_ItemVendavel(it.cid) or WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid)
+		or WBOT_BolsaItemEnc(it) then return false end
 	local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
 	if cls == nil then return false end
 	local linha = WBOT_VendeLinha(cls.Type)
@@ -269,9 +470,45 @@ function WBOT_VendeItem(it, marcados)
 	return marcados[linha .. ":" .. cor] == true
 end
 
-function WBOT_BolsaParaVender(lst)
+-- v2.115: por que nenhum item da bolsa conta para vender (vai no log do aviso "nothing marked")
+function WBOT_BolsaPorque(lst)
+	local m = WBOT_VendeMarcados()
+	local n = {total = 0, naoVende = 0, nunca = 0, grade = 0, enc = 0, plus = 0, semInfo = 0}
+	local desm = {}
+	for _, it in ipairs(lst) do
+		n.total = n.total + 1
+		if it.cid == nil then n.semInfo = n.semInfo + 1
+		elseif not WBOT_ItemVendavel(it.cid) then n.naoVende = n.naoVende + 1
+		elseif WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid) then n.grade = n.grade + 1
+		elseif WBOT_BolsaItemEnc(it) then n.enc = n.enc + 1
+		else
+			local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
+			local linha = cls and WBOT_VendeLinha(cls.Type)
+			if cls == nil then n.semInfo = n.semInfo + 1
+			elseif linha == nil then n.nunca = n.nunca + 1
+			else
+				local bi = uiItemGetBagItemInfoByObjectId(it.oid)
+				local cor = (bi and bi.Color) or 0
+				if type(cor) ~= "number" or cor < 0 or cor > 3 then n.plus = n.plus + 1
+				elseif not m[linha .. ":" .. cor] then
+					local k = linha .. ":" .. cor
+					desm[k] = (desm[k] or 0) + 1
+				end
+			end
+		end
+	end
+	local d = {}
+	for k, v in pairs(desm) do table.insert(d, k .. "x" .. v) end
+	table.sort(d)
+	return string.format("%d items: %d not bought by NPC (item.csv), %d weapon/talisman, %d in Never sell/Warehouse grid, "
+		.. "%d Enhance item, %d plus/unknown color, %d no item info; row:color not marked: %s",
+		n.total, n.naoVende, n.nunca, n.grade, n.enc, n.plus, n.semInfo, table.concat(d, " "))
+end
+
+function WBOT_BolsaParaVender(lst, forca)
 	local m = WBOT_VendeMarcados()
 	local r = {}
+	if not forca and not WBOT_BolsaLigada() then return r end
 	if next(m) == nil then return r end
 	for _, it in ipairs(lst) do
 		if WBOT_VendeItem(it, m) then table.insert(r, it) end
@@ -279,12 +516,23 @@ function WBOT_BolsaParaVender(lst)
 	return r
 end
 
-function WBOT_BolsaParaBanco(lst)
+function WBOT_BolsaParaBanco(lst, forca)
 	local r = {}
+	if not forca and not WBOT_BancoLigado() then return r end
 	for _, it in ipairs(lst) do
 		if it.cid and WBOT_BancoTem(it.cid) and WBOT_ItemBancavel(it.cid) and not WBOT_BolsaItemEnc(it) then
 			table.insert(r, it)
 		end
+	end
+	return r
+end
+
+-- v2.118: itens da grade "Mail items" (o item do Enhance nunca)
+function WBOT_BolsaParaCorreio(lst, forca)
+	local r = {}
+	if not forca and not WBOT_CorreioLigado() then return r end
+	for _, it in ipairs(lst) do
+		if it.cid and WBOT_MailGradeTem(it.cid) and not WBOT_BolsaItemEnc(it) then table.insert(r, it) end
 	end
 	return r
 end
@@ -310,18 +558,31 @@ function WBOT_BolsaNpc(func)
 end
 
 -- ===== janelas =====
-WBOT_BOLSA_JANELA = {vender = "frmSaleShopEx", banco = "frmWarehouseEx", correio = "frmMailEx"}
-WBOT_BOLSA_LINKS = {vender = "npc_shop:sale", banco = "bank:show", correio = "mail:"}
-WBOT_BOLSA_FUNC = {vender = "shop", banco = "bank", correio = "mail"}
-WBOT_BOLSA_NOMES = {vender = "selling", banco = "warehouse", correio = "mail"}
+-- v2.120: leilao/mercado (18_leilao) = janela do Auctioneer (oficial frmBuyAllEx, Nimbus frBuyAll)
+WBOT_BOLSA_JANELA = {vender = "frmSaleShopEx", banco = "frmWarehouseEx", correio = "frmMailEx",
+	leilao = {"frmBuyAllEx", "frBuyAll"}, mercado = {"frmBuyAllEx", "frBuyAll"}}
+WBOT_BOLSA_LINKS = {vender = "npc_shop:sale", banco = "bank:show", correio = "mail:", leilao = "auction:", mercado = "auction:"}
+WBOT_BOLSA_FUNC = {vender = "shop", banco = "bank", correio = "mail", leilao = "auction", mercado = "auction"}
+WBOT_BOLSA_NOMES = {vender = "selling", banco = "warehouse", correio = "mail", leilao = "auction", mercado = "market"}
+
+function WBOT_BolsaJanelas(fase)
+	local j = WBOT_BOLSA_JANELA[fase]
+	if type(j) == "table" then return j end
+	return {j}
+end
 
 function WBOT_BolsaJanelaAberta(fase)
-	local f = uiGetglobal("layWorld." .. WBOT_BOLSA_JANELA[fase])
-	return f ~= nil and f:getVisible() == true
+	for _, n in ipairs(WBOT_BolsaJanelas(fase)) do
+		local f = uiGetglobal("layWorld." .. n)
+		if f ~= nil and f:getVisible() == true then return true end
+	end
+	return false
 end
 
 function WBOT_BolsaFecharJanelas()
-	for _, n in pairs(WBOT_BOLSA_JANELA) do WBOT_QEsconde("layWorld." .. n) end
+	for f in pairs(WBOT_BOLSA_JANELA) do
+		for _, n in ipairs(WBOT_BolsaJanelas(f)) do WBOT_QEsconde("layWorld." .. n) end
+	end
 	WBOT_QEsconde("layWorld.frmDialogerEx")
 end
 
@@ -349,6 +610,16 @@ function WBOT_BolsaEvento(event, arg)
 		if T and T.evento == nil then
 			T.evento = WBOT_Agora()
 			if WBOT_Log then pcall(WBOT_Log, string.format("BAG mail test: server answered (EVENT_ViewMail) after %.1f s", T.evento - T.ini)) end
+		end
+		return true
+	end
+	if event == "EVENT_UserViewAuction" or event == "EVENT_AuctionBrowseUpdate" or event == "EVENT_UserAuctionRep"
+			or event == "EVENT_AuctionUpdate" then          -- v2.120: Auctioneer
+		local B = WBOT.bolsa
+		if B then
+			if event == "EVENT_UserViewAuction" then B.npcOid = arg and tonumber(arg[1])
+			elseif event == "EVENT_AuctionBrowseUpdate" then B.mercEv = WBOT_Agora()
+			else B.leRes = WBOT_Agora() end
 		end
 		return true
 	end
@@ -387,6 +658,19 @@ end
 
 -- ===== etapas =====
 function WBOT_BolsaProxFase(B, agora)
+	if B.so == "leilao" or B.so == "mercado" then      -- v2.120: so pelo botao, uma etapa
+		if B.feita == B.so then return false end
+		local npc = WBOT_BolsaNpc("auction")
+		if npc == nil then
+			WBOT_BolsaAviso(agora, "no Auctioneer known", false)
+			B.feita = B.so
+			return false
+		end
+		B.fase, B.npc, B.desde, B.E, B.link, B.semLink, B.aberta = B.so, npc, agora, {}, nil, 0, false
+		B.passo = 0
+		WBOT_BolsaAviso(agora, string.format("%s at %s (%d,%d map %d)", WBOT_BOLSA_NOMES[B.so], tostring(npc[4]), npc[2], npc[3], npc[1]))
+		return true
+	end
 	local _, lst = WBOT_BolsaCheia()
 	local ordem = {"vender", "banco", "correio"}
 	local ini = 1
@@ -396,21 +680,26 @@ function WBOT_BolsaProxFase(B, agora)
 	for i = ini, 3 do
 		local f = ordem[i]
 		local tem = false
-		if f == "vender" then tem = table.getn(WBOT_BolsaParaVender(lst)) > 0
-		elseif f == "banco" then tem = table.getn(WBOT_BolsaParaBanco(lst)) > 0
+		local pula = B.so ~= nil and f ~= B.so          -- botao Go: so a etapa dele
+		local forca = B.so == f
+		if f == "vender" then tem = table.getn(WBOT_BolsaParaVender(lst, forca)) > 0
+		elseif f == "banco" then tem = table.getn(WBOT_BolsaParaBanco(lst, forca)) > 0
 		elseif f == "correio" then
-			for _ in pairs(B.correio or {}) do tem = true end
+			B.correio = {}
+			for _, it in ipairs(WBOT_BolsaParaCorreio(lst, forca)) do B.correio[it.oid] = it.cid end
+			for _ in pairs(B.correio) do tem = true end
 			if tem and WBOT_CorreioNome() == "" then
-				WBOT_BolsaAviso(agora, "warehouse full and no 'Mail to' name: items stay in the bag", true)
+				WBOT_BolsaAviso(agora, "no 'Mail to' name (Loot tab: Mail): items stay in the bag", true)
 				tem = false
 			end
 		end
+		if pula then tem = false end
 		if tem then
 			local npc = WBOT_BolsaNpc(WBOT_BOLSA_FUNC[f])
 			if npc then
 				B.fase, B.npc, B.desde, B.E, B.link, B.semLink, B.aberta = f, npc, agora, {}, nil, 0, false
 				B.passo = 0
-				WBOT_BolsaAviso(agora, string.format("bag full: %s at %s (%d,%d map %d)", WBOT_BOLSA_NOMES[f], tostring(npc[4]), npc[2], npc[3], npc[1]))
+				WBOT_BolsaAviso(agora, string.format((B.so and "bag: " or "bag full: ") .. "%s at %s (%d,%d map %d)", WBOT_BOLSA_NOMES[f], tostring(npc[4]), npc[2], npc[3], npc[1]))
 				return true
 			end
 			WBOT_BolsaAviso(agora, "no NPC known for " .. WBOT_BOLSA_NOMES[f], false)
@@ -450,7 +739,7 @@ function WBOT_BolsaVender(agora, B)
 	end
 	B.vendeTent = B.vendeTent or {}
 	local cheio = false
-	for _, it in ipairs(WBOT_BolsaParaVender(lst)) do
+	for _, it in ipairs(WBOT_BolsaParaVender(lst, B.so == "vender")) do
 		if pode[it.oid] and not noCarro[it.oid] and (B.vendeTent[it.oid] or 0) < 2 then
 			B.vendeTent[it.oid] = (B.vendeTent[it.oid] or 0) + 1
 			if uiBusinessAddSaleItem(it.oid) == true then
@@ -509,13 +798,15 @@ function WBOT_BolsaBanco(agora, B)
 	if npc == nil or npc == 0 then npc = B.npcOid end
 	local _, lst = WBOT_BolsaCheia()
 	B.bancoTent = B.bancoTent or {}
-	B.correio = B.correio or {}
-	for _, it in ipairs(WBOT_BolsaParaBanco(lst)) do
-		if not B.correio[it.oid] then
+	B.bancoFora = B.bancoFora or {}
+	for _, it in ipairs(WBOT_BolsaParaBanco(lst, B.so == "banco")) do
+		if not B.bancoFora[it.oid] then
 			local destino, como = WBOT_BolsaBancoDestino(it.cid)
 			if destino == nil or (B.bancoTent[it.oid] or 0) >= 3 then
-				B.correio[it.oid] = it.cid              -- armazem cheio (ou nao aceitou): vai por correio
-				if WBOT_Log then pcall(WBOT_Log, "BAG warehouse: no room for item " .. tostring(it.cid) .. ", mail it") end
+				-- v2.118: armazem cheio (ou nao aceitou) = fica na bolsa (o correio agora e so a grade da aba Mail)
+				B.bancoFora[it.oid] = true
+				B.bancoCheio = true
+				if WBOT_Log then pcall(WBOT_Log, "BAG warehouse: no room for item " .. tostring(it.cid) .. ", it stays in the bag") end
 			else
 				B.bancoTent[it.oid] = (B.bancoTent[it.oid] or 0) + 1
 				uiBank_ItemPutInDefaultBank(it.oid, destino[1], destino[2], npc)
@@ -641,7 +932,8 @@ function WBOT_Bolsa(agora)
 	local c = WBOT_Posicao()
 	if c == nil then return false end
 	if B == nil then
-		if not WBOT_BolsaLigada() or agora < (WBOT.bolsaProx or 0) or agora < (WBOT.bolsaSemAte or 0) then return false end
+		local alguma = WBOT_BolsaLigada() or WBOT_BancoLigado() or WBOT_CorreioLigado()   -- v2.118: qualquer uma das 3
+		if not alguma or agora < (WBOT.bolsaProx or 0) or agora < (WBOT.bolsaSemAte or 0) then return false end
 		WBOT.bolsaProx = agora + WBOT_BOLSA_INTERVALO
 		if WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
 		if WBOT_EmBatalha(agora) or agora < (WBOT.hpCaiuAte or 0) then return false end
@@ -649,9 +941,11 @@ function WBOT_Bolsa(agora)
 		if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) then return false end   -- termina a luta antes
 		local cheia, lst = WBOT_BolsaCheia()
 		if not cheia then return false end
-		if table.getn(WBOT_BolsaParaVender(lst)) == 0 and table.getn(WBOT_BolsaParaBanco(lst)) == 0 then
-			WBOT.bolsaSemAte = agora + WBOT_BOLSA_ESPERA
+		if table.getn(WBOT_BolsaParaVender(lst)) == 0 and table.getn(WBOT_BolsaParaBanco(lst)) == 0
+				and table.getn(WBOT_BolsaParaCorreio(lst)) == 0 then
+			WBOT.bolsaSemAte = agora + WBOT_BOLSA_SEM_NADA
 			WBOT_BolsaAviso(agora, "bag full and nothing marked to sell or store (Loot tab: Auto sell / Warehouse)", true)
+			if WBOT_Log then pcall(WBOT_Log, "BAG why: " .. WBOT_BolsaPorque(lst)) end
 			return false
 		end
 		B = {inicio = agora, ini = WBOT.ini, correio = {}}
@@ -662,15 +956,22 @@ function WBOT_Bolsa(agora)
 	if B.fase == nil then
 		if not WBOT_BolsaProxFase(B, agora) then
 			local txt = string.format("bag done: sold %d, stored %d, mailed %d", B.vendidos or 0, B.guardados or 0, B.enviados or 0)
+			if B.bancoCheio then txt = txt .. " (warehouse full)" end
+			if B.so == "leilao" or B.so == "mercado" then
+				txt = WBOT_LeilaoFimTxt(B)
+				WBOT_LeSt(txt)
+			end
 			WBOT_BolsaFim(agora, txt, false)
 			return false
 		end
 	end
-	if agora - B.desde > WBOT_BOLSA_PRAZO then
+	local prazo = WBOT_BOLSA_PRAZO
+	if B.fase == "leilao" or B.fase == "mercado" then prazo = WBOT_LE_PRAZO end   -- v2.120
+	if agora - B.desde > prazo then
 		local n = B.npc
 		WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
 		if n then WBOT.bolsaNpcRuim[n[5] .. ":" .. n[2] .. ":" .. n[3]] = agora + WBOT_BOLSA_ESPERA end
-		WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[B.fase] .. " at " .. tostring(n and n[4]) .. " did not work in " .. WBOT_BOLSA_PRAZO .. " s", true)
+		WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[B.fase] .. " at " .. tostring(n and n[4]) .. " did not work in " .. prazo .. " s", true)
 		return true
 	end
 	if agora < (B.passo or 0) then return true end
@@ -687,6 +988,8 @@ function WBOT_Bolsa(agora)
 		WBOT_QEsconde("layWorld.frmDialogerEx")
 		if B.fase == "vender" then WBOT_BolsaVender(agora, B)
 		elseif B.fase == "banco" then WBOT_BolsaBanco(agora, B)
+		elseif B.fase == "leilao" then WBOT_LeilaoVender(agora, B)
+		elseif B.fase == "mercado" then WBOT_LeilaoMercado(agora, B)
 		else WBOT_BolsaCorreio(agora, B) end
 		return true
 	end
@@ -714,6 +1017,63 @@ function WBOT_Bolsa(agora)
 	end
 	WBOT_Estado("Bag full: talking to " .. tostring(loc[4]))
 	return true
+end
+
+-- ===== botoes "Go sell" / "Go warehouse" (v2.117, pedido do usuario) =====
+-- Vai ao NPC mais perto (Sell Item / Warehouse) agora, sem esperar a bolsa encher; vale com o bot ligado ou parado.
+-- Go sell = so vende os marcados; Go warehouse = so guarda os da grade; Go mail = so manda os da grade Mail (v2.118).
+-- Clicar de novo com a ida em andamento cancela.
+function WBOT_BolsaIrAgora(fase)
+	local agora = WBOT_Agora()
+	local B = WBOT.bolsa
+	if B then
+		if B.so == fase then
+			WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[fase] .. ": cancelled", false)
+			WBOT_Estado(WBOT.ligado and "Running" or "Stopped")
+		else
+			WBOT_BolsaAviso(agora, "the bag is already busy (" .. tostring(B.fase or B.so or "bag full") .. ")", true)
+		end
+		return
+	end
+	local _, lst = WBOT_BolsaCheia()
+	local itens
+	if fase == "vender" then itens = WBOT_BolsaParaVender(lst, true)
+	elseif fase == "banco" then itens = WBOT_BolsaParaBanco(lst, true)
+	else itens = WBOT_BolsaParaCorreio(lst, true) end
+	if table.getn(itens) == 0 then
+		if fase == "vender" then
+			WBOT_BolsaAviso(agora, "nothing in the bag to sell (check the Auto sell table)", true)
+			if WBOT_Log then pcall(WBOT_Log, "BAG why: " .. WBOT_BolsaPorque(lst)) end
+		elseif fase == "banco" then
+			WBOT_BolsaAviso(agora, "nothing in the bag is in the Warehouse grid", true)
+		else
+			WBOT_BolsaAviso(agora, "nothing in the bag is in the Mail grid", true)
+		end
+		return
+	end
+	if fase == "correio" and WBOT_CorreioNome() == "" then
+		WBOT_BolsaAviso(agora, "no 'Mail to' name (Loot tab: Mail)", true)
+		return
+	end
+	if WBOT_BolsaNpc(WBOT_BOLSA_FUNC[fase]) == nil then
+		WBOT_BolsaAviso(agora, "no NPC known for " .. WBOT_BOLSA_NOMES[fase] .. " on this map", true)
+		return
+	end
+	WBOT.bolsaSemAte = nil
+	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase}
+	if WBOT_Log then pcall(WBOT_Log, "BAG go " .. WBOT_BOLSA_NOMES[fase] .. " (button): " .. table.getn(itens) .. " item(s)") end
+end
+
+function WBOT_BolsaIrVenderClique() WBOT_BolsaIrAgora("vender") end
+function WBOT_BolsaIrBancoClique() WBOT_BolsaIrAgora("banco") end
+function WBOT_BolsaIrCorreioClique() WBOT_BolsaIrAgora("correio") end
+
+-- com o bot parado o tick do bot nao roda: o OnUpdate chama isto
+function WBOT_BolsaParadoTick(agora)
+	if WBOT.bolsa == nil or WBOT.bolsa.so == nil then return end
+	WBOT_FilaTick()                    -- o WBOT_QIr anda pela fila do tick
+	if WBOT_FilaOcupada() then return end
+	WBOT_Bolsa(agora)
 end
 
 -- -wbotmail (opcao A do usuario, so teste): pede a janela do correio pelo mesmo link do dialogo, sem falar com o NPC.

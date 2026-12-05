@@ -138,7 +138,7 @@
     </Form>
     <Form Inherit="NoTitleBarForm" Location="180,120,990,480" MouseEvent="true" MouseMove="true" Movable="true" Name="frmWBot" ClipChildren="false" Pick="false" Show="false" Size="990,480">
       <Label BackgroundColor="#A0000000" Inherit="" Location="0,0,990,480" Name="lbFundo" Show="true" />
-      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.114">
+      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.123">
         <BackgroundImage Blend="true" File="tz_012" Source="366,368,147,24" />
         <Scripts>
           <OnLDown>WBOT_Arrastar_Inicio(self)</OnLDown>
@@ -222,6 +222,11 @@
       <Button Inherit="PushButton" Location="14,400,98,32" Name="btAbaSave" Show="true" Text="Save">
         <Scripts>
           <OnLClick>WBOT_Pagina("save");</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="14,440,98,32" Name="btAbaCyc" Show="true" Text="Cyclopedia">
+        <Scripts>
+          <OnLClick>WBOT_Pagina("cyc");</OnLClick>
         </Scripts>
       </Button>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbQuest" Pick="true" Show="false">
@@ -1191,6 +1196,16 @@
             <OnLClick>WBOT_Pagina('banco');</OnLClick>
           </Scripts>
         </Button>
+        <Button Inherit="PushButton" Location="492,146,120,28" Name="btLtB4" Show="true" Text="Mail">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('mail');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,178,120,28" Name="btLtB5" Show="true" Text="Auction">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('leilao');</OnLClick>
+          </Scripts>
+        </Button>
       </Widget>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbVende" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagV" Show="true" />
@@ -1202,9 +1217,9 @@
           </Scripts>
         </CheckButton>
         <Label Inherit="" Location="38,13,200,22" Name="lbBolsa" Show="true" Text="Use when bag is full" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="15" />
-        <Label Inherit="" Location="246,6,366,18" Name="lbBolsa1" Show="true" Text="Bag full: sell, then warehouse, then mail." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="246,22,366,18" Name="lbBolsa2" Show="true" Text="Only items the NPC buys (item.csv)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="9,54,470,20" Name="lbVTit" Show="true" Text="Auto sell (checked = sold when the bag is full)" TextColor="#FFFFA040" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="246,6,366,18" Name="lbBolsa1" Show="true" Text="Bag full: sell the checked items to the" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="246,22,366,18" Name="lbBolsa2" Show="true" Text="nearest NPC with Sell Item (item.csv)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,54,250,20" Name="lbVTit" Show="true" Text="Auto sell (checked = sold if bag full)" TextColor="#FFFFA040" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="147,76,28,20" Name="lbVCol0" Show="true" Text="W" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="179,76,28,20" Name="lbVCol1" Show="true" Text="G" TextColor="#FF40FF40" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="211,76,28,20" Name="lbVCol2" Show="true" Text="B" TextColor="#FF5090FF" TextFont="$L:1$" TextSize="13" />
@@ -1399,8 +1414,228 @@
           </Scripts>
         </CheckButton>
         <Label Inherit="" Location="9,320,470,18" Name="lbVNota1" Show="true" Text="Others = any other sellable item (not weapons or talismans)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="9,338,470,18" Name="lbVNota2" Show="true" Text="Never sold: items in the Warehouse grid and the Enhance item." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,338,470,18" Name="lbVNota2" Show="true" Text="Never sold: Never sell grid, Warehouse grid and the Enhance item." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="264,54,216,18" Name="lbNVTit" Show="true" Text="Never sell (drag items here)" TextColor="#FFFF8080" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="264,76,216,181" Name="lbGradeNV" Show="true">
+          <BackgroundImage File="tz_011" Source="297,0,216,181" />
+        </Label>
+        <Button DragIn="true" Inherit="" Location="264,76,36,36" MouseEvent="true" MouseMove="true" Name="btNV1" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="300,76,36,36" MouseEvent="true" MouseMove="true" Name="btNV2" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="336,76,36,36" MouseEvent="true" MouseMove="true" Name="btNV3" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="372,76,36,36" MouseEvent="true" MouseMove="true" Name="btNV4" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="408,76,36,36" MouseEvent="true" MouseMove="true" Name="btNV5" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="444,76,36,36" MouseEvent="true" MouseMove="true" Name="btNV6" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="264,112,36,36" MouseEvent="true" MouseMove="true" Name="btNV7" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="300,112,36,36" MouseEvent="true" MouseMove="true" Name="btNV8" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="336,112,36,36" MouseEvent="true" MouseMove="true" Name="btNV9" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="372,112,36,36" MouseEvent="true" MouseMove="true" Name="btNV10" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="408,112,36,36" MouseEvent="true" MouseMove="true" Name="btNV11" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="444,112,36,36" MouseEvent="true" MouseMove="true" Name="btNV12" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="264,148,36,36" MouseEvent="true" MouseMove="true" Name="btNV13" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="300,148,36,36" MouseEvent="true" MouseMove="true" Name="btNV14" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="336,148,36,36" MouseEvent="true" MouseMove="true" Name="btNV15" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="372,148,36,36" MouseEvent="true" MouseMove="true" Name="btNV16" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="408,148,36,36" MouseEvent="true" MouseMove="true" Name="btNV17" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="444,148,36,36" MouseEvent="true" MouseMove="true" Name="btNV18" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="264,184,36,36" MouseEvent="true" MouseMove="true" Name="btNV19" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="300,184,36,36" MouseEvent="true" MouseMove="true" Name="btNV20" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="336,184,36,36" MouseEvent="true" MouseMove="true" Name="btNV21" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="372,184,36,36" MouseEvent="true" MouseMove="true" Name="btNV22" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="408,184,36,36" MouseEvent="true" MouseMove="true" Name="btNV23" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="444,184,36,36" MouseEvent="true" MouseMove="true" Name="btNV24" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="264,220,36,36" MouseEvent="true" MouseMove="true" Name="btNV25" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="300,220,36,36" MouseEvent="true" MouseMove="true" Name="btNV26" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="336,220,36,36" MouseEvent="true" MouseMove="true" Name="btNV27" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="372,220,36,36" MouseEvent="true" MouseMove="true" Name="btNV28" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="408,220,36,36" MouseEvent="true" MouseMove="true" Name="btNV29" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="444,220,36,36" MouseEvent="true" MouseMove="true" Name="btNV30" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_NaoVende_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_NaoVende_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="264,258,216,18" Name="lbNVNota" Show="true" Text="Right click a slot to clear it." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="9,372,470,20" Name="lbBolsaSt" Show="true" Text="" TextColor="#FF80FF80" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="364,400,112,28" Name="btIrVender" Show="true" Text="Go sell">
+          <Scripts>
+            <OnLClick>WBOT_BolsaIrVenderClique();</OnLClick>
+          </Scripts>
+        </Button>
         <Button Inherit="PushButton" Location="492,50,120,28" Name="btLtV1" Show="true" Text="Pick / Keep">
           <Scripts>
             <OnLClick>WBOT_Pagina('loot');</OnLClick>
@@ -1416,12 +1651,30 @@
             <OnLClick>WBOT_Pagina('banco');</OnLClick>
           </Scripts>
         </Button>
+        <Button Inherit="PushButton" Location="492,146,120,28" Name="btLtV4" Show="true" Text="Mail">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('mail');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,178,120,28" Name="btLtV5" Show="true" Text="Auction">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('leilao');</OnLClick>
+          </Scripts>
+        </Button>
       </Widget>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbBanco" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagK" Show="true" />
-        <Label BackgroundColor="#40384050" Inherit="" Location="4,50,232,386" Name="lbKSec1" Show="true" />
-        <Label BackgroundColor="#40384050" Inherit="" Location="244,50,240,386" Name="lbKSec2" Show="true" />
-        <Label Inherit="" Location="9,54,220,18" Name="lbKTit" Show="true" Text="Warehouse items (bag full)" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <Label BackgroundColor="#A0306020" Inherit="" Location="4,4,612,40" Name="lbBancoFundo" Show="true" />
+        <CheckButton Inherit="DefaultChkBtn" Location="12,14,20,20" Name="cbBancoOn" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_BancoOnClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="38,13,200,22" Name="lbBancoOn" Show="true" Text="Use when bag is full" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="15" />
+        <Label Inherit="" Location="246,6,366,18" Name="lbBanco1" Show="true" Text="Bag full: store the grid items in the" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="246,22,366,18" Name="lbBanco2" Show="true" Text="nearest warehouse (stack or empty slot)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="4,50,480,386" Name="lbKSec1" Show="true" />
+        <Label Inherit="" Location="9,54,220,18" Name="lbKTit" Show="true" Text="Warehouse items (drag here)" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="9,76,216,181" Name="lbGradeK" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,216,181" />
         </Label>
@@ -1635,11 +1888,279 @@
             <OnRClick>WBOT_Banco_Limpar(self);</OnRClick>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="9,262,220,18" Name="lbKNota1" Show="true" Text="Drag items from the bag." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="9,280,220,18" Name="lbKNota2" Show="true" Text="Right click removes." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="9,298,220,18" Name="lbKNota3" Show="true" Text="Stackable: on top of the same" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="9,316,220,18" Name="lbKNota4" Show="true" Text="item, else an empty slot." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="251,54,228,18" Name="lbKMail" Show="true" Text="Warehouse full: mail to" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="240,76,236,18" Name="lbKNota1" Show="true" Text="Drag items from the bag." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="240,94,236,18" Name="lbKNota2" Show="true" Text="Right click removes." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="240,112,236,18" Name="lbKNota3" Show="true" Text="Stackable: on top of the same" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="240,130,236,18" Name="lbKNota4" Show="true" Text="item, else an empty slot." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,372,470,20" Name="lbBancoSt" Show="true" Text="" TextColor="#FF80FF80" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="364,400,112,28" Name="btIrBanco" Show="true" Text="Go warehouse">
+          <Scripts>
+            <OnLClick>WBOT_BolsaIrBancoClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,50,120,28" Name="btLtK1" Show="true" Text="Pick / Keep">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('loot');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,82,120,28" Name="btLtK2" Show="true" Text="Auto sell">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('vende');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,114,120,28" Name="btLtK3" Show="true" Text="> Warehouse">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('banco');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,146,120,28" Name="btLtK4" Show="true" Text="Mail">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('mail');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,178,120,28" Name="btLtK5" Show="true" Text="Auction">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('leilao');</OnLClick>
+          </Scripts>
+        </Button>
+      </Widget>
+      <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbMail" Pick="true" Show="false">
+        <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagM" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="4,50,232,386" Name="lbMSec1" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="244,50,240,386" Name="lbMSec2" Show="true" />
+        <Label BackgroundColor="#A0306020" Inherit="" Location="4,4,612,40" Name="lbCorreioFundo" Show="true" />
+        <CheckButton Inherit="DefaultChkBtn" Location="12,14,20,20" Name="cbCorreioOn" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CorreioOnClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="38,13,200,22" Name="lbCorreioOn" Show="true" Text="Use when bag is full" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="15" />
+        <Label Inherit="" Location="246,6,366,18" Name="lbCorreio1" Show="true" Text="Bag full: mail the grid items, one per mail," TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="246,22,366,18" Name="lbCorreio2" Show="true" Text="to the Mail to name (nearest Post Officer)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,54,220,18" Name="lbMTit" Show="true" Text="Mail items (drag here)" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,76,216,181" Name="lbGradeM" Show="true">
+          <BackgroundImage File="tz_011" Source="297,0,216,181" />
+        </Label>
+        <Button DragIn="true" Inherit="" Location="9,76,36,36" MouseEvent="true" MouseMove="true" Name="btM1" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,76,36,36" MouseEvent="true" MouseMove="true" Name="btM2" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,76,36,36" MouseEvent="true" MouseMove="true" Name="btM3" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,76,36,36" MouseEvent="true" MouseMove="true" Name="btM4" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,76,36,36" MouseEvent="true" MouseMove="true" Name="btM5" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,76,36,36" MouseEvent="true" MouseMove="true" Name="btM6" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,112,36,36" MouseEvent="true" MouseMove="true" Name="btM7" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,112,36,36" MouseEvent="true" MouseMove="true" Name="btM8" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,112,36,36" MouseEvent="true" MouseMove="true" Name="btM9" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,112,36,36" MouseEvent="true" MouseMove="true" Name="btM10" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,112,36,36" MouseEvent="true" MouseMove="true" Name="btM11" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,112,36,36" MouseEvent="true" MouseMove="true" Name="btM12" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,148,36,36" MouseEvent="true" MouseMove="true" Name="btM13" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,148,36,36" MouseEvent="true" MouseMove="true" Name="btM14" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,148,36,36" MouseEvent="true" MouseMove="true" Name="btM15" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,148,36,36" MouseEvent="true" MouseMove="true" Name="btM16" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,148,36,36" MouseEvent="true" MouseMove="true" Name="btM17" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,148,36,36" MouseEvent="true" MouseMove="true" Name="btM18" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,184,36,36" MouseEvent="true" MouseMove="true" Name="btM19" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,184,36,36" MouseEvent="true" MouseMove="true" Name="btM20" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,184,36,36" MouseEvent="true" MouseMove="true" Name="btM21" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,184,36,36" MouseEvent="true" MouseMove="true" Name="btM22" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,184,36,36" MouseEvent="true" MouseMove="true" Name="btM23" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,184,36,36" MouseEvent="true" MouseMove="true" Name="btM24" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,220,36,36" MouseEvent="true" MouseMove="true" Name="btM25" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,220,36,36" MouseEvent="true" MouseMove="true" Name="btM26" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,220,36,36" MouseEvent="true" MouseMove="true" Name="btM27" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,220,36,36" MouseEvent="true" MouseMove="true" Name="btM28" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,220,36,36" MouseEvent="true" MouseMove="true" Name="btM29" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,220,36,36" MouseEvent="true" MouseMove="true" Name="btM30" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_MailGrade_DragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_MailGrade_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="9,262,220,18" Name="lbMNota1" Show="true" Text="Drag items from the bag." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,280,220,18" Name="lbMNota2" Show="true" Text="Right click removes." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,298,220,18" Name="lbMNota3" Show="true" Text="Bound items cannot be mailed." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,372,224,20" Name="lbCorreioSt" Show="true" Text="" TextColor="#FF80FF80" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="116,400,112,28" Name="btIrCorreio" Show="true" Text="Go mail">
+          <Scripts>
+            <OnLClick>WBOT_BolsaIrCorreioClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="251,54,228,18" Name="lbKMail" Show="true" Text="Mail to" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="251,80,56,20" Name="lbKTo" Show="true" Text="Mail to:" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
         <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="311,80,166,20" MaxChar="20" Name="ebCorreio" Show="true" />
         <CheckButton Inherit="DefaultChkBtn" Location="251,106,20,20" Name="cbCorreioSalva" Show="true">
@@ -1681,19 +2202,376 @@
         </Button>
         <Label Inherit="" Location="251,390,228,18" Name="lbMailSt" Show="true" Text="" TextColor="#FF80FF80" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="251,408,228,18" Name="lbMailNota" Show="true" Text="Bag full also tries this first." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
-        <Button Inherit="PushButton" Location="492,50,120,28" Name="btLtK1" Show="true" Text="Pick / Keep">
+        <Button Inherit="PushButton" Location="492,50,120,28" Name="btLtM1" Show="true" Text="Pick / Keep">
           <Scripts>
             <OnLClick>WBOT_Pagina('loot');</OnLClick>
           </Scripts>
         </Button>
-        <Button Inherit="PushButton" Location="492,82,120,28" Name="btLtK2" Show="true" Text="Auto sell">
+        <Button Inherit="PushButton" Location="492,82,120,28" Name="btLtM2" Show="true" Text="Auto sell">
           <Scripts>
             <OnLClick>WBOT_Pagina('vende');</OnLClick>
           </Scripts>
         </Button>
-        <Button Inherit="PushButton" Location="492,114,120,28" Name="btLtK3" Show="true" Text="> Warehouse">
+        <Button Inherit="PushButton" Location="492,114,120,28" Name="btLtM3" Show="true" Text="Warehouse">
           <Scripts>
             <OnLClick>WBOT_Pagina('banco');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,146,120,28" Name="btLtM4" Show="true" Text="> Mail">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('mail');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,178,120,28" Name="btLtM5" Show="true" Text="Auction">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('leilao');</OnLClick>
+          </Scripts>
+        </Button>
+      </Widget>
+      <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbLeilao" Pick="true" Show="false">
+        <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagL" Show="true" />
+        <Label BackgroundColor="#A0203050" Inherit="" Location="4,4,612,40" Name="lbLeFundo" Show="true" />
+        <Label Inherit="" Location="12,13,220,22" Name="lbLeTit" Show="true" Text="Auctioneer" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="15" />
+        <Label Inherit="" Location="246,6,366,18" Name="lbLe1" Show="true" Text="Only by the Go auctioneer button (never bag full)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="246,22,366,18" Name="lbLe2" Show="true" Text="Each item has its own price; no price = not listed." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="4,50,232,386" Name="lbLSec1" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="244,50,240,386" Name="lbLSec2" Show="true" />
+        <Label Inherit="" Location="9,54,220,18" Name="lbLeGTit" Show="true" Text="Auction items (drag here)" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,76,216,181" Name="lbGradeLe" Show="true">
+          <BackgroundImage File="tz_011" Source="297,0,216,181" />
+        </Label>
+        <Button DragIn="true" Inherit="" Location="9,76,36,36" MouseEvent="true" MouseMove="true" Name="btLe1" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,76,36,36" MouseEvent="true" MouseMove="true" Name="btLe2" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,76,36,36" MouseEvent="true" MouseMove="true" Name="btLe3" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,76,36,36" MouseEvent="true" MouseMove="true" Name="btLe4" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,76,36,36" MouseEvent="true" MouseMove="true" Name="btLe5" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,76,36,36" MouseEvent="true" MouseMove="true" Name="btLe6" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,112,36,36" MouseEvent="true" MouseMove="true" Name="btLe7" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,112,36,36" MouseEvent="true" MouseMove="true" Name="btLe8" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,112,36,36" MouseEvent="true" MouseMove="true" Name="btLe9" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,112,36,36" MouseEvent="true" MouseMove="true" Name="btLe10" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,112,36,36" MouseEvent="true" MouseMove="true" Name="btLe11" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,112,36,36" MouseEvent="true" MouseMove="true" Name="btLe12" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,148,36,36" MouseEvent="true" MouseMove="true" Name="btLe13" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,148,36,36" MouseEvent="true" MouseMove="true" Name="btLe14" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,148,36,36" MouseEvent="true" MouseMove="true" Name="btLe15" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,148,36,36" MouseEvent="true" MouseMove="true" Name="btLe16" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,148,36,36" MouseEvent="true" MouseMove="true" Name="btLe17" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,148,36,36" MouseEvent="true" MouseMove="true" Name="btLe18" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,184,36,36" MouseEvent="true" MouseMove="true" Name="btLe19" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,184,36,36" MouseEvent="true" MouseMove="true" Name="btLe20" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,184,36,36" MouseEvent="true" MouseMove="true" Name="btLe21" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,184,36,36" MouseEvent="true" MouseMove="true" Name="btLe22" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,184,36,36" MouseEvent="true" MouseMove="true" Name="btLe23" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,184,36,36" MouseEvent="true" MouseMove="true" Name="btLe24" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="9,220,36,36" MouseEvent="true" MouseMove="true" Name="btLe25" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="45,220,36,36" MouseEvent="true" MouseMove="true" Name="btLe26" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="81,220,36,36" MouseEvent="true" MouseMove="true" Name="btLe27" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="117,220,36,36" MouseEvent="true" MouseMove="true" Name="btLe28" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="153,220,36,36" MouseEvent="true" MouseMove="true" Name="btLe29" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Button DragIn="true" Inherit="" Location="189,220,36,36" MouseEvent="true" MouseMove="true" Name="btLe30" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_Leilao_DragIn(self, drag);</OnDragIn>
+            <OnLClick>WBOT_Leilao_Clique(self);</OnLClick>
+            <OnRClick>WBOT_Leilao_Limpar(self);</OnRClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="9,262,220,18" Name="lbLeNota1" Show="true" Text="Click an item to set its price." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,280,220,18" Name="lbLeNota2" Show="true" Text="Right click removes." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,298,220,18" Name="lbLeNota3" Show="true" Text="Red = no price saved yet." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,354,224,36" Name="lbLeSt" Show="true" Text="" TextColor="#FF80FF80" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="9,400,108,28" Name="btIrLeilao" Show="true" Text="Go auctioneer">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoIrClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="121,400,108,28" Name="btLeMercado" Show="true" Text="Read market">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoMercadoClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="251,54,228,18" Name="lbLeNome" Show="true" Text="(click an item)" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,72,228,18" Name="lbLeQtd" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,94,228,18" Name="lbLeT1" Show="true" Text="Start price" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="251,114,46,20" MaxChar="6" Name="ebLeIG" Show="true" />
+        <Label Inherit="" Location="299,114,14,20" Name="ebLeIGl" Show="true" Text="g" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="315,114,30,20" MaxChar="2" Name="ebLeIA" Show="true" />
+        <Label Inherit="" Location="347,114,14,20" Name="ebLeIAl" Show="true" Text="s" TextColor="#FFD0D0D0" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="363,114,30,20" MaxChar="2" Name="ebLeIC" Show="true" />
+        <Label Inherit="" Location="395,114,14,20" Name="ebLeICl" Show="true" Text="c" TextColor="#FFCD7F32" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,140,228,18" Name="lbLeT2" Show="true" Text="Buy now price" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="251,160,46,20" MaxChar="6" Name="ebLeBG" Show="true" />
+        <Label Inherit="" Location="299,160,14,20" Name="ebLeBGl" Show="true" Text="g" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="315,160,30,20" MaxChar="2" Name="ebLeBA" Show="true" />
+        <Label Inherit="" Location="347,160,14,20" Name="ebLeBAl" Show="true" Text="s" TextColor="#FFD0D0D0" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="363,160,30,20" MaxChar="2" Name="ebLeBC" Show="true" />
+        <Label Inherit="" Location="395,160,14,20" Name="ebLeBCl" Show="true" Text="c" TextColor="#FFCD7F32" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,186,228,18" Name="lbLeT3" Show="true" Text="Valid time" TextColor="#FF80C0FF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="251,206,20,20" Name="cbLeD1" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoDurClique(1)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="277,206,200,20" Name="lbLeD1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="251,228,20,20" Name="cbLeD2" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoDurClique(2)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="277,228,200,20" Name="lbLeD2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="251,250,20,20" Name="cbLeD3" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoDurClique(3)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="277,250,200,20" Name="lbLeD3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="251,274,20,20" Name="cbLeUn" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoUnClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="277,274,200,20" Name="lbLeUn" Show="true" Text="Price per unit (x stack)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="251,300,110,26" Name="btLeSalvar" Show="true" Text="Save price">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoSalvarClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="367,300,110,26" Name="btLeSugere" Show="true" Text="Suggest">
+          <Scripts>
+            <OnLClick>WBOT_LeilaoSugerirClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="251,332,228,18" Name="lbLeM1" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,350,228,18" Name="lbLeM2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,368,228,18" Name="lbLeM3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="251,386,228,18" Name="lbLeM4" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+        <Button Inherit="PushButton" Location="492,50,120,28" Name="btLtL1" Show="true" Text="Pick / Keep">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('loot');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,82,120,28" Name="btLtL2" Show="true" Text="Auto sell">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('vende');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,114,120,28" Name="btLtL3" Show="true" Text="Warehouse">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('banco');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,146,120,28" Name="btLtL4" Show="true" Text="Mail">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('mail');</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="492,178,120,28" Name="btLtL5" Show="true" Text="> Auction">
+          <Scripts>
+            <OnLClick>WBOT_Pagina('leilao');</OnLClick>
           </Scripts>
         </Button>
       </Widget>
@@ -2296,6 +3174,238 @@
           </Scripts>
         </Button>
         <Label Inherit="" Location="400,406,200,20" Name="lbSvPag" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+      </Widget>
+      <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbCyc" Pick="true" Show="false">
+        <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagCy" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="4,4,300,432" Name="lbCySecLista" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="308,4,308,432" Name="lbCySecDet" Show="true" />
+        <Label Inherit="" Location="10,8,120,20" Name="lbCyTit" Show="true" Text="Cyclopedia" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="130,8,168,20" Name="lbCyCont" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="10,30,94,22" Name="btCyC1" Show="true" Text="Weapons">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="106,30,94,22" Name="btCyC2" Show="true" Text="Assistants">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(2);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="202,30,94,22" Name="btCyC3" Show="true" Text="Armor">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(3);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="10,54,94,22" Name="btCyC4" Show="true" Text="Jewelry">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(4);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="106,54,94,22" Name="btCyC5" Show="true" Text="Potions">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(5);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="202,54,94,22" Name="btCyC6" Show="true" Text="Gems">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(6);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="10,78,94,22" Name="btCyC7" Show="true" Text="Refining">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(7);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="106,78,94,22" Name="btCyC8" Show="true" Text="Pets/Mounts">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(8);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="202,78,94,22" Name="btCyC9" Show="true" Text="Packages">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(9);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="10,102,94,22" Name="btCyC10" Show="true" Text="Scrolls/Charms">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(10);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="106,102,94,22" Name="btCyC11" Show="true" Text="Quest items">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(11);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="202,102,94,22" Name="btCyC12" Show="true" Text="Others">
+          <Scripts>
+            <OnLClick>WBOT_CycCategoria(12);</OnLClick>
+          </Scripts>
+        </Button>
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="10,130,176,20" MaxChar="30" Name="ebCyBusca" Show="true" />
+        <Button Inherit="PushButton" Location="190,128,52,24" Name="btCyBusca" Show="true" Text="Find">
+          <Scripts>
+            <OnLClick>WBOT_CycBuscar();</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="246,128,52,24" Name="btCyLimpar" Show="true" Text="Clear">
+          <Scripts>
+            <OnLClick>WBOT_CycLimpar();</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="10,156,40,20" Name="lbCyLv" Show="true" Text="Level" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="50,154,36,20" MaxChar="3" Name="ebCyLv1" NumberOnly="true" Show="true" />
+        <Label Inherit="" Location="90,156,10,20" Name="lbCyLvA" Show="true" Text="-" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="102,154,36,20" MaxChar="3" Name="ebCyLv2" NumberOnly="true" Show="true" />
+        <Button Inherit="PushButton" Location="146,152,152,24" Name="btCyParte" Show="true" Text="Part: all">
+          <Scripts>
+            <OnLClick>WBOT_CycParte();</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,180,30,30" MouseEvent="true" Name="btCyI1" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,180,254,30" Name="btCy1" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,212,30,30" MouseEvent="true" Name="btCyI2" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(2);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,212,254,30" Name="btCy2" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(2);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,244,30,30" MouseEvent="true" Name="btCyI3" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(3);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,244,254,30" Name="btCy3" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(3);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,276,30,30" MouseEvent="true" Name="btCyI4" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(4);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,276,254,30" Name="btCy4" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(4);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,308,30,30" MouseEvent="true" Name="btCyI5" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(5);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,308,254,30" Name="btCy5" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(5);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,340,30,30" MouseEvent="true" Name="btCyI6" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(6);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,340,254,30" Name="btCy6" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(6);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="" Location="10,372,30,30" MouseEvent="true" Name="btCyI7" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(7);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="44,372,254,30" Name="btCy7" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycLinha(7);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="10,406,80,26" Name="btCyPgUp" Show="true" Text="PgUp">
+          <Scripts>
+            <OnLClick>WBOT_CycPagina(-1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="94,406,80,26" Name="btCyPgDown" Show="true" Text="PgDown">
+          <Scripts>
+            <OnLClick>WBOT_CycPagina(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="182,410,116,20" Name="lbCyPag" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,12,290,20" Name="lbCyVazio" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="" Location="316,10,40,40" MouseEvent="true" Name="btCyIco" Show="true">
+        </Button>
+        <Label Inherit="" Location="362,12,250,20" Name="lbCyNome" Show="true" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="362,32,250,18" Name="lbCySub" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,56,296,16" Name="lbCyD1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,73,296,16" Name="lbCyD2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,90,296,16" Name="lbCyD3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,107,296,16" Name="lbCyD4" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,124,296,16" Name="lbCyD5" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,141,296,16" Name="lbCyD6" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,162,230,18" Name="lbCyQTit" Show="true" Text="Quests" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="556,160,26,20" Name="btCyQCima" Show="true" Text="^">
+          <Scripts>
+            <OnLClick>WBOT_CycRolar('q', -1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="586,160,26,20" Name="btCyQBaixo" Show="true" Text="v">
+          <Scripts>
+            <OnLClick>WBOT_CycRolar('q', 1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="316,182,296,18" Name="lbCyQ1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,201,296,18" Name="lbCyQ2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,220,296,18" Name="lbCyQ3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,239,296,18" Name="lbCyQ4" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,258,296,18" Name="lbCyQ5" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="316,282,230,18" Name="lbCyMTit" Show="true" Text="Dropped by" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="556,280,26,20" Name="btCyMCima" Show="true" Text="^">
+          <Scripts>
+            <OnLClick>WBOT_CycRolar('m', -1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="586,280,26,20" Name="btCyMBaixo" Show="true" Text="v">
+          <Scripts>
+            <OnLClick>WBOT_CycRolar('m', 1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="316,302,296,22" Name="btCyM1" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycMob(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="316,326,296,22" Name="btCyM2" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycMob(2);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="316,350,296,22" Name="btCyM3" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycMob(3);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="316,374,296,22" Name="btCyM4" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycMob(4);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="316,398,296,22" Name="btCyM5" Show="true" Text="">
+          <Scripts>
+            <OnLClick>WBOT_CycMob(5);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="316,424,296,12" Name="lbCyMNota" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
       </Widget>
       <Label BackgroundColor="#40384050" Inherit="" Location="748,32,234,440" Name="lbCorpoFundo" Show="true" />
       <Label Inherit="" Location="756,38,220,20" Name="lbEstado" Show="true" Text="Stopped" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="13" />

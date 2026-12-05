@@ -83,6 +83,10 @@ class Mundo:
         self.mail_longe = False      # opcao A: a janela de correio abre longe do Post Officer
         self.mail_fecha_longe = False  # v2.111: o client fecha na hora a janela aberta sem NPC (conferencia de distancia)
         self.mail_recusa = False     # v2.113: oficial: sem a janela do Post Officer o envio volta recusado (result 0)
+        self.leilao_mercado = []     # v2.120: anuncios de outros jogadores {id, cid, n, base, uni, bid, cat}
+        self.leilao_cap = 0          # v2.120: a busca "todas" devolve no maximo isso (0 = sem limite)
+        self.leilao_cap_cat = 0      # v2.123: cada busca (categoria ou nome) devolve no maximo isso (oficial: 48)
+        self.leiloes = []            # v2.120: o que os personagens anunciaram (t, nome, cid, n, lance, compra ja, duracao)
         self.mail_direto = False     # v2.112: o servidor aceita uiMailSendMail sem a janela/NPC (Nimbus: sim)
         self.cartas_diretas = 0
         self.cliques_centro = 0
@@ -186,9 +190,11 @@ class Mundo:
     def add_linha(self, de, para):
         self.linhas.append((de, para))
 
-    def add_item(self, cid, nome, tipo, contavel=False, mx=1, vende=True, banco=True):
-        """v2.110: classe de item (item.csv): m_Type, empilhavel, pilha maxima, vendavel, pode ir ao armazem"""
-        self.itens[cid] = {"tipo": tipo, "nome": nome, "contavel": contavel, "max": mx, "vende": vende, "banco": banco}
+    def add_item(self, cid, nome, tipo, contavel=False, mx=1, vende=True, banco=True, valor=0, preso=False):
+        """v2.110: classe de item (item.csv): m_Type, empilhavel, pilha maxima, vendavel, pode ir ao armazem;
+        v2.120: m_Value e bound (nao vai ao leilao)"""
+        self.itens[cid] = {"tipo": tipo, "nome": nome, "contavel": contavel, "max": mx, "vende": vende, "banco": banco,
+                           "valor": valor, "preso": preso}
 
     def lua_bolsa_dados(self):
         """tabelas WBOT_VENDE_O / WBOT_SEMBANCO_O / WBOT_NPC_FUNC_O do teste (no lugar das reais)"""
@@ -196,9 +202,10 @@ class Mundo:
         s = ",".join("[%d]=1" % c for c, i in self.itens.items() if not i["banco"])
         n = ",".join("{%d, '%s', %d, %d, %d, '%s'}" % (x["tipo"], x["nome"], x["cena"], x["x"], x["y"], f)
                      for x in self.npcs for f in x.get("func", []))
-        return ("WBOT_VENDE_O = {%s}; WBOT_SEMBANCO_O = {%s}; WBOT_NPC_FUNC_O = {%s}; "
-                "WBOT_VENDE_N, WBOT_SEMBANCO_N, WBOT_NPC_FUNC_N = WBOT_VENDE_O, WBOT_SEMBANCO_O, WBOT_NPC_FUNC_O; "
-                "SIM_LIGAR_BOLSA()" % (v, s, n))
+        val = ",".join("[%d]=%d" % (c, i["valor"]) for c, i in self.itens.items() if i.get("valor"))
+        return ("WBOT_VENDE_O = {%s}; WBOT_SEMBANCO_O = {%s}; WBOT_NPC_FUNC_O = {%s}; WBOT_VALOR_O = {%s}; "
+                "WBOT_VENDE_N, WBOT_SEMBANCO_N, WBOT_NPC_FUNC_N, WBOT_VALOR_N = WBOT_VENDE_O, WBOT_SEMBANCO_O, WBOT_NPC_FUNC_O, WBOT_VALOR_O; "
+                "SIM_LIGAR_BOLSA()" % (v, s, n, val))
 
     def lua_estacoes(self):
         """tabelas WBOT_ESTACOES / WBOT_LINHAS do teste (no lugar das reais)"""
@@ -558,6 +565,22 @@ class Personagem:
             L_ref.usando = (cl, mundo.t, L_ref.x, L_ref.y)
         a.usar_item = usar_item
 
+        def curar():
+            # v2.122: tecla de cura da Fay (SIM_LIGAR_CURA): so cura aliado do time a ate 15 e a pe (como no jogo)
+            alvo = mundo.char_por_id(L_ref.alvo) if L_ref.alvo else L_ref
+            if alvo is None:
+                alvo = L_ref
+            L_ref.curas_tentadas = getattr(L_ref, "curas_tentadas", 0) + 1
+            if L_ref.montado:
+                L_ref.curas_montado = getattr(L_ref, "curas_montado", 0) + 1
+                return
+            if alvo.cena != L_ref.cena or dist((alvo.x, alvo.y), (L_ref.x, L_ref.y)) > 15:
+                L_ref.curas_longe = getattr(L_ref, "curas_longe", 0) + 1
+                return
+            alvo.hp = min(alvo.maxhp, alvo.hp + int(alvo.maxhp * 0.15))
+            L_ref.curas_ok = getattr(L_ref, "curas_ok", 0) + 1
+        a.curar = curar
+
         def sentar():                                    # v2.96: X = senta / levanta (montado nao senta)
             if L_ref.morto or L_ref.montado:
                 return
@@ -777,6 +800,9 @@ class Personagem:
                     itens.append('<Item text="Warehouse" hlink="String:bank:show"/>')
                 elif f == "mail":
                     itens.append('<Item text="Mail" hlink="String:mail:NA?NA=0"/>')
+                elif f == "auction":                         # v2.120 (o auction_get vem antes, como no oficial)
+                    itens.append('<Item text="Get items" hlink="String:auction_get:NA?NA=0"/>')
+                    itens.append('<Item text="Auction" hlink="String:auction:NA?NA=0"/>')
             if n.get("saida"):                            # v2.97: NPC de saida da cave (RequestLeaveEctype)
                 itens.append('<Item text="Leave" hlink="String:RequestLeaveEctype:Cave?id=%d"/>' % n["cena"])
             if n.get("estacao"):                          # v2.87: links das linhas de teleporte
@@ -811,6 +837,13 @@ class Personagem:
                     L_ref.janela = ("banco", n)
                     L_ref.L.execute("SIM_WIDGET('frmWarehouseEx')._visivel = true; UI_Bank_Npc_Object_Id = %d" % n["id"])
                     L_ref.eventos.append(("CEV_BANK_RECV_DATA", [n["id"]]))
+                return
+            if link.startswith("auction:"):                 # v2.120
+                n = npc_func_perto("auction")
+                if n:
+                    L_ref.janela = ("leilao", n)
+                    L_ref.L.execute("SIM_WIDGET('frmBuyAllEx')._visivel = true")
+                    L_ref.eventos.append(("EVENT_UserViewAuction", [n["id"]]))
                 return
             if link.startswith("mail:"):
                 n = npc_func_perto("mail")
@@ -977,6 +1010,92 @@ class Personagem:
                                      v["cid"] if v else 0, v["n"] if v else 0))
             L_ref.eventos.append(("EVENT_SendMailResult", [1 if ok else 0]))
         a.mandar_carta = mandar_carta
+
+        # v2.120: leilao (frm_buy_ex.lua do oficial)
+        LE = {"oid": None, "dur": None, "i": None, "b": None, "busca": [], "tipo": None, "nome": ""}
+
+        def no_leilao():
+            return L_ref.janela is not None and L_ref.janela[0] == "leilao"
+
+        def le_item(oid):
+            k, v = L_ref.item_por_oid(oid)
+            if not no_leilao() or k is None or mundo.itens.get(v["cid"], {}).get("preso"):
+                return False
+            LE["oid"] = oid
+            return True
+        a.le_item = le_item
+
+        def le_dur(d):
+            LE["dur"] = int(d)
+            return True
+        a.le_dur = le_dur
+
+        def le_preco(i, b):
+            i, b = int(i or 0), int(b or 0)
+            if i <= 0 or (b > 0 and b < i):
+                return False
+            LE["i"], LE["b"] = i, b
+            return True
+        a.le_preco = le_preco
+        a.le_taxa = lambda: getattr(mundo, "leilao_taxa", 50)
+
+        def le_vender():
+            k, v = L_ref.item_por_oid(LE["oid"]) if LE["oid"] else (None, None)
+            tx = getattr(mundo, "leilao_taxa", 50)
+            if not no_leilao() or k is None or LE["i"] is None or LE["dur"] is None or L_ref.dinheiro < tx:
+                return False
+            L_ref.dinheiro -= tx
+            del L_ref.bolsa[k]
+            mundo.leiloes.append((round(mundo.t, 1), L_ref.nome, v["cid"], v["n"], LE["i"], LE["b"], LE["dur"]))
+            LE.update({"oid": None, "dur": None, "i": None, "b": None})
+            L_ref.eventos.append(("EVENT_UserAuctionRep", [1]))
+            return True
+        a.le_vender = le_vender
+
+        def le_tipo(tp):
+            LE["tipo"] = str(tp)
+        a.le_tipo = le_tipo
+
+        def le_nome(n):
+            LE["nome"] = str(n or "")
+        a.le_nome = le_nome
+
+        def le_buscar():
+            if not no_leilao():
+                return
+            if LE["tipo"] in (None, "EV_AUCTION_BROWSE_TYPE_ALL"):
+                lst = list(mundo.leilao_mercado)
+            else:
+                lst = [x for x in mundo.leilao_mercado if x["cat"] == LE["tipo"]]
+            if LE["nome"]:                           # v2.123: busca por nome (parte do nome, sem maiusculas)
+                lst = [x for x in lst if LE["nome"].lower() in mundo.itens[x["cid"]]["nome"].lower()]
+            elif LE["tipo"] in (None, "EV_AUCTION_BROWSE_TYPE_ALL") and mundo.leilao_cap:
+                lst = lst[:mundo.leilao_cap]
+            if mundo.leilao_cap_cat:
+                lst = lst[:mundo.leilao_cap_cat]
+            mundo.leilao_nomes_buscados = getattr(mundo, "leilao_nomes_buscados", []) + [LE["nome"]]
+            LE["busca"] = lst
+            mundo.leilao_buscas = getattr(mundo, "leilao_buscas", 0) + 1
+            L_ref.eventos.append(("EVENT_AuctionBrowseUpdate", []))
+        a.le_buscar = le_buscar
+        a.le_n = lambda: len(LE["busca"])
+
+        def le_info(i):
+            i = int(i)
+            if i < 0 or i >= len(LE["busca"]):
+                return None
+            x = LE["busca"][i]
+            return tab({"Id64": x["id"], "ItemObjectId": x["id"], "OwnerName": "Seller", "BuyerName": "",
+                        "BasePrice": x["base"], "UniquePrice": x["uni"], "BidPrice": x["bid"], "PassTime": 0,
+                        "Duration": 24})
+        a.le_info = le_info
+
+        def le_obj(oid):
+            for x in mundo.leilao_mercado:
+                if x["id"] == oid:
+                    return tab({"TableId": x["cid"], "Count": x["n"], "ColorShow": 0})
+            return None
+        a.le_obj = le_obj
         return a
 
     def lua_tick(self, dt):
@@ -1028,7 +1147,8 @@ class Personagem:
 
     def fechar_janela(self):
         if self.janela:
-            w = {"venda": "frmSaleShopEx", "banco": "frmWarehouseEx", "correio": "frmMailEx"}[self.janela[0]]
+            w = {"venda": "frmSaleShopEx", "banco": "frmWarehouseEx", "correio": "frmMailEx",
+                 "leilao": "frmBuyAllEx"}[self.janela[0]]
             self.L.execute("SIM_WIDGET('%s')._visivel = false" % w)
         self.janela, self.carrinho = None, []
 
