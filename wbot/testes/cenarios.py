@@ -472,6 +472,7 @@ def quest_boss_disputado_pula():
         c = w.add_char("Solo", x=50, y=0, campos=CAMPOS, hp=10 ** 7)
         c.carregar()
         c.dar_quest(30941)
+        c.lua("WBOT_Q_MOB_PONTO = {}")           # v2.106: o ponto fixo real (413,626) nao vale aqui
         c.lua("WBOT_QLigarDesligar(true)")
         sim.rodar(w, 260)
         log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Solo*"))
@@ -799,6 +800,507 @@ def fay_aliado_nao_vira_alvo():
     return r
 
 
+def rota_mapa_sem_caminho():
+    """v2.108 (print do usuario: "Failed to auto-path [Belvedere (50,-389)->Moon Dragon Village(1413,1325)]" sem parar):
+    a quest route mandou a uma quest de 30000 xp em outro continente sem teleporte; o bot ficou 18 min parado. Agora,
+    parado indo a outro mapa, desiste desse mapa e faz a quest daqui."""
+    r = Relatorio("Quest route: mapa sem caminho e pulado")
+    w = sim.Mundo(83)
+    try:
+        w.mapas_sem_caminho = {(1, 17)}
+        w.add_quest_matar(30981, "Far Quest", 8981, "Far Wolf", 17, 1413, 1325, 3, npc_entrega=("Flower Faerie", 17, 1413, 1325))
+        w.add_quest_matar(30982, "Near Quest", 8982, "Grey Wolf", 1, 60, 0, 3, npc_entrega=("Elder", 1, 20, 0))
+        w.add_grupo(3, 8982, "Grey Wolf", 1, 60, 0, raio=5, hp=120)
+        c = w.add_char("Longe", campos=CAMPOS, hp=90000, dano=200)
+        c.carregar()
+        far, near = w.npcs[0], w.npcs[1]
+        c.lua("WBOT_QROTA = {}; WBOT_QROTA[30981] = {20, 1, 99, 0, 30000, {}, %d, %d, {17, 1413, 1325, 3}}; "
+              "WBOT_QROTA[30982] = {20, 1, 99, 0, 900, {}, %d, %d, {1, 60, 0, 3}}" % (far["tipo"], far["tipo"], near["tipo"], near["tipo"]))
+        c.lua("WBOT_QROTA_NPC[%d] = {'Flower Faerie', 17, 1413, 1325}; WBOT_QROTA_NPC[%d] = {'Elder', 1, 20, 0}" % (far["tipo"], near["tipo"]))
+        c.lua("WBOT_ZonaChave = function(c, x, y) return tostring(c) .. ':' .. tostring(x) .. ',' .. tostring(y) end")   # sem quest na zona (caso do log)
+        c.lua("WBOT_SetCfg('WBotQRota', '1'); WBOT_SetCfg('WBotQPxO', '1'); WBOT_RotaPlay()")
+        sim.rodar(w, 120)
+        r.checa(30982 in c.quests or 30982 in c.feitas, "desistiu do outro continente e pegou a quest daqui (%s)" % c.aceitas)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def time_guarda_encantando():
+    """v2.107 (pedido do usuario): membro do time encantando a arma = os outros vao ate ele e o defendem: nao caçam, so
+    lutam se alguem do time apanhar; acabou, voltam ao normal. Nunca em cave nem no cave run (speed run)."""
+    r = Relatorio("Time: guarda de quem esta encantando")
+    for cave in (False, True):
+        w = sim.Mundo(93 if not cave else 92)
+        try:
+            w.add_grupo(6, 7001, "Wild Wolf", 1, 40, 0, raio=6, hp=120)
+            enc = w.add_char("Encanta", x=-60, y=0, campos=CAMPOS, hp=90000)
+            g = w.add_char("Guarda", x=35, y=0, campos=CAMPOS, hp=90000, dano=150)
+            w.formar_time("Encanta", ["Encanta", "Guarda"])
+            enc.carregar()
+            g.carregar()
+            if cave:
+                g.lua("WBOT_FollowNaCave = function() return true end")
+            g.lua("WBOT_LigarDesligar()")
+            sim.rodar(w, 8)
+            enc.lua("WBOT.enc.rodando = true; WBOT.enc.rodandoDesde = WBOT_Agora() + 9999")
+            sim.rodar(w, 25)
+            m0 = g.mortes
+            sim.rodar(w, 15)
+            d = math.hypot(g.x - enc.x, g.y - enc.y)
+            if cave:
+                r.checa(d > 30, "cave: nao foi ate quem encanta (dist %.0f)" % d)
+                checa_erros(r, [g])
+                continue
+            r.checa(d <= 8, "foi ate quem encanta (dist %.0f)" % d)
+            r.checa(g.mortes == m0, "parado do lado dele nao caca (%d -> %d)" % (m0, g.mortes))
+            lobo = w.add_mob(7002, "Raider", 1, enc.x + 4, enc.y + 2, hp=300, agressivo=10)
+            sim.rodar(w, 20)
+            r.checa(not lobo.vivo, "matou o mob que atacou o time")
+            enc.lua("WBOT.enc.rodando = false")
+            m1 = g.mortes
+            sim.rodar(w, 60)
+            r.checa(g.mortes > m1, "acabou o encantamento: voltou a cacar (%d -> %d)" % (m1, g.mortes))
+            checa_erros(r, [g])
+        finally:
+            w.fechar()
+    return r
+
+
+def quest_elite_wolf_king_ponto():
+    """v2.106 (pedido do usuario): o Elite Wolf King nao era achado (link/npc.dat 415,613; ele fica perto de 413,626) e o
+    bot seguia os Guard of Wolf King para longe. Mob com ponto fixo (WBOT_Q_MOB_PONTO) = caca nesse ponto."""
+    r = Relatorio("Quest: Elite Wolf King no ponto fixo")
+    w = sim.Mundo(94); w.renascer = 9999
+    try:
+        w.add_quest_matar(30012, "The Power of Wolf King", 8204, "Elite Wolf King", 1, 0, 0, 1, npc_entrega=("Hunter", 1, -20, 0))
+        for k in range(4):
+            w.add_mob(8203, "Guard of Wolf King", 1, 3 + 3 * k, -40 - 2 * k, hp=120)
+        rei = w.add_mob(8204, "Elite Wolf King", 1, 62, 45, hp=300)
+        c = w.add_char("Rei", campos=CAMPOS, cfg={"WBotRaio": "30"}, hp=90000, dano=200)
+        c.carregar()
+        c.dar_quest(30012)
+        c.lua("WBOT_Q_MOB_PONTO = WBOT_Q_MOB_PONTO or {}; WBOT_Q_MOB_PONTO['Elite Wolf King'] = {1, 60, 44}; WBOT_QMOBS[30012] = {{8204, 'Elite Wolf King'}}; "
+              "WBOT_QMOBPOS[8204] = {1, 0, -40}")
+        c.lua("WBOT_QLigarDesligar(false)")
+        sim.rodar(w, 90)
+        r.checa(not rei.vivo, "matou o Elite Wolf King (bot em %d,%d)" % (c.x, c.y))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_fay_cura_sem_efeito():
+    """v2.105 (log do AKG e das Fays AKG04/06/07): as Fays em Follow ficaram 2min44s em "Fay: healing AKG09 (45%)" (a
+    vida dele nao subia) e nao seguiram o lider, que foi 180 a frente. A cura que nao muda a vida e desistida e, com o
+    seguido longe, a Fay segue em vez de ficar curando."""
+    r = Relatorio("Follow: Fay presa curando nao larga o lider")
+    w = sim.Mundo(95)
+    try:
+        guia = w.add_char("Guia", x=3, y=0, campos=CAMPOS)
+        ferido = w.add_char("Ferido", x=0, y=3, campos=CAMPOS)
+        fay = w.add_char("Fada", x=0, y=0, classe="EV_PARTY_BH", campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0",
+                              "WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "60", "WBotFAte": "95"})
+        w.formar_time("Guia", ["Guia", "Fada", "Ferido"])
+        ferido.hp = int(ferido.maxhp * 0.45)          # a cura (tecla 7) nao faz nada no simulador
+        for c in (guia, ferido, fay):
+            c.carregar()
+        fay.lua("SIM_CAMPO('ebFKeys', '7'); SIM_CAMPO('ebFIni', '60'); SIM_CAMPO('ebFAte', '95'); WBOT_FayCarregar(); WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        guia.destino = (1, 120, 0)
+        sim.rodar(w, 60)
+        d = ((guia.x - fay.x) ** 2 + (guia.y - fay.y) ** 2) ** 0.5
+        r.checa(d <= 20, "Fay foi atras do lider (dist %.0f)" % d)
+        r.checa(any("Fay: healing" in e for _, e in fay.estados), "a Fay tentou curar")
+        checa_erros(r, [fay])
+    finally:
+        w.fechar()
+    return r
+
+
+def time_quest_reputacao():
+    """v2.113 (usuario: "peguei quest com AKG e os membros do time nao pegaram"): quest de reputacao fica fora da
+    tabela da rota (WBOT_QROTA); o time e o Follow so achavam quem da por ela. Agora WBOT_QDADOR (todas as quests).
+    Um membro ja tinha feito a quest antes (reputacao se repete)."""
+    r = Relatorio("Time e Follow: membros pegam a quest de reputacao do lider")
+    for modo in ("quest", "follow"):
+        w = sim.Mundo(113 if modo == "quest" else 114)
+        try:
+            w.add_quest_matar(30990, "Snow Mountain Monster", 8990, "Snow Wolf", 1, 60, 0, 3,
+                              npc_entrega=("Reputation Merchant", 1, 10, 0))
+            w.quests[30990]["repete"] = True
+            w.add_grupo(6, 8990, "Snow Wolf", 1, 60, 0, raio=8)
+            npc = w.npcs[0]
+            cfg = {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"} if modo == "follow" else None
+            lider = w.add_char("Lider", x=8, y=2, campos=CAMPOS)
+            membros = [w.add_char(n, x=4, y=-2 * k, campos=CAMPOS, cfg=dict(cfg) if cfg else None) for k, n in enumerate(["M1", "M2"])]
+            w.formar_time("Lider", ["Lider", "M1", "M2"])
+            membros[1].feitas.add(30990)                   # M2 ja fez a quest de reputacao antes
+            for c in [lider] + membros:
+                c.carregar()
+                c.lua("WBOT_QROTA = {}; WBOT_QREPETE = {}")   # como no oficial: reputacao fora da rota
+                c.lua("WBOT_QDADOR = {}; WBOT_QDADOR[30990] = {%d, 'Reputation Merchant', 1, 10, 0, 1}" % npc["tipo"])
+            if modo == "quest":
+                lider.dar_quest(30990)
+                lider.lua("WBOT_QLigarDesligar(true)")
+                sim.rodar(w, 10)
+                for m in membros:
+                    m.lua("WBOT_QLigarDesligar(true)")
+            else:
+                for m in membros:
+                    m.lua("WBOT_LigarDesligar()")
+                sim.rodar(w, 3)
+                lider.dar_quest(30990, marcar=False)
+            sim.rodar(w, 60)
+            for m in membros:
+                pegou = any(q == 30990 for _, q in m.aceitas)
+                r.checa(pegou, "%s: %s pegou a quest de reputacao (aceitas %s)" % (modo, m.nome, m.aceitas))
+            checa_erros(r, [lider] + membros)
+        finally:
+            w.fechar()
+    return r
+
+
+def correio_caixa_wbot():
+    """v2.112 (pedido do usuario: a janela de Mail do jogo fecha longe do Post Officer; "clonar a caixa e enviar por
+    ela ali mesmo"): a caixa "Send mail from here" (aba Loot > Warehouse) chama uiMailSendMail direto, sem a janela.
+    Servidor que aceita (Nimbus): manda dali; bolsa cheia com o armazem cheio tambem manda dali, sem andar ate o Post
+    Officer. Servidor que nao responde: a caixa avisa e a bolsa cheia volta ao Post Officer."""
+    r = Relatorio("Correio pela caixa do WBOT (daqui ou pelo Post Officer)")
+    for modo in ("direto", "sem resposta", "oficial"):
+        direto = modo == "direto"
+        w = sim.Mundo(113)
+        try:
+            w.add_item(202, "Blue ID", 100)
+            w.add_item(203, "Junk", 100, vende=False)
+            w.add_item(299, "Other", 100)
+            post = w.add_npc(9502, "Post Officer", 1, -150, 0)
+            post["func"] = ["mail"]
+            arm = w.add_npc(9501, "Warehouse Man", 1, 10, 0)
+            arm["func"] = ["bank"]
+            w.mail_direto = direto
+            w.mail_recusa = modo == "oficial"
+            nome = modo
+            # 1) caixa do WBOT, bot parado
+            c = w.add_char("Box", campos=CAMPOS, cfg={"WBotCorreio": "Alt"})
+            c.carregar()
+            c.lua(w.lua_bolsa_dados())
+            if modo != "oficial":
+                c.lua("WBOT.mailPrecisaNpc = false")      # como no Nimbus: tenta daqui primeiro
+            oid = c.dar_item(202)
+            c.lua("WBOT.mailItem = {oid = %d, cid = 202}; WBOT_MailEnviarClique()" % oid)
+            sim.rodar(w, 12 if direto else 120)
+            st = c.L.eval("WBOT.mailSt")
+            cartas = [x for x in w.cartas if x[1] == "Box"]
+            r.checa(len(cartas) == 1 and cartas[0][2] == "Alt" and cartas[0][4] == 202,
+                    "%s: caixa mandou o item para Alt (%s)" % (nome, cartas))
+            r.checa("Sent to Alt" in str(st), "%s: caixa diz enviado (%s)" % (nome, st))
+            perto = abs(c.x - post["x"]) <= 10
+            if direto:
+                r.checa(not perto, "%s: mandou dali, sem ir ao Post Officer (x %.0f)" % (nome, c.x))
+            else:
+                r.checa(perto, "%s: foi ao Post Officer e mandou pela janela (x %.0f)" % (nome, c.x))
+                # 2o envio: ja sabe que precisa do Post Officer (do lado dele: abre e manda)
+                oid2 = c.dar_item(202)
+                c.lua("WBOT.mailItem = {oid = %d, cid = 202}; WBOT_MailEnviarClique()" % oid2)
+                sim.rodar(w, 30)
+                cartas = [x for x in w.cartas if x[1] == "Box"]
+                r.checa(len(cartas) == 2, "%s: 2o envio pelo Post Officer (%s, %s)" % (nome, cartas, c.L.eval("WBOT.mailSt")))
+            checa_erros(r, [c])
+            # 2) bolsa cheia, armazem cheio: correio
+            g = w.add_char("Bag", x=0, y=0, campos=CAMPOS, cfg={"WBotBanco": "1:202", "WBotCorreio": "Alt"})
+            g.carregar()
+            g.lua(w.lua_bolsa_dados())
+            if modo != "oficial":
+                g.lua("WBOT.mailPrecisaNpc = false")
+            for i in range(1, 6):
+                for j in range(1, 6):
+                    g.banco[(i, j)] = {"oid": 900 + i * 10 + j, "cid": 299, "n": 1, "cor": 0}
+            g.banco_dim = (5, 5)
+            g.dar_item(202)
+            g.dar_item(202)
+            while True:
+                try:
+                    g.dar_item(203)
+                except ValueError:
+                    break
+            g.lua("WBOT_LigarDesligar()")
+            sim.rodar(w, 260)
+            cartas = [x for x in w.cartas if x[1] == "Bag"]
+            r.checa(len(cartas) == 2 and all(x[2] == "Alt" and x[4] == 202 for x in cartas),
+                    "%s: bolsa cheia mandou 2 Blue ID para Alt (%s)" % (nome, cartas))
+            longe = abs(g.x - post["x"]) > 60
+            if direto:
+                r.checa(longe, "%s: nao foi ao Post Officer (x %.0f)" % (nome, g.x))
+            else:
+                r.checa(not longe or g.L.eval("WBOT.bolsa == nil"), "%s: foi ao Post Officer e mandou" % nome)
+            checa_erros(r, [g])
+        finally:
+            w.fechar()
+    return r
+
+
+def bolsa_teste_mail():
+    """v2.111 (log do AKG07: o -wbotmail foi feito a 3 do Post Officer e a v2.110 dizia "OPENED away" so porque o
+    servidor respondeu; a janela tinha fechado): o teste diz a distancia ate o Post Officer, avisa quando esta perto e
+    so da OK se a janela continuar aberta; senao diz se o servidor nao respondeu ou se o client fechou a janela."""
+    r = Relatorio("-wbotmail: distancia e janela que fica aberta")
+    casos = [("sem resposta", 60, False, False, "did not answer"),
+             ("client fecha", 60, True, True, "client closed"),
+             ("fica aberta", 60, True, False, "stayed open"),
+             ("perto", 3, True, False, "next to the Post Officer")]
+    for nome, x, longe, fecha, espera in casos:
+        w = sim.Mundo(112)
+        try:
+            post = w.add_npc(9502, "Post Officer", 1, 0, 0)
+            post["func"] = ["mail"]
+            w.mail_longe, w.mail_fecha_longe = longe, fecha
+            c = w.add_char("Teste", x=x, y=0, campos=CAMPOS)
+            c.carregar()
+            c.lua(w.lua_bolsa_dados())
+            c.lua("SIM_MSGS = {}; uiClientMsg = function(t) table.insert(SIM_MSGS, t) end")
+            c.lua("WBOT_Comando('-wbotmail')")
+            sim.rodar(w, 10)
+            msgs = list(c.L.eval("SIM_MSGS").values())
+            r.checa(any(espera in str(m) for m in msgs), "%s: '%s' (%s)" % (nome, espera, msgs[-1] if msgs else None))
+            if nome != "perto":
+                r.checa(any("60 from Post Officer" in str(m) for m in msgs), "%s: mostra a distancia ate o Post Officer" % nome)
+            checa_erros(r, [c])
+        finally:
+            w.fechar()
+    return r
+
+
+def bolsa_cheia_vende():
+    """v2.110 (pedido do usuario; o AKG nao entregou a quest 86 com a bolsa cheia): bolsa cheia = vai ao NPC com
+    "Sell Item" e vende so o que esta marcado na tabela Auto sell (aba Loot), em mais de uma venda se o carrinho
+    encher; depois volta ao ponto de caca."""
+    r = Relatorio("Bolsa cheia: vende os marcados")
+    w = sim.Mundo(110)
+    try:
+        w.add_item(101, "White Robe", 3)
+        w.add_item(102, "Healing Potion", 20, contavel=True, mx=200, vende=False)
+        loja = w.add_npc(9500, "Grocer", 1, 60, 0)
+        loja["func"] = ["shop"]
+        w.carrinho_max = 4
+        c = w.add_char("Vendedor", campos=CAMPOS, cfg={"WBotVendeK": "3:0"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        for _ in range(6):
+            c.dar_item(101, cor=0)
+        c.dar_item(101, cor=2)
+        c.dar_item(101, cor=2)
+        c.dar_item(102, n=5)
+        c.dar_item(102, n=5)
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 150)
+        brancos = [v for v in c.vendidos if v[2] == 0]
+        r.checa(len(c.vendidos) == 6 and len(brancos) == 6, "vendeu os 6 brancos marcados (%d vendidos)" % len(c.vendidos))
+        sobra = sorted((v["cid"], v["cor"]) for v in c.bolsa.values())
+        r.checa(sobra == [(101, 2), (101, 2), (102, 0), (102, 0)], "ficaram os azuis e as pocoes (%s)" % sobra)
+        r.checa(c.L.eval("WBOT.bolsa == nil"), "terminou a etapa da bolsa")
+        d = math.hypot(c.x, c.y)
+        r.checa(d <= 15, "voltou ao ponto de caca (%.0f <= 15)" % d)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def bolsa_cheia_armazem_correio():
+    """v2.110: itens da grade "Warehouse items": empilhavel vai para cima do igual ja guardado; o resto num espaco
+    vazio; com o armazem cheio vai por correio ao personagem do "Mail to" (Subject = quem manda, 1 item por carta)."""
+    r = Relatorio("Bolsa cheia: armazem (empilha / espaco vazio) e correio")
+    w = sim.Mundo(111)
+    try:
+        w.add_item(201, "Jackstraw", 100, contavel=True, mx=20)
+        w.add_item(202, "Blue ID", 100)
+        w.add_item(203, "Junk", 100, vende=False)
+        w.add_item(299, "Other", 100)
+        arm = w.add_npc(9501, "Warehouse Man", 1, 40, 0)
+        arm["func"] = ["bank"]
+        post = w.add_npc(9502, "Post Officer", 1, -40, 0)
+        post["func"] = ["mail"]
+        c = w.add_char("Guarda", campos=CAMPOS, cfg={"WBotBanco": "1:201,2:202", "WBotCorreio": "Alt"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        c.banco[(1, 1)] = {"oid": 1, "cid": 201, "n": 5, "cor": 0}
+        for k in ((1, 2), (1, 3), (2, 1), (2, 2)):
+            c.banco[k] = {"oid": 2 + k[0] * 10 + k[1], "cid": 299, "n": 1, "cor": 0}
+        c.dar_item(201, n=3)
+        for _ in range(3):
+            c.dar_item(202)
+        for _ in range(6):
+            c.dar_item(203)
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 200)
+        r.checa(c.banco[(1, 1)]["n"] == 8, "Jackstraw empilhado sobre o guardado (%d, esperado 8)" % c.banco[(1, 1)]["n"])
+        v = c.banco.get((2, 3))
+        r.checa(v is not None and v["cid"] == 202, "um Blue ID no espaco vazio (%s)" % (v and v["cid"]))
+        cartas = [x for x in w.cartas if x[1] == "Guarda"]
+        r.checa(len(cartas) == 2 and all(x[2] == "Alt" and x[3] == "Guarda" and x[4] == 202 for x in cartas),
+                "2 Blue ID por correio para Alt, Subject = Guarda (%s)" % cartas)
+        r.checa(c.dinheiro == 3000, "postagem de 1000 por carta (dinheiro %d)" % c.dinheiro)
+        sobra = sorted(v["cid"] for v in c.bolsa.values())
+        r.checa(sobra == [203] * 6, "na bolsa ficou so o que nao estava na grade (%s)" % sobra)
+        r.checa(c.L.eval("WBOT.bolsa == nil"), "terminou a etapa da bolsa")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def akg_entrega_travada_e_desequipar():
+    """v2.109 (logs do AKG e do AKG04): (1) o lider ficou 5h30 em "Click Coward Aborigine to deliver" com a quest 86
+    pronta (o dialogo nunca trouxe o link de entrega) e o time inteiro esperando; agora em 120 s a quest fica de lado
+    e o bot segue para a outra marcada; (2) o AKG04 ficou 50 min em "Away: unequipping to enhance" a cada 2 s (a arma
+    nao saia do corpo); agora desiste depois de 3 pedidos."""
+    r = Relatorio("AKG: entrega que nao sai e arma que nao desequipa")
+    w = sim.Mundo(109)
+    try:
+        w.add_quest_matar(30986, "Wolf Tail Sim", 8986, "Timber Wild Wolf", 1, 10, 0, 3, npc_entrega=("Coward", 1, 10, 0))
+        w.npcs[0]["sem_fim"] = True
+        w.add_quest_matar(30987, "Outra Sim", 8987, "Grey Wolf", 1, 120, 0, 2)
+        c = w.add_char("Lider", x=8, y=0, campos=CAMPOS)
+        c.carregar()
+        c.dar_quest(30986, feito=3)
+        c.dar_quest(30987, feito=0)
+        c.lua("WBOT_QLigarDesligar(true)")
+        sim.rodar(w, 200)
+        pul = c.L.eval("WBOT.qPular[30986] ~= nil")
+        r.checa(pul is True, "quest sem entrega posta de lado em ate 200 s (%s)" % pul)
+        qa = c.L.eval("WBOT.qAtual")
+        r.checa(qa == 30987, "seguiu para a outra quest (qAtual %s)" % qa)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    w = sim.Mundo(110)
+    try:
+        c = w.add_char("Enc", campos=CAMPOS)
+        c.carregar()
+        c.lua("WBOT_SetCfg('WBotEnc', '1'); WBOT_SetCfg('WBotEncCheia', '1'); WBOT_SetCfg('WBotEncOid', '77'); WBOT_SetCfg('WBotEncCls', '550')")
+        c.lua("""local o = uiGetMyInfo; uiGetMyInfo = function(k) if k == 'Np' then return 10, 10 end; return o(k) end
+            EV_EQUIP_PART_MAINTRUMP = 30; SIM_TIROU = 0
+            uiItemGetCurEquipItemByPart = function(p) if p == 30 then return 77, 550 end; return 0 end
+            uiItemUnequip = function(p) SIM_TIROU = SIM_TIROU + 1 end""")
+        sim.rodar(w, 400)
+        n = int(c.L.eval("SIM_TIROU"))
+        r.checa(n <= 6, "desequipar pedido poucas vezes em 400 s (%d)" % n)
+        r.checa(c.L.eval("WBOT_EncantandoEu()") is False, "nao fica 'encantando' (guarda do time nao e chamada)")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_loot_e_entrega():
+    """v2.104 (logs do AKG e dos seguidores AKG04/06/07/09): no Follow (1) o seguidor abria o corpo ("Opening body") e no
+    tick seguinte o Follow ("next to AKG") passava na frente e o item da quest ficava no chao; (2) na entrega o seguidor
+    falava com a Talisman Fairy, clicava no TryFinish e nunca concluia: o dialogo do NPC ficava aberto (o modo Quest o
+    esconde 0,3 s depois do clique) e a janela de concluir nao abria."""
+    r = Relatorio("Follow: cata o corpo e entrega a quest (AKG)")
+    # (1) loot
+    w = sim.Mundo(97)
+    try:
+        guia = w.add_char("Guia", x=3, y=0, campos=CAMPOS)
+        seg = w.add_char("Seguidor", x=0, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotLoot": "1"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        guia.carregar()
+        seg.carregar()
+        seg.lua("""
+EV_NPC_BODY_DROP_TYPE_GOLD = 1
+SIM_ALVO = nil
+local tinfo = uiUserGetTargetInfo
+function uiUserGetTargetInfo() if SIM_ALVO == nil then return tinfo() end return SIM_ALVO[1], 'Little Wild Boar', 0, 0, 5, 0, 0, '', SIM_ALVO[2] end
+SIM_V = {}; SIM_PEGOU = {}
+local f = uiSendTestEvent
+function uiSendTestEvent(e) if string.find(e, '^WBOTV') then table.insert(SIM_V, e) else f(e) end end
+function uiLootBody_GetViewItemInfo(id) if table.getn(SIM_V) == 0 then return 0 end
+  return 2, {{Id = 1, Type = 1}, {Id = 2, Type = 2}} end
+function uiLootBody_GetBodyItemInfo(id, d) return 'ic_k', 'Wild Boar Knuckle' end
+function uiLootBody_LootOne(id, d) table.insert(SIM_PEGOU, d) end
+WBOT_LootCarregar()
+WBOT_LigarDesligar()
+""")
+        sim.rodar(w, 3)
+        seg.lua("SIM_ALVO = {777, 100}")        # o seguidor ajuda a matar o javali
+        sim.rodar(w, 1)
+        seg.lua("SIM_ALVO[2] = 0")              # morreu; o lider ja nao esta em batalha
+        sim.rodar(w, 5)
+        v = seg.L.eval("table.concat(SIM_V, ',')")
+        pe = seg.L.eval("table.concat(SIM_PEGOU, ',')")
+        r.checa(v == "WBOTV777", "abriu o corpo (%s)" % v)
+        r.checa(pe == "1,2", "pegou o ouro e o Wild Boar Knuckle (%s)" % pe)
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    # (2) entrega com o dialogo do NPC segurando a janela de concluir
+    w = sim.Mundo(96)
+    w.dialogo_bloqueia_fim = True
+    try:
+        w.add_quest_matar(30962, "Birth Gift Sim", 8962, "Little Wild Boar", 1, 80, 0, 3, npc_entrega=("Fairy", 1, 10, 0))
+        npc = w.npcs[0]
+        guia = w.add_char("Guia", x=8, y=2, campos=CAMPOS)
+        seg = w.add_char("Seguidor", x=6, y=-2, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_QROTA = {}; WBOT_QROTA[30962] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 80, 0, 3}}" % (npc["tipo"], npc["tipo"]))
+            c.lua("WBOT_QROTA_NPC = {}; WBOT_QROTA_NPC[%d] = {'Fairy', 1, 10, 0}" % npc["tipo"])
+        guia.dar_quest(30962, feito=3, marcar=False)
+        seg.dar_quest(30962, feito=3, marcar=False)
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        del guia.quests[30962]                  # o seguido entrega
+        guia.feitas.add(30962)
+        sim.rodar(w, 40)
+        ent = {q: t for t, q in seg.entregues}
+        r.checa(30962 in ent, "seguidor entregou a quest (%s)" % seg.entregues)
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_entrega_no_clique():
+    """v2.114 (usuario: "demorando muito pros membros que seguem entregarem a quest"; log: o AKG clicou o TryFinish as
+    22:29:16 e os membros so entregaram as 22:29:55, quando a quest saiu da lista dele): o clique do seguido no link de
+    entrega ja conta; quem segue entrega junto."""
+    r = Relatorio("Follow: entrega quando o seguido clica para entregar")
+    w = sim.Mundo(214)
+    try:
+        w.add_quest_matar(30963, "Follow Quest", 8963, "Grey Wolf", 1, 80, 0, 3, npc_entrega=("Elder", 1, 10, 0))
+        npc = w.npcs[0]
+        guia = w.add_char("Guia", x=8, y=2, campos=CAMPOS)
+        cfg = {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"}
+        seg = w.add_char("Seguidor", x=6, y=-2, campos=CAMPOS, cfg=cfg)
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_QROTA = {}; WBOT_QROTA[30963] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 80, 0, 3}}" % (npc["tipo"], npc["tipo"]))
+            c.lua("WBOT_QROTA_NPC = {}; WBOT_QROTA_NPC[%d] = {'Elder', 1, 10, 0}" % npc["tipo"])
+            c.dar_quest(30963, marcar=False)
+            c.quests[30963]["feito"] = 3
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        r.checa(30963 not in seg.feitas, "nao entregou antes do clique dele (%s)" % seg.entregues)
+        t0 = w.t
+        guia.lua("WBOT_LinkGuardar('task:TryFinish?id=30963&npc=%d')" % npc["id"])   # o seguido clica (jogando na mao)
+        sim.rodar(w, 20)
+        ent = {q: t for t, q in seg.entregues}
+        r.checa(30963 in ent and ent[30963] - t0 < 15,
+                "entregou logo depois do clique dele, com a quest ainda na lista dele (t=%s, clique t=%.1f)" % (ent.get(30963), t0))
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
 def follow_mesmas_quests():
     """v2.94 (pedido do usuario): no Follow, com "Take leader's quests, deliver when he delivers", quem segue pega no
     NPC a mesma quest que o seguido pegou e so entrega depois que ele entregar. Sem a caixa nao pega nada."""
@@ -1059,7 +1561,7 @@ def janela_abas_e_caves():
             vis = c.L.eval("(function() local t = {} for _, pg in ipairs(WBOT_PAGINAS) do "
                            "if SIM_WIDGET(pg[2])._visivel then table.insert(t, pg[1]) end end return table.concat(t, ',') end)()")
             r.checa(vis == chave, "aba %s: so a pagina dela visivel (%s)" % (chave, vis))
-        r.checa(c.L.eval("WBOT_GetCfg('WBotPagina')") == "best", "ultima aba salva (WBotPagina)")
+        r.checa(c.L.eval("WBOT_GetCfg('WBotPagina')") == paginas.split(",")[-1], "ultima aba salva (WBotPagina)")
         # v2.50: botao Camera: manda ligar/desligar explicito e sobrevive ao -wbotr; no Nimbus so avisa
         c.lua("SIM_W = {}; local f = uiSendTestEvent; function uiSendTestEvent(e) if string.find(e, '^WBOTW') then "
               "table.insert(SIM_W, e) else f(e) end end")
@@ -1921,6 +2423,42 @@ def bestiario():
         w.fechar()
     return r
 
+def save_importar():
+    """v2.103 (pedido do usuario): aba Save: salva a configuracao com um nome num arquivo comum do PC, a lista aparece
+    na hora nas janelas dos outros personagens (sem -wbotr) e o botao Import de cada save copia para este personagem
+    (o que e do personagem, como as quests marcadas, nao vai)."""
+    r = Relatorio("Save: salvar e importar de outro personagem")
+    w = sim.Mundo(1)
+    try:
+        a = w.add_char("SvA", campos=CAMPOS)
+        b = w.add_char("SvB", campos=CAMPOS)
+        a.carregar(); b.carregar()
+        b.lua("WBOT_Alternar(); WBOT_Pagina('save')")
+        r.checa(b.L.eval("SIM_WIDGET('wbSave')._visivel") is True, "aba Save abre a pagina")
+        b.lua("WBOT_SaveTick(10)")
+        a.lua("WBOT_SetCfg('WBotSkills', '4567'); WBOT_SetCfg('WBotRaio', '77'); WBOT_SetCfg('WBotBloq', '1:111');"
+              "WBOT_SetCfg('WBotQSel', '11'); WBOT_SetCfg('WBotLoot', '1')")
+        a.lua("WBOT_Alternar(); WBOT_Pagina('save'); WBOT_Filho('ebSvNome'):SetText('farm wolf'); WBOT_SaveSalvar()")
+        b.lua("WBOT_SaveTick(13)")
+        t1 = str(b.L.eval("WBOT_Filho('lbSv1'):getText()"))
+        r.checa("farm wolf" in t1 and "SvA" in t1, "lista do outro personagem atualiza sozinha (%s)" % t1)
+        b.lua("WBOT_SetCfg('WBotQSel', '99'); WBOT_SaveImportar(1)")
+        r.checa(b.L.eval("WBOT_GetCfg('WBotSkills')") == "4567" and b.L.eval("WBOT_GetCfg('WBotRaio')") == "77",
+                "importou as opcoes")
+        r.checa(str(b.L.eval("WBOT_Filho('ebSkills'):getText()")) == "4567", "janela mostra na hora (sem -wbotr)")
+        r.checa(b.L.eval("WBOT_GetCfg('WBotQSel')") == "99", "quests marcadas do personagem nao vem")
+        r.checa(b.L.eval("WBOT_Filho('cbLoot'):getChecked()") is True and b.L.eval("WBOT_BLOQ[1]") == 111,
+                "caixas e grade atualizadas")
+        a.lua("WBOT_Filho('ebRaio'):SetText('55'); WBOT_Filho('ebSvNome'):SetText('farm wolf'); WBOT_SaveSalvar()")
+        b.lua("WBOT_SaveTick(16)")
+        r.checa(int(b.L.eval("table.getn(WBOT_SaveLista())")) == 1, "mesmo nome substitui o save")
+        b.lua("WBOT_SaveImportar(1)")
+        r.checa(b.L.eval("WBOT_GetCfg('WBotRaio')") == "55", "importa a versao nova")
+        checa_erros(r, [a, b])
+    finally:
+        w.fechar()
+    return r
+
 def bestiario_por_char():
     """v2.101 (print do usuario: char nv1 recem criado vendo 275 mortes dos outros; "deixe esse global, e individual"):
     o arquivo comum continua somando todos; cada char grava tambem o seu e o botao troca All chars / This char."""
@@ -2624,5 +3162,5 @@ def quest_darkness_valley_ignorada():
         w.fechar()
     return r
 
-TODOS = [bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+TODOS = [follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_cheia_armazem_correio, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

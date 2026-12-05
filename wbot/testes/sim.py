@@ -72,6 +72,19 @@ class Mundo:
         self.estacoes = {}         # v2.87: estacoes de teleporte {id: npc}
         self.linhas = []           # v2.87: (de, para)
         self.teleportes = []       # v2.87: (t, nome, de, para)
+        # v2.104: como no oficial (log do AKG04): o TryFinish so abre a janela de concluir depois que o dialogo do NPC
+        # fecha; falar com o NPC de novo antes disso cancela o pedido
+        self.dialogo_bloqueia_fim = False
+        self.mapas_sem_caminho = set()   # v2.108: (de, para) sem auto path entre mapas
+        # v2.110: bolsa cheia (vender / armazem / correio)
+        self.itens = {}              # cid -> {"tipo", "nome", "contavel", "max", "vende", "banco"}
+        self.carrinho_max = 12       # itens por venda (o Sell fecha a janela)
+        self.cartas = []             # (t, de, para, titulo, cid, quantidade)
+        self.mail_longe = False      # opcao A: a janela de correio abre longe do Post Officer
+        self.mail_fecha_longe = False  # v2.111: o client fecha na hora a janela aberta sem NPC (conferencia de distancia)
+        self.mail_recusa = False     # v2.113: oficial: sem a janela do Post Officer o envio volta recusado (result 0)
+        self.mail_direto = False     # v2.112: o servidor aceita uiMailSendMail sem a janela/NPC (Nimbus: sim)
+        self.cartas_diretas = 0
         self.cliques_centro = 0
         self.alcance_pacote = 3.0     # v2.12: distancia em que o pacote do clique (WBOTI) pega o objeto
         self.alcance_centro = 1.5
@@ -172,6 +185,20 @@ class Mundo:
 
     def add_linha(self, de, para):
         self.linhas.append((de, para))
+
+    def add_item(self, cid, nome, tipo, contavel=False, mx=1, vende=True, banco=True):
+        """v2.110: classe de item (item.csv): m_Type, empilhavel, pilha maxima, vendavel, pode ir ao armazem"""
+        self.itens[cid] = {"tipo": tipo, "nome": nome, "contavel": contavel, "max": mx, "vende": vende, "banco": banco}
+
+    def lua_bolsa_dados(self):
+        """tabelas WBOT_VENDE_O / WBOT_SEMBANCO_O / WBOT_NPC_FUNC_O do teste (no lugar das reais)"""
+        v = ",".join("[%d]=1" % c for c, i in self.itens.items() if i["vende"])
+        s = ",".join("[%d]=1" % c for c, i in self.itens.items() if not i["banco"])
+        n = ",".join("{%d, '%s', %d, %d, %d, '%s'}" % (x["tipo"], x["nome"], x["cena"], x["x"], x["y"], f)
+                     for x in self.npcs for f in x.get("func", []))
+        return ("WBOT_VENDE_O = {%s}; WBOT_SEMBANCO_O = {%s}; WBOT_NPC_FUNC_O = {%s}; "
+                "WBOT_VENDE_N, WBOT_SEMBANCO_N, WBOT_NPC_FUNC_N = WBOT_VENDE_O, WBOT_SEMBANCO_O, WBOT_NPC_FUNC_O; "
+                "SIM_LIGAR_BOLSA()" % (v, s, n))
 
     def lua_estacoes(self):
         """tabelas WBOT_ESTACOES / WBOT_LINHAS do teste (no lugar das reais)"""
@@ -310,10 +337,19 @@ class Personagem:
         self.eventos = []          # eventos do jogo para o proximo tick
         self.dialogo = None
         self.aceitar_pendente = None
+        self.fim_pendente = None
         self.replanejar_ate = 0.0
         self.pedidos_andar = []
         self.usos = []             # v2.33: (t, classe do item) apertados pelo atalho
         self.usando = None         # v2.36: (classe, inicio, x, y) do item em uso
+        self.bolsa = {}            # v2.110: (bolsa, linha, coluna) -> {"oid", "cid", "n", "cor"}
+        self.bolsa_dim = (2, 5)
+        self.banco = {}            # (linha, coluna) 1-based -> {"oid", "cid", "n", "cor"}
+        self.banco_dim = (2, 3)
+        self.dinheiro = 5000
+        self.janela = None         # ("venda"|"banco"|"correio", npc)
+        self.carrinho = []
+        self.vendidos = []         # (t, cid, cor)
         cfg = dict(cfg)
         cfg.setdefault("WBotLoot", "0")
         with open(os.path.join(mundo.dir, "wbot_%s.cfg" % self._limpo()), "w", encoding="latin-1") as f:
@@ -330,6 +366,8 @@ class Personagem:
             return
         cena, dx, dy = self.destino
         if cena != self.cena:
+            if (self.cena, cena) in self.mundo.mapas_sem_caminho:
+                return                                   # v2.108: "Failed to auto-path" (outro continente)
             self.cena, self.x, self.y = cena, dx, dy      # troca de mapa: chega direto
             self.destino = None
             return
@@ -425,6 +463,8 @@ class Personagem:
                 return tab([EFEITO_MONTARIA] if L_ref.montado else [])
             if k == "ObjectId":
                 return L_ref.id
+            if k == "Money":
+                return (L_ref.dinheiro, 0)
             if k in ("Exp", "Level"):
                 return L_ref.nivel
             if k == "Authority":
@@ -723,10 +763,20 @@ class Personagem:
             for qid in n["quests"]:
                 q = L_ref.quests.get(qid)
                 if q and q["feito"] >= q["qtd"]:
+                    if n.get("sem_fim"):                   # v2.109: NPC que nao oferece a entrega (Coward Aborigine 86)
+                        itens.append('<Item text="Bye" hlink="String:NpcDialog:bye"/>')
+                        continue
                     itens.append('<Item text="%s" hlink="String:task:TryFinish?id=%d&amp;npc=%d"/>' % (q["nome"], qid, n["id"]))
-                elif q is None and qid not in L_ref.feitas and mundo.quests[qid].get("pre", 0) in (L_ref.feitas | {0}):
+                elif q is None and (qid not in L_ref.feitas or mundo.quests[qid].get("repete")) and mundo.quests[qid].get("pre", 0) in (L_ref.feitas | {0}):
                     itens.append('<Item text="%s" hlink="String:task:TryAccept?id=%d&amp;npc=%d"/>'
                                  % (mundo.quests[qid]["nome"], qid, n["id"]))
+            for f in n.get("func", []):                    # v2.110: loja / armazem / correio
+                if f == "shop":
+                    itens.append('<Item text="Sell Item" hlink="String:npc_shop:sale?owner_table_id=%d&amp;owner_object_id=%d"/>' % (n["tipo"], n["id"]))
+                elif f == "bank":
+                    itens.append('<Item text="Warehouse" hlink="String:bank:show"/>')
+                elif f == "mail":
+                    itens.append('<Item text="Mail" hlink="String:mail:NA?NA=0"/>')
             if n.get("saida"):                            # v2.97: NPC de saida da cave (RequestLeaveEctype)
                 itens.append('<Item text="Leave" hlink="String:RequestLeaveEctype:Cave?id=%d"/>' % n["cena"])
             if n.get("estacao"):                          # v2.87: links das linhas de teleporte
@@ -735,11 +785,40 @@ class Personagem:
                         itens.append('<Item text="To St%d" hlink="String:traffic:Station?from=%d&amp;to=%d"/>' % (para, de, para))
             texto = "<Line>" + "".join(itens) + "</Line>"
             L_ref.dialogo = n
+            L_ref.fim_pendente = None                     # v2.104: falar de novo cancela o TryFinish pendente
+            L_ref.L.execute("SIM_WIDGET('frmDialogerEx')._visivel = true")
             L_ref.eventos.append(("event_interactive_with_npc", [n["id"], texto]))
         a.falar = falar
 
+        def npc_func_perto(func):
+            for n in mundo.npcs:
+                if func in n.get("func", []) and n["cena"] == L_ref.cena and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 8:
+                    return n
+            return None
+
         def post(link):
             link = str(link or "")
+            if link.startswith("npc_shop:sale"):            # v2.110
+                n = npc_func_perto("shop")
+                if n:
+                    L_ref.janela, L_ref.carrinho = ("venda", n), []
+                    L_ref.L.execute("local f = SIM_WIDGET('frmSaleShopEx'); f._visivel = true; f._dados = {NpcObjectId = %d}" % n["id"])
+                    L_ref.eventos.append(("event_open_sale_shop", [n["tipo"], n["id"]]))
+                return
+            if link.startswith("bank:show"):
+                n = npc_func_perto("bank")
+                if n:
+                    L_ref.janela = ("banco", n)
+                    L_ref.L.execute("SIM_WIDGET('frmWarehouseEx')._visivel = true; UI_Bank_Npc_Object_Id = %d" % n["id"])
+                    L_ref.eventos.append(("CEV_BANK_RECV_DATA", [n["id"]]))
+                return
+            if link.startswith("mail:"):
+                n = npc_func_perto("mail")
+                if n or mundo.mail_longe:
+                    L_ref.janela = ("correio", n)
+                    L_ref.L.execute("SIM_WIDGET('frmMailEx')._visivel = true; SIM_WIDGET('frmSendMail')._visivel = false")
+                    L_ref.eventos.append(("EVENT_ViewMail", [0]))
+                return
             m = re.search(r"traffic:Station\?from=(\d+)&(?:amp;)?to=(\d+)", link)
             if m:                                       # v2.87: teleporte pela estacao (perto do NPC da estacao de saida)
                 de, para = int(m.group(1)), int(m.group(2))
@@ -760,6 +839,9 @@ class Personagem:
                 return
             m = re.search(r"task:TryFinish\?id=(\d+)", link)
             if m:
+                if mundo.dialogo_bloqueia_fim:
+                    L_ref.fim_pendente = int(m.group(1))
+                    return
                 L_ref.eventos.append(("event_show_task_dialog", ["EV_TASK_DLG_TRYFINISH", int(m.group(1))]))
                 return
             m = re.search(r"task:TryAccept\?id=(\d+)", link)
@@ -782,7 +864,7 @@ class Personagem:
 
         def aceitar(qid=None):
             qid = int(qid or L_ref.aceitar_pendente or 0)
-            if qid and qid in mundo.quests and qid not in L_ref.quests and qid not in L_ref.feitas:
+            if qid and qid in mundo.quests and qid not in L_ref.quests and (qid not in L_ref.feitas or mundo.quests[qid].get("repete")):   # v2.113: reputacao se pega de novo
                 q = dict(mundo.quests[qid])
                 q["feito"] = 0
                 L_ref.quests[qid] = q
@@ -791,11 +873,123 @@ class Personagem:
             L_ref.aceitar_pendente = None
             L_ref.L.execute("SIM_WIDGET('frmTaskEx')._visivel = false")
         a.aceitar = aceitar
+
+        # ----- v2.110: bolsa, venda, armazem, correio -----
+        def bolsa_dim(b):
+            return (L_ref.bolsa_dim[0], L_ref.bolsa_dim[1], 0, False, False) if int(b) == 0 else None
+        a.bolsa_dim = bolsa_dim
+
+        def bolsa_item(b, l, c):
+            v = L_ref.bolsa.get((int(b), int(l), int(c)))
+            return (v["oid"], v["cid"]) if v else None
+        a.bolsa_item = bolsa_item
+
+        def item_info(oid):
+            _, v = L_ref.item_por_oid(oid)
+            return tab({"Count": v["n"], "Color": v["cor"], "TableId": v["cid"]}) if v else None
+        a.item_info = item_info
+
+        def classe(cid):
+            i = mundo.itens.get(int(cid or 0))
+            if i is None:
+                return tab({"Name": "Item %s" % cid, "Type": 50})
+            return tab({"Name": i["nome"], "Type": i["tipo"], "IsCountable": i["contavel"], "MaxCount": i["max"]})
+        a.classe = classe
+
+        def pode_vender():
+            if not L_ref.janela or L_ref.janela[0] != "venda":
+                return tab([])
+            return tab([tab({"ObjectId": v["oid"]}) for v in L_ref.bolsa.values()
+                        if mundo.itens.get(v["cid"], {}).get("vende")])
+        a.pode_vender = pode_vender
+        a.carrinho = lambda: tab(list(L_ref.carrinho))
+
+        def por_venda(oid):
+            if not L_ref.janela or L_ref.janela[0] != "venda" or len(L_ref.carrinho) >= mundo.carrinho_max:
+                return False
+            _, v = L_ref.item_por_oid(oid)
+            if v is None or not mundo.itens.get(v["cid"], {}).get("vende") or oid in L_ref.carrinho:
+                return False
+            L_ref.carrinho.append(oid)
+            return True
+        a.por_venda = por_venda
+
+        def vender(npc):
+            if not L_ref.janela or L_ref.janela[0] != "venda":
+                return False
+            for oid in L_ref.carrinho:
+                k, v = L_ref.item_por_oid(oid)
+                if k:
+                    L_ref.vendidos.append((round(mundo.t, 1), v["cid"], v["cor"]))
+                    L_ref.dinheiro += 10
+                    del L_ref.bolsa[k]
+            L_ref.fechar_janela()                       # o botao Sell fecha a janela
+            return True
+        a.vender = vender
+
+        a.banco_dim = lambda: L_ref.banco_dim
+
+        def banco_item(i, j):
+            v = L_ref.banco.get((int(i), int(j)))
+            return ("icone", v["n"] if mundo.itens[v["cid"]]["contavel"] else -1, v["oid"], v["cid"]) if v else None
+        a.banco_item = banco_item
+
+        def guardar(oid, i, j, npc):
+            if not L_ref.janela or L_ref.janela[0] != "banco" or int(npc or 0) != L_ref.janela[1]["id"]:
+                return
+            k, v = L_ref.item_por_oid(oid)
+            if k is None or not mundo.itens.get(v["cid"], {}).get("banco", True):
+                return
+            alvo = L_ref.banco.get((int(i), int(j)))
+            if alvo is None:
+                L_ref.banco[(int(i), int(j))] = v
+                del L_ref.bolsa[k]
+                return
+            ci = mundo.itens.get(v["cid"], {})
+            if alvo["cid"] == v["cid"] and ci.get("contavel") and alvo["n"] < ci["max"]:
+                p = min(ci["max"] - alvo["n"], v["n"])
+                alvo["n"] += p
+                v["n"] -= p
+                if v["n"] <= 0:
+                    del L_ref.bolsa[k]
+        a.guardar = guardar
+
+        def mostrar_outbox():
+            L_ref.L.execute("SIM_WIDGET('frmSendMail')._visivel = true")
+        a.mostrar_outbox = mostrar_outbox
+
+        def mandar_carta(titulo, para, texto, oid, dinheiro):
+            if not L_ref.janela or L_ref.janela[0] != "correio":
+                if not mundo.mail_direto:      # v2.112: servidor que so aceita com o Post Officer = sem resposta
+                    if mundo.mail_recusa:      # v2.113: oficial: recusa (result 0) sem a janela aberta pelo NPC
+                        L_ref.eventos.append(("EVENT_SendMailResult", [0]))
+                    return
+                mundo.cartas_diretas += 1
+            k, v = L_ref.item_por_oid(oid) if oid else (None, None)
+            din = int(dinheiro or 0)
+            post = 1000 if (k is not None or din > 0) else 10
+            ok = bool(para) and bool(titulo) and (k is not None or not oid) and L_ref.dinheiro >= post + din
+            if ok:
+                L_ref.dinheiro -= post + din
+                if k is not None:
+                    del L_ref.bolsa[k]
+                mundo.cartas.append((round(mundo.t, 1), L_ref.nome, str(para), str(titulo),
+                                     v["cid"] if v else 0, v["n"] if v else 0))
+            L_ref.eventos.append(("EVENT_SendMailResult", [1 if ok else 0]))
+        a.mandar_carta = mandar_carta
         return a
 
     def lua_tick(self, dt):
         if self.L is None:
             return
+        if self.fim_pendente and not self.L.eval("SIM_WIDGET('frmDialogerEx')._visivel == true"):
+            self.eventos.append(("event_show_task_dialog", ["EV_TASK_DLG_TRYFINISH", self.fim_pendente]))
+            self.fim_pendente = None
+        if self.janela and self.janela[1] is not None and (self.janela[1]["cena"] != self.cena or
+                dist((self.x, self.y), (self.janela[1]["x"], self.janela[1]["y"])) > 8):
+            self.fechar_janela()
+        if self.janela and self.janela[0] == "correio" and self.janela[1] is None and self.mundo.mail_fecha_longe:
+            self.fechar_janela()
         evs, self.eventos = self.eventos, []
         for ev, args in evs:
             try:
@@ -814,6 +1008,29 @@ class Personagem:
 
     def lua(self, codigo):
         return self.L.execute(codigo)
+
+    def dar_item(self, cid, n=1, cor=0):
+        """v2.110: item novo no 1o espaco livre da bolsa"""
+        li, co = self.bolsa_dim
+        for l in range(li):
+            for c in range(co):
+                if (0, l, c) not in self.bolsa:
+                    self.mundo.prox_id += 1
+                    self.bolsa[(0, l, c)] = {"oid": self.mundo.prox_id, "cid": cid, "n": n, "cor": cor}
+                    return self.mundo.prox_id
+        raise ValueError("bolsa cheia")
+
+    def item_por_oid(self, oid):
+        for k, v in self.bolsa.items():
+            if v["oid"] == oid:
+                return k, v
+        return None, None
+
+    def fechar_janela(self):
+        if self.janela:
+            w = {"venda": "frmSaleShopEx", "banco": "frmWarehouseEx", "correio": "frmMailEx"}[self.janela[0]]
+            self.L.execute("SIM_WIDGET('%s')._visivel = false" % w)
+        self.janela, self.carrinho = None, []
 
     def dar_quest(self, qid, feito=0, marcar=True):
         q = dict(self.mundo.quests[qid])

@@ -19,11 +19,14 @@ WBOT_PAGINAS = {
 		pcall(WBOT_BossPapelDesenhar)
 	end},
 	{"loot", "wbBloq", "btAbaLoot", "Loot", function() WBOT_Bloq_Carregar() end},
+	{"vende", "wbVende", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Auto sell
+	{"banco", "wbBanco", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Warehouse
 	{"fay", "wbFay", "btAbaFay", "Fay", function() WBOT_FayCarregar() end},
 	{"caves", "wbCaves", "btAbaCaves", "Caves", function() WBOT_CRDesenhar() end},
 	{"trava", "wbTrava", "btAbaTrava", "Target", function() WBOT_TravaDesenha() end},
 	{"enc", "wbEnc", "btAbaEnc", "Enhance", function() WBOT_EncDesenha() end},
 	{"best", "wbBest", "btAbaBest", "Bestiary", function() WBOT_BestDesenhar() end},   -- v2.54
+	{"save", "wbSave", "btAbaSave", "Save", function() WBOT.saveTexto = nil; WBOT_SaveDesenhar() end},   -- v2.103
 }
 
 function WBOT_Filho(nome)
@@ -60,7 +63,8 @@ function WBOT_Pagina(chave)
 				p:Hide()
 			end
 		end
-		if bt then bt:SetText(pg == achou and ("> " .. pg[4]) or pg[4]) end
+		-- v2.110: as 3 paginas da aba Loot dividem o mesmo botao
+		if bt and (pg == achou or pg[3] ~= achou[3]) then bt:SetText(pg[3] == achou[3] and ("> " .. pg[4]) or pg[4]) end
 	end
 	if WBOT_CameraDesenha then WBOT_CameraDesenha() end   -- v2.50
 	WBOT.pagina = achou[1]
@@ -214,8 +218,8 @@ end
 -- "+"/X; o resto (filhos diretos de frmWBot, lista abaixo = a do frm_wbot.xml) e escondido e volta como estava.
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
-	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest",
-	"wbQuest", "wbTeam", "wbBloq", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest",
+	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest", "btAbaSave",
+	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",

@@ -125,7 +125,20 @@ function WBOT_Tick()
 		if ok and r then return end
 	end
 	if WBOT_ResetEspera(agora) then return end   -- v2.49: Reset cave
-	if not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
+	local guarda = false                   -- v2.107: membro do time encantando = vou proteger (fora de cave)
+	do
+		local ok, r = pcall(WBOT_Guarda, agora)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "GUARD error: " .. tostring(r)) end
+		if ok and r == true then return end
+		guarda = ok and r == "cacar"
+	end
+	if WBOT.mailJob and agora >= (WBOT.hpCaiuAte or 0) then return end   -- v2.113: indo ao Post Officer (caixa do WBOT)
+	if not guarda then                     -- v2.110: bolsa cheia = vende / guarda / manda por correio
+		local ok, r = pcall(WBOT_Bolsa, agora)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "BAG error: " .. tostring(r)) end
+		if ok and r then return end
+	end
+	if not guarda and not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
 		local ok, r = pcall(WBOT_Follow, agora)
 		if not ok then
 			WBOT_Estado("Error: " .. tostring(r))
@@ -137,7 +150,7 @@ function WBOT_Tick()
 	-- v1.59: modo Quest sem alvo vivo e com HP/MP abaixo da % de descanso: descansa ALI antes de qualquer passo da
 	-- quest (andar pela rota da cave, ir falar com NPC, ir ao alvo). Antes, depois de cada briga o modo Quest ja pedia
 	-- o proximo caminho e o descanso nunca entrava (o personagem ia de mob em mob ate morrer).
-	if WBOT.modoQuest or WBOT.caveRun then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
+	if not guarda and (WBOT.modoQuest or WBOT.caveRun) then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
 		local qid, _, _, _, _, _, _, _, qhp = uiUserGetTargetInfo()
 		local qvivo = qid ~= nil and qid ~= 0 and qhp ~= nil and qhp > 0
 		if not qvivo and WBOT_PrecisaDescanso(agora) then
@@ -424,6 +437,12 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		self:RegisterScriptEventNotify("event_show_task_dialog")
 		self:RegisterScriptEventNotify("event_update_task")
 	end
+	if not self.WBotEventosBolsa then     -- v2.110: janelas de venda, armazem e correio (bolsa cheia)
+		self.WBotEventosBolsa = true
+		for _, ev in ipairs({"event_open_sale_shop", "CEV_BANK_RECV_DATA", "EVENT_ViewMail", "EVENT_SendMailResult"}) do
+			self:RegisterScriptEventNotify(ev)
+		end
+	end
 	if not self.WBotEventosChat then      -- v1.126: marca propria (com -wbotr a WBotEventos ja estava ligada)
 		self.WBotEventosChat = true
 		self:RegisterScriptEventNotify("event_chat_received")   -- ordens do time pelo chat (v1.123)
@@ -446,6 +465,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	pcall(WBOT_TimeTick, WBOT.relogio)   -- v1.157: papel no time e vocacao (WBOT.time)
 	pcall(WBOT_ResetTick, WBOT.relogio)   -- v2.49
 	pcall(WBOT_BestTick, WBOT.relogio)   -- v2.54 Bestiary
+	pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
 	pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
 	-- v2.55: oficial: avisa o WBOT.bat (contador P do patch) que o Lua esta carregado; ele tira o desvio nativo do
 	-- chat (o client 6403 derrubava a conexao a cada mensagem com o chat desviado)
@@ -454,6 +474,12 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		pcall(uiSendTestEvent, "WBOTP")
 	end
 	pcall(WBOT_FollowGravar, WBOT.relogio)   -- v1.162: meu alvo de luta (arquivo), para quem me segue
+	if WBOT.mailTeste then pcall(WBOT_BolsaTesteTick, WBOT.relogio) end   -- v2.111: -wbotmail (bot ligado ou parado)
+	if WBOT.mailDireto then pcall(WBOT_MailDiretoTick, WBOT.relogio) end   -- v2.112: caixa de correio do WBOT
+	if WBOT.mailJob then   -- v2.113: caixa do WBOT indo ao Post Officer (bot ligado ou parado)
+		local ok, r = pcall(WBOT_MailJobTick, WBOT.relogio)
+		if not ok then WBOT.mailJob = nil; if WBOT_Log then pcall(WBOT_Log, "BAG mail box error: " .. tostring(r)) end end
+	end
 	if WBOT.ligado then
 		WBOT_FilaTick()
 		WBOT_Tick()

@@ -270,6 +270,7 @@ function WBOT_Bloq_OnEvent(self, event, arg)
 		WBOT_EncEvento(event)             -- v1.42
 		return
 	end
+	if WBOT_BolsaEvento(event, arg) then return end   -- v2.110: venda / armazem / correio (bolsa cheia)
 	if event == "bag_item_update" then return end   -- v1.105: so para o log (pilha que ja existia)
 	if event == "event_chat_received" then pcall(WBOT_ChatRecebido, arg); return end   -- v1.123
 	if event ~= "bag_item_added" then          -- eventos das quests (dialogo do NPC, concluir, lista)

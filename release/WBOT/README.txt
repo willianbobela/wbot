@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.102, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.114, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,50 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.114
+- Follow: members deliver the quest as soon as the leader clicks to deliver it (no more waiting for the quest to leave his list).
+
+Changes in v2.113
+- Team and Follow: members now take the leader's reputation quests too (also ones they did before).
+- Mail box (Loot > Warehouse): on the official server Send now walks to the nearest Post Officer, opens the Mail and sends there.
+
+Changes in v2.112
+- Loot > Warehouse: new "Send mail from here" box (Subject, Text, attachment, gold/silver/copper, Send). It sends without the Post Officer and shows the result.
+- Bag full with the warehouse full: tries to mail from where you are first; if the server does not answer, it walks to the Post Officer as before.
+
+Changes in v2.111
+- -wbotmail (mail test) now shows how far you are from the nearest Post Officer, warns when you are next to it, and only says OK if the Mail window stays open; otherwise it says whether the server did not answer or the client closed the window.
+
+Changes in v2.110
+- Bag full: the bot sells, stores and mails items by itself, then goes back to what it was doing.
+- Loot tab has 3 sub-tabs: Pick / Keep, Auto sell, Warehouse.
+- Auto sell: check part (Armor ... Amulet, Others) x color (W/G/B/Gd); only items the NPC buys. Weapons and talismans are never sold.
+- Warehouse: drag items to the grid. Stackable items go on top of the same item in the warehouse, the rest into an empty slot. Warehouse full: mailed (1 item per mail, 1000 copper) to the "Mail to" character.
+- Type -wbotmail to test opening the Mail window away from the Post Officer.
+
+Changes in v2.109
+- Quest mode: if a quest cannot be delivered at the NPC within 2 minutes, it is set aside for 15 minutes (with a chat message and the reason in the log) instead of trying forever.
+- Enhance: if the weapon does not come off after 3 tries (bag full?), it waits 10 minutes instead of trying every 2 seconds.
+
+Changes in v2.108
+- Quest route: when the path to another map fails (e.g. another continent with no teleport for your level), the bot gives up on that map after 20 s and takes a quest it can reach.
+
+Changes in v2.107
+- Team: when a member is enhancing the weapon (automatic enhance), the others go to him and guard: they do not hunt, they only fight if someone in the team is attacked, then go back to normal. Never inside caves or cave runs.
+
+Changes in v2.106
+- Quest "The Power of Wolf King": the bot now hunts the Elite Wolf King at 413,626, where he really is.
+
+Changes in v2.105
+- Fay + Follow: a Fay no longer stays healing forever when the heal does not raise the HP (gives up on that member for 30 s), and follows the leader when he is far instead of healing.
+
+Changes in v2.104
+- Follow: followers now loot the body before following again (quest items were left on the ground). Needs "No Auto Loot" on.
+- Follow: "deliver when he delivers" no longer loops at the NPC; the dialog is closed after clicking the quest, like in Quest mode.
+
+Changes in v2.103
+- New "Save" tab: save this character's settings with a name, and import any save (from any character on this PC) with the Import button next to it. New saves show up in every open WBOT window right away (no -wbotr).
 
 Changes in v2.102
 - Bestiary: "All chars" now lists every area with kills; "This char" lists only the areas this character has visited.

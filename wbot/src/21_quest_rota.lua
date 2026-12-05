@@ -510,6 +510,8 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 			if pg and WBOT_NpcAusente(pg[5]) then a = nil end   -- v1.128: NPC que nao existe
 			if WBOT_NpcAusente(q[7]) or WBOT_NpcAusente(q[8]) then a = nil end
 			if a and perto and not WBOT_RotaQPerto(id, q, a, perto) then a = nil end   -- v2.80
+			-- v2.108: mapa sem caminho daqui (visto ao tentar ir)
+			if a and e and (WBOT_MapaSemCaminho(c, a[2], agora) or WBOT_MapaSemCaminho(c, e[2], agora)) then a = nil end
 			if a and e and (uiTaskIsFinished(id) ~= true or (WBOT_QRepetivel(id) and pg ~= nil)) then
 				local ok = true
 				for _, pre in ipairs(q[6]) do
@@ -542,6 +544,7 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 		local md = nil
 		for id, pg in pairs(podem) do
 			if not aceitas[id] and not des[id] and (WBOT.rotaPular[id] or 0) <= agora and WBOT_QProxTipoOk(id) and pg[1] and pg[2]
+					and not WBOT_MapaSemCaminho(c, pg[1], agora)
 					and not WBOT_NpcAusente(pg[5]) and WBOT_QNivelOk(id) == true then   -- v1.128; v1.158: nivel conhecido
 				local dd = WBOT_RotaDist(c, x, y, pg[1], pg[2], pg[3])
 				if md == nil or dd < md then

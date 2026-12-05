@@ -172,7 +172,23 @@ function WBOT_EncTick()
 	end
 	-- equipado: desequipa primeiro (o jogo so encanta da bolsa)
 	local parte = WBOT_EncParte(oid, nil)
+	-- v2.109 (log do AKG04: 50 min em "Away: unequipping to enhance" a cada 2 s, a arma nunca saiu; provavel bolsa
+	-- cheia): depois de WBOT_ENC_TIRAR_VEZES pedidos com o item ainda no corpo, desiste por WBOT_ENC_TIRAR_DEPOIS s
+	-- (sem segurar o bot e sem chamar a guarda do time)
 	if parte then
+		if E.tirarOid ~= oid then E.tirarOid, E.tirarN = oid, 0 end
+		E.tirarN = (E.tirarN or 0) + 1
+		if E.tirarN > WBOT_ENC_TIRAR_VEZES then
+			E.tirarN = 0
+			E.parte, E.tirouAte = nil, nil
+			E.forcar, E.forcarIni = nil, nil
+			E.prox = agora + WBOT_ENC_TIRAR_DEPOIS
+			E.semTirarAte = agora + WBOT_ENC_TIRAR_DEPOIS
+			if WBOT_Log then pcall(WBOT_Log, string.format("ENC could not unequip item %d after %d tries (bag full?): waiting %d s",
+				oid, WBOT_ENC_TIRAR_VEZES, WBOT_ENC_TIRAR_DEPOIS)) end
+			WBOT_EncAviso("Enhance: could not unequip the item (bag full?)")
+			return
+		end
 		uiItemUnequip(parte, -1, -1, -1)
 		E.parte = parte                     -- v1.43: para reequipar no mesmo lugar
 		E.tirouAte = agora + 10             -- v1.186: o tick nao devolve a arma enquanto o encantamento vai comecar
@@ -180,6 +196,7 @@ function WBOT_EncTick()
 		WBOT_EncAviso("Away: unequipping to enhance")
 		return
 	end
+	E.tirarN = 0
 	local nome, _, _, nimbus, maxNimbus = nil, nil, nil, nil, nil
 	if uiItemUpdate_GetItemInfo then nome, _, _, nimbus, maxNimbus = uiItemUpdate_GetItemInfo(oid) end
 	-- v2.98 (log do Char1: "unequipping to enhance" e 2 s depois "item not found", a cada 30 min): depois de tirar
@@ -251,6 +268,8 @@ function WBOT_EncEvento(event)
 end
 
 WBOT_ENC_MAX = 90           -- v1.186: s maximos de encantamento sem o evento de fim
+WBOT_ENC_TIRAR_VEZES = 3    -- v2.109: pedidos de desequipar sem o item sair do corpo
+WBOT_ENC_TIRAR_DEPOIS = 600 -- v2.109: s sem tentar de novo depois disso
 WBOT_ENC_TENTATIVAS = 2     -- v1.186: pedidos sem o evento de inicio antes de desistir
 
 -- v1.186: o bot tirou a arma/assistente para encantar e ela ainda nao voltou (e nao esta encantando)
@@ -293,6 +312,7 @@ function WBOT_EncForcar(motivo)
 	local E, agora = WBOT.enc, WBOT_Agora()
 	if E.rodando then return end
 	if E.semItem and E.semItem == tonumber(WBOT_GetCfg("WBotEncOid")) and agora < (E.semItemAte or 0) then return end   -- v2.93
+	if agora < (E.semTirarAte or 0) then return end   -- v2.109: nao conseguiu desequipar ha pouco
 	E.forcar, E.forcarDesde, E.forcarIni, E.prox, E.motivo = true, agora, agora, 0, motivo
 end
 

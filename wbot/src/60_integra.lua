@@ -168,6 +168,7 @@ function WBOT_Comando(msg)
 	if msg == "-wcam" then WBOT_CameraLivre(); return true end   -- v2.46
 	if msg == "-wbotr" and WBOT_FORM_OBJ ~= nil then uiSendTestEvent("WBOTR"); return true end   -- v2.55
 	if msg == "-wbotlog" then WBOT_LogComando(); return true end   -- v1.58
+	if msg == "-wbotmail" then WBOT_BolsaTesteMail(); return true end   -- v2.110: abrir o correio longe do NPC (teste)
 	if msg == "-wbotmapa" or msg == "-wbotmap" then WBOT_MapaComando(); return true end   -- v1.134
 	if msg ~= "-wbot" and msg ~= "-bot" then return false end
 	if not WBOT_PodeUsar() then return false end   -- jogador comum: segue como texto normal

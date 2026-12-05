@@ -7,8 +7,8 @@ Widget.__index = function(t, k)
 	if v ~= nil then return v end
 	return function() return nil end           -- metodo desconhecido: nao faz nada
 end
-function Widget.getText(self) return self._texto end
-function Widget.GetText(self) return self._texto end
+function Widget.getText(self) return rawget(self, "_texto") end
+function Widget.GetText(self) return rawget(self, "_texto") end
 function Widget.SetText(self, t) self._texto = t end
 function Widget.getChecked(self) return self._marcado == true end
 function Widget.SetChecked(self, v) self._marcado = (v == true) end
@@ -17,7 +17,8 @@ function Widget.ShowAndFocus(self) self._visivel = true end
 function Widget.Hide(self) self._visivel = false end
 function Widget.getVisible(self) return self._visivel == true end
 function Widget.IsVisible(self) return self._visivel == true end
-function Widget.Get(self, k) return self._dados and self._dados[k] end
+function Widget.Get(self, k) local d = rawget(self, "_dados"); return d and d[k] end
+function Widget.Set(self, k, v) local d = rawget(self, "_dados") or {}; rawset(self, "_dados", d); d[k] = v end
 function Widget.RegisterScriptEventNotify(self, ev) end
 function Widget.getLine(self) return self end
 
@@ -159,4 +160,23 @@ function SIM_CARREGAR(src, nome)
 end
 function SIM_TICK(ms)
 	layWorld_wtWBotTick_OnUpdate(TICK, ms)
+end
+
+-- v2.110: bolsa, venda, armazem e correio do simulador (so nos cenarios que chamam SIM_LIGAR_BOLSA)
+function SIM_LIGAR_BOLSA()
+	uiItemGetItemBagCount = function() return 1 end
+	uiItemGetItemBagInfoByIndex = function(b) return PY.bolsa_dim(b) end
+	uiItemGetItemInfoByCoord = function(b, l, c) return PY.bolsa_item(b, l, c) end
+	uiItemGetBagItemInfoByObjectId = function(oid) return PY.item_info(oid) end
+	uiItemGetItemClassInfoByTableIndex = function(cid) return PY.classe(cid) end
+	uiBusinessGetCanSaleItems = function() return PY.pode_vender() end
+	uiBusinessGetSaleItems = function() return PY.carrinho() end
+	uiBusinessAddSaleItem = function(oid) return PY.por_venda(oid) end
+	uiBusinessSale = function(npc) return PY.vender(npc) end
+	uiBank_GetBankDefaultLineCol = function() return PY.banco_dim() end
+	uiBank_GetBankItemInfoByLineCol = function(i, j) return PY.banco_item(i, j) end
+	uiBank_ItemPutInDefaultBank = function(oid, i, j, npc) PY.guardar(oid, i, j, npc) end
+	uiMailCanSendItem = function(oid) return PY.item_info(oid) ~= nil end
+	uiMailSendMail = function(t, para, txt, oid, din) PY.mandar_carta(t, para, txt, oid, din) end
+	layWorld_frmMailEx_CheckButton_OnLClick = function(i) if i == 1 then PY.mostrar_outbox() end end
 end

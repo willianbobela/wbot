@@ -10,7 +10,7 @@ do -- ===== modulo 00_base.lua =====
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.102"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "2.114"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 WBOT = {
@@ -163,7 +163,7 @@ end
 
 -- v1.180: o -wbotlog nao funciona no client oficial (nenhum wbot_log_* foi criado); estas linhas vao sempre para o
 -- arquivo do WBOT_FollowLog (estado do bot, rota da cave, quests, follow)
-WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC"}
+WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG"}
 function WBOT_Log(txt)
 	local t0 = tostring(txt)
 	for _, pf in ipairs(WBOT_LOG_SEMPRE) do
@@ -1634,6 +1634,7 @@ function WBOT_Bloq_OnEvent(self, event, arg)
 		WBOT_EncEvento(event)             -- v1.42
 		return
 	end
+	if WBOT_BolsaEvento(event, arg) then return end   -- v2.110: venda / armazem / correio (bolsa cheia)
 	if event == "bag_item_update" then return end   -- v1.105: so para o log (pilha que ja existia)
 	if event == "event_chat_received" then pcall(WBOT_ChatRecebido, arg); return end   -- v1.123
 	if event ~= "bag_item_added" then          -- eventos das quests (dialogo do NPC, concluir, lista)
@@ -1824,6 +1825,11 @@ do -- ===== modulo 12_fay.lua =====
 -- Super skill: quando ao menos N membros (contando voce) estao abaixo da %, usa a tecla (em voce).
 WBOT_FAY_BUFF_EFEITO = 424
 WBOT_FAY_INTERVALO = 1.0     -- s entre uma acao da Fay e outra (tempo de lancar)
+-- v2.105 (log das Fays AKG04/06/07: 2min44s em "Fay: healing AKG09 (45%)", a vida dele nao subia, e o lider foi
+-- embora): cura sem efeito = desiste do membro por um tempo; com o Follow e o seguido longe, a Fay nao segura o tick
+WBOT_FAY_SEM_EFEITO = 10     -- s curando sem a vida do membro subir
+WBOT_FAY_DESISTE = 30        -- s sem curar esse membro depois disso
+WBOT_FAY_FOLLOW_LONGE = 12   -- seguido mais longe que isto = segue (cura de novo quando chegar perto)
 WBOT_FAY_REBUFF = 6          -- s sem tentar de novo o buff no mesmo membro (a lista de buffs demora a chegar)
 
 function WBOT_FayLigada()
@@ -2017,9 +2023,21 @@ function WBOT_Fay(agora)
 
 	local ini, ate = WBOT_Num("ebFIni", 70), WBOT_Num("ebFAte", 95)
 	local emerg = WBOT_Num("ebFEmerg", 30)
+	-- v2.105: Follow com o seguido longe: a Fay nao segura (o Follow anda; cura de novo perto dele)
+	if WBOT_FollowLigado and WBOT_FollowLigado() and WBOT.followDistT and agora - WBOT.followDistT < 2
+			and (WBOT.followDist or 0) > WBOT_FAY_FOLLOW_LONGE then
+		if WBOT.fayCura and WBOT_Log and not WBOT.fayLongeLog then
+			WBOT.fayLongeLog = true
+			pcall(WBOT_Log, string.format("FAY follow target %d away: following instead of healing", math.floor(WBOT.followDist)))
+		end
+		WBOT.fayCura, WBOT.fayEspera = nil, nil
+		return false
+	end
+	WBOT.fayLongeLog = nil
+	WBOT.fayDesiste = WBOT.fayDesiste or {}
 	local menor = nil
 	for _, m in ipairs(time) do
-		if m.hp > 0 and (menor == nil or m.pct < menor.pct) then menor = m end
+		if m.hp > 0 and agora >= (WBOT.fayDesiste[m.id] or 0) and (menor == nil or m.pct < menor.pct) then menor = m end
 	end
 
 	-- Super skill: N membros (contando voce) abaixo da %
@@ -2046,6 +2064,7 @@ function WBOT_Fay(agora)
 		for _, m in ipairs(time) do
 			if m.id == WBOT.fayCura then atual = m end
 		end
+		if atual and agora < (WBOT.fayDesiste[atual.id] or 0) then atual = nil end
 		if atual == nil or atual.hp <= 0 or atual.pct >= ate then
 			atual = nil
 		elseif menor.id ~= atual.id and menor.pct < emerg and atual.pct >= emerg then
@@ -2062,6 +2081,23 @@ function WBOT_Fay(agora)
 			for _, m in ipairs(time) do
 				if m.n == alvo and m.hp > 0 then atual = m end
 			end
+		end
+		-- v2.105: a vida do membro curado tem de subir; WBOT_FAY_SEM_EFEITO s sem subir = desiste dele por um tempo
+		if atual then
+			local P = WBOT.fayProg
+			if P == nil or P.id ~= atual.id then
+				WBOT.fayProg = {id = atual.id, pct = atual.pct, desde = agora}
+			elseif atual.pct > P.pct + 0.5 then
+				P.pct, P.desde = atual.pct, agora
+			elseif agora - P.desde > WBOT_FAY_SEM_EFEITO then
+				WBOT.fayDesiste[atual.id] = agora + WBOT_FAY_DESISTE
+				WBOT.fayProg, WBOT.fayCura, WBOT.fayEspera = nil, nil, nil
+				if WBOT_Log then pcall(WBOT_Log, string.format("FAY healing %s did not raise HP (%d%%) in %d s: skipping %d s",
+					tostring(atual.nome), math.floor(atual.pct), WBOT_FAY_SEM_EFEITO, WBOT_FAY_DESISTE)) end
+				atual = nil
+			end
+		else
+			WBOT.fayProg = nil
 		end
 		if atual then
 			-- rodizio igual ao ataque: depois de apertar uma tecla, espera a recarga dela comecar (no maximo
@@ -2285,7 +2321,23 @@ function WBOT_EncTick()
 	end
 	-- equipado: desequipa primeiro (o jogo so encanta da bolsa)
 	local parte = WBOT_EncParte(oid, nil)
+	-- v2.109 (log do AKG04: 50 min em "Away: unequipping to enhance" a cada 2 s, a arma nunca saiu; provavel bolsa
+	-- cheia): depois de WBOT_ENC_TIRAR_VEZES pedidos com o item ainda no corpo, desiste por WBOT_ENC_TIRAR_DEPOIS s
+	-- (sem segurar o bot e sem chamar a guarda do time)
 	if parte then
+		if E.tirarOid ~= oid then E.tirarOid, E.tirarN = oid, 0 end
+		E.tirarN = (E.tirarN or 0) + 1
+		if E.tirarN > WBOT_ENC_TIRAR_VEZES then
+			E.tirarN = 0
+			E.parte, E.tirouAte = nil, nil
+			E.forcar, E.forcarIni = nil, nil
+			E.prox = agora + WBOT_ENC_TIRAR_DEPOIS
+			E.semTirarAte = agora + WBOT_ENC_TIRAR_DEPOIS
+			if WBOT_Log then pcall(WBOT_Log, string.format("ENC could not unequip item %d after %d tries (bag full?): waiting %d s",
+				oid, WBOT_ENC_TIRAR_VEZES, WBOT_ENC_TIRAR_DEPOIS)) end
+			WBOT_EncAviso("Enhance: could not unequip the item (bag full?)")
+			return
+		end
 		uiItemUnequip(parte, -1, -1, -1)
 		E.parte = parte                     -- v1.43: para reequipar no mesmo lugar
 		E.tirouAte = agora + 10             -- v1.186: o tick nao devolve a arma enquanto o encantamento vai comecar
@@ -2293,6 +2345,7 @@ function WBOT_EncTick()
 		WBOT_EncAviso("Away: unequipping to enhance")
 		return
 	end
+	E.tirarN = 0
 	local nome, _, _, nimbus, maxNimbus = nil, nil, nil, nil, nil
 	if uiItemUpdate_GetItemInfo then nome, _, _, nimbus, maxNimbus = uiItemUpdate_GetItemInfo(oid) end
 	-- v2.98 (log do Char1: "unequipping to enhance" e 2 s depois "item not found", a cada 30 min): depois de tirar
@@ -2364,6 +2417,8 @@ function WBOT_EncEvento(event)
 end
 
 WBOT_ENC_MAX = 90           -- v1.186: s maximos de encantamento sem o evento de fim
+WBOT_ENC_TIRAR_VEZES = 3    -- v2.109: pedidos de desequipar sem o item sair do corpo
+WBOT_ENC_TIRAR_DEPOIS = 600 -- v2.109: s sem tentar de novo depois disso
 WBOT_ENC_TENTATIVAS = 2     -- v1.186: pedidos sem o evento de inicio antes de desistir
 
 -- v1.186: o bot tirou a arma/assistente para encantar e ela ainda nao voltou (e nao esta encantando)
@@ -2406,6 +2461,7 @@ function WBOT_EncForcar(motivo)
 	local E, agora = WBOT.enc, WBOT_Agora()
 	if E.rodando then return end
 	if E.semItem and E.semItem == tonumber(WBOT_GetCfg("WBotEncOid")) and agora < (E.semItemAte or 0) then return end   -- v2.93
+	if agora < (E.semTirarAte or 0) then return end   -- v2.109: nao conseguiu desequipar ha pouco
 	E.forcar, E.forcarDesde, E.forcarIni, E.prox, E.motivo = true, agora, agora, 0, motivo
 end
 
@@ -2415,6 +2471,1011 @@ function WBOT_EncDepoisQuests()
 	WBOT.enc.forcar, WBOT.enc.forcarDesde, WBOT.enc.prox = true, WBOT_Agora(), 0
 end
 end -- ===== fim 13_enc.lua =====
+do -- ===== modulo 14_bolsa.lua =====
+-- WBOT modulo 14_bolsa: bolsa cheia -> vende, guarda no armazem, manda por correio (v2.110).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+--
+-- Pedido do usuario (04/12; o AKG nao entregou a quest 86 por estar com a bolsa cheia): com a bolsa cheia o bot
+--  1. vende ao NPC (qualquer NPC com "Sell Item") os itens marcados na tabela "Auto sell" (aba Loot);
+--  2. guarda no armazem (Warehouse Man) os itens da grade "Warehouse items": empilhavel com um igual ja guardado vai
+--     para cima dele (o mesmo que soltar o item da bolsa no espaco do armazem); senao num espaco vazio;
+--  3. com o armazem cheio, manda esses itens por correio (Post Officer) ao personagem do campo "Mail to".
+-- Depois volta ao que fazia. Ordem decidida pelo usuario: vender, armazem, correio.
+-- Links do dialogo (strings do game_server): "npc_shop:sale?owner_table_id=..&owner_object_id=..", "bank:show",
+-- "mail:NA?NA=0"; clicados pelo tratador do clique no dialogo (layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink),
+-- como o jogador. As acoes nas janelas sao as mesmas funcoes que os botoes do jogo chamam:
+--  venda    uiBusinessAddSaleItem(oid) (clique no item) + uiBusinessSale(npc) (botao Sell)   frm_business_ex.lua
+--  armazem  uiBank_ItemPutInDefaultBank(oid, linha, coluna, npc) (soltar no espaco)          frm_warehouse_ex.lua:211
+--  correio  campos + anexo (o mesmo Set do OnDragIn do btnItem) + o "Yes" do Send            frm_mail_ex.lua
+-- Dados (ferramentas/evtool/wbot_bolsa_dados.py -> dados/WBOT_BOLSA.lua): WBOT_VENDE_* (m_bCanShop e nao item de
+-- quest = CItemInstance::CanSale do game_server), WBOT_SEMBANCO_* (m_bCanBank 0), WBOT_NPC_FUNC_* (NPCs shop/bank/mail).
+
+WBOT_BOLSA_INTERVALO = 3      -- s entre conferencias da bolsa
+WBOT_BOLSA_PRAZO = 120        -- s por etapa (vender / armazem / correio)
+WBOT_BOLSA_ESPERA = 600       -- s sem tentar de novo depois de uma falha (ou sem nada a fazer)
+WBOT_BOLSA_PERTO = 5          -- distancia ao NPC para abrir o dialogo
+WBOT_BOLSA_PASSO = 0.4        -- s entre uma acao e outra numa janela
+WBOT_BOLSA_LINK = 1.5         -- s entre cliques no link do dialogo
+WBOT_BOLSA_CORREIO_RESPOSTA = 10   -- s esperando o resultado do envio
+WBOT_BOLSA_POSTAGEM = 1000    -- cobres (frm_mail_ex.lua: com anexo precisa de 1000)
+WBOT_BANCO_N = 30             -- espacos da grade "Warehouse items"
+
+-- linhas da tabela "Auto sell": {m_Type, constante do client, nome}; 0 = Others (todo o resto vendavel)
+WBOT_VENDE_PARTES = {
+	{3, "EV_ITEM_TYPE_CLOTHING", "Armor"}, {8, "EV_ITEM_TYPE_SASH", "Belt"}, {4, "EV_ITEM_TYPE_GLOVE", "Armguard"},
+	{7, "EV_ITEM_TYPE_KNEEPAD", "Kneepad"}, {5, "EV_ITEM_TYPE_SHOES", "Boots"}, {6, "EV_ITEM_TYPE_CUFF", "Cuff"},
+	{9, "EV_ITEM_TYPE_RING", "Ring"}, {10, "EV_ITEM_TYPE_AMULET", "Amulet"}, {0, nil, "Others"},
+}
+-- nunca vendidos pela linha "Others": arma e talisma assistente (tem nivel/encantamento; ficam na tabela Keep)
+WBOT_VENDE_NUNCA = {{1, "EV_ITEM_TYPE_MAINTRUMP"}, {2, "EV_ITEM_TYPE_SUBTRUMP"}}
+
+-- ===== dados =====
+function WBOT_BolsaDado(o, n)
+	if WBOT_FORM_OBJ == nil then return n or o end   -- Nimbus (como o Bestiary)
+	return o or n
+end
+
+function WBOT_ItemVendavel(cid)
+	local t = WBOT_BolsaDado(WBOT_VENDE_O, WBOT_VENDE_N)
+	if t == nil then return true end
+	return t[cid] ~= nil
+end
+
+function WBOT_ItemBancavel(cid)
+	local t = WBOT_BolsaDado(WBOT_SEMBANCO_O, WBOT_SEMBANCO_N)
+	if t == nil then return true end
+	return t[cid] == nil
+end
+
+-- ===== configuracao (aba Loot: "Auto sell" e "Warehouse") =====
+WBOT_BANCO = {}   -- [espaco] = tipo do item
+
+function WBOT_BolsaLigada()
+	return WBOT_GetCfg("WBotBolsaOn") ~= "0"     -- ligada se nunca mexida (sem nada marcado nao faz nada)
+end
+
+function WBOT_BolsaLigadaClique(self)
+	WBOT_SetCfg("WBotBolsaOn", (self:getChecked() == true) and "1" or "0")
+end
+
+-- "WBotVendeK" = "3:0,3:2,0:0,..." (o que se vende)
+function WBOT_VendeMarcados()
+	local t = {}
+	for k in WBOT_Itera(tostring(WBOT_GetCfg("WBotVendeK") or ""), "([%d:]+)") do t[k] = true end
+	return t
+end
+
+function WBOT_VendeClique(self)
+	local l = {}
+	for _, p in ipairs(WBOT_VENDE_PARTES) do
+		for _, c in ipairs(WBOT_EQ_CORES) do
+			local cb = WBOT_Filho("cbV" .. p[1] .. "_" .. c[1])
+			if cb and cb:getChecked() == true then table.insert(l, p[1] .. ":" .. c[1]) end
+		end
+	end
+	WBOT_SetCfg("WBotVendeK", table.concat(l, ","))
+end
+
+function WBOT_Banco_Desenha(i)
+	local bt = WBOT_Filho("btK" .. i)
+	if bt == nil then return end
+	local icon = 0
+	local c = WBOT_BANCO[i]
+	if c then
+		local info = uiItemGetItemClassInfoByTableIndex(c)
+		if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+	end
+	bt:SetNormalImage(icon)
+end
+
+function WBOT_Banco_Salvar()
+	local partes = {}
+	for i = 1, WBOT_BANCO_N do
+		if WBOT_BANCO[i] then table.insert(partes, i .. ":" .. WBOT_BANCO[i]) end
+	end
+	WBOT_SetCfg("WBotBanco", table.concat(partes, ","))
+end
+
+-- grade lida do cfg (tambem sem abrir a aba: o tick confere a bolsa com a janela fechada)
+function WBOT_BancoLer()
+	WBOT_BANCO = {}
+	for i, c in WBOT_Itera(WBOT_GetCfg("WBotBanco") or "", "(%d+):(%d+)") do
+		i, c = tonumber(i), tonumber(c)
+		if i and c and i >= 1 and i <= WBOT_BANCO_N then WBOT_BANCO[i] = c end
+	end
+	WBOT.bancoDe = WBOT_CfgNome and WBOT_CfgNome() or true
+end
+
+function WBOT_BolsaCarregar()
+	WBOT_BancoLer()
+	for i = 1, WBOT_BANCO_N do WBOT_Banco_Desenha(i) end
+	local m = WBOT_VendeMarcados()
+	for _, p in ipairs(WBOT_VENDE_PARTES) do
+		for _, c in ipairs(WBOT_EQ_CORES) do
+			local cb = WBOT_Filho("cbV" .. p[1] .. "_" .. c[1])
+			if cb then cb:SetChecked(m[p[1] .. ":" .. c[1]] == true) end
+		end
+	end
+	local cb = WBOT_Filho("cbBolsa")
+	if cb then cb:SetChecked(WBOT_BolsaLigada()) end
+	local cs = WBOT_Filho("cbCorreioSalva")
+	local salvo = WBOT_GetCfg("WBotCorreio")
+	if cs then cs:SetChecked(salvo ~= nil and salvo ~= "") end
+	local eb = WBOT_Filho("ebCorreio")
+	if eb and (type(eb:getText()) ~= "string" or eb:getText() == "") then eb:SetText(salvo or "") end
+	WBOT_BolsaDesenharSt()
+	WBOT_Mail_Desenha()
+	WBOT_MailSt(WBOT.mailSt)
+	local et = WBOT_Filho("ebMailTit")
+	if et and WBOT_MailTexto("ebMailTit") == "" then et:SetText(uiGetMyInfo("Role") or "") end
+end
+
+function WBOT_Banco_Espaco(self)
+	local _, _, n = string.find(self:getName() or "", "btK(%d+)$")
+	return tonumber(n)
+end
+
+function WBOT_Banco_DragIn(self, drag)
+	local src = uiGetglobal(drag)
+	if src == nil or src:Get(EV_UI_SHORTCUT_OWNER_KEY) ~= EV_UI_SHORTCUT_OWNER_ITEM then return end
+	local c = src:Get(EV_UI_SHORTCUT_CLASSID_KEY)
+	local i = WBOT_Banco_Espaco(self)
+	if c == nil or c == 0 or i == nil then return end
+	if uiClearDrag then uiClearDrag() end
+	if not WBOT_ItemBancavel(c) then     -- item.csv: m_bCanBank 0
+		local info = uiItemGetItemClassInfoByTableIndex(c)
+		uiClientMsg("WBOT: " .. tostring(info and info.Name or c) .. " cannot go to the warehouse.", false)
+		return
+	end
+	for k, v in pairs(WBOT_BANCO) do         -- o mesmo tipo nao fica em dois espacos
+		if v == c then WBOT_BANCO[k] = nil; WBOT_Banco_Desenha(k) end
+	end
+	WBOT_BANCO[i] = c
+	WBOT_Banco_Desenha(i)
+	WBOT_Banco_Salvar()
+end
+
+function WBOT_Banco_Limpar(self)
+	local i = WBOT_Banco_Espaco(self)
+	if i == nil or WBOT_BANCO[i] == nil then return end
+	WBOT_BANCO[i] = nil
+	WBOT_Banco_Desenha(i)
+	WBOT_Banco_Salvar()
+end
+
+function WBOT_BancoTem(c)
+	if WBOT.bancoDe == nil or (WBOT_CfgNome and WBOT.bancoDe ~= WBOT_CfgNome()) then WBOT_BancoLer() end
+	for _, v in pairs(WBOT_BANCO) do
+		if v == c then return true end
+	end
+	return false
+end
+
+-- "Mail to": o nome so fica gravado com a caixa "Save name" marcada
+function WBOT_CorreioNome()
+	local eb = WBOT_Filho("ebCorreio")
+	local n = eb and eb:getText()
+	if type(n) ~= "string" or n == "" then n = WBOT_GetCfg("WBotCorreio") end
+	n = string.gsub(tostring(n or ""), "^%s+", "")
+	n = string.gsub(n, "%s+$", "")
+	return n
+end
+
+function WBOT_CorreioSalvaClique(self)
+	if self:getChecked() == true then
+		WBOT_SetCfg("WBotCorreio", WBOT_CorreioNome())
+	else
+		WBOT_SetCfg("WBotCorreio", "")
+	end
+end
+
+function WBOT_BolsaDesenharSt()
+	local lb = WBOT_Filho("lbBolsaSt")
+	if lb then lb:SetText(WBOT.bolsaTxt or "") end
+end
+
+function WBOT_BolsaAviso(agora, txt, chat)
+	WBOT.bolsaTxt = txt
+	pcall(WBOT_BolsaDesenharSt)
+	if WBOT_Log then pcall(WBOT_Log, "BAG " .. txt) end
+	if chat then uiClientMsg("WBOT: " .. txt, false) end
+end
+
+-- ===== bolsa =====
+-- {oid, cid, bag, l, c}, espacos livres (so as bolsas comuns: a de quest e as vencidas ficam fora)
+function WBOT_BolsaItens()
+	local lst, livres, total = {}, 0, 0
+	if uiItemGetItemBagCount == nil or uiItemGetItemBagInfoByIndex == nil or uiItemGetItemInfoByCoord == nil then
+		return lst, 1, 0
+	end
+	local nb = uiItemGetItemBagCount() or 0
+	for bag = 0, nb - 1 do
+		local li, co, _, tarefa, vencida = uiItemGetItemBagInfoByIndex(bag)
+		local fora = (tarefa == true or tarefa == 1) or (vencida == true or vencida == 1)
+		if li and co and not fora then
+			for l = 0, li - 1 do
+				for c = 0, co - 1 do
+					total = total + 1
+					local oid, cid = uiItemGetItemInfoByCoord(bag, l, c)
+					if oid and oid ~= 0 then
+						table.insert(lst, {oid = oid, cid = cid, bag = bag, l = l, c = c})
+					else
+						livres = livres + 1
+					end
+				end
+			end
+		end
+	end
+	return lst, livres, total
+end
+
+function WBOT_BolsaCheia()
+	local lst, livres, total = WBOT_BolsaItens()
+	return total > 0 and livres == 0, lst
+end
+
+-- o item e do encantamento (aba Enhance): nunca vende nem guarda
+function WBOT_BolsaItemEnc(it)
+	local oid, cls = tonumber(WBOT_GetCfg("WBotEncOid") or ""), tonumber(WBOT_GetCfg("WBotEncCls") or "")
+	return (oid ~= nil and it.oid == oid) or (cls ~= nil and it.cid == cls)
+end
+
+-- linha da tabela "Auto sell" do tipo do item (0 = Others; nil = nunca)
+function WBOT_VendeLinha(tipo)
+	for _, p in ipairs(WBOT_VENDE_NUNCA) do
+		if tipo == WBOT_Constante(p[2], p[1]) then return nil end
+	end
+	for _, p in ipairs(WBOT_VENDE_PARTES) do
+		if p[2] and tipo == WBOT_Constante(p[2], p[1]) then return p[1] end
+	end
+	return 0
+end
+
+function WBOT_VendeItem(it, marcados)
+	if it.cid == nil or not WBOT_ItemVendavel(it.cid) or WBOT_BancoTem(it.cid) or WBOT_BolsaItemEnc(it) then return false end
+	local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
+	if cls == nil then return false end
+	local linha = WBOT_VendeLinha(cls.Type)
+	if linha == nil then return false end
+	local bi = uiItemGetBagItemInfoByObjectId(it.oid)
+	local cor = (bi and bi.Color) or 0
+	if type(cor) ~= "number" or cor < 0 or cor > 3 then return false end   -- cores "plus" (4-7) nunca
+	return marcados[linha .. ":" .. cor] == true
+end
+
+function WBOT_BolsaParaVender(lst)
+	local m = WBOT_VendeMarcados()
+	local r = {}
+	if next(m) == nil then return r end
+	for _, it in ipairs(lst) do
+		if WBOT_VendeItem(it, m) then table.insert(r, it) end
+	end
+	return r
+end
+
+function WBOT_BolsaParaBanco(lst)
+	local r = {}
+	for _, it in ipairs(lst) do
+		if it.cid and WBOT_BancoTem(it.cid) and WBOT_ItemBancavel(it.cid) and not WBOT_BolsaItemEnc(it) then
+			table.insert(r, it)
+		end
+	end
+	return r
+end
+
+-- NPC mais perto com a funcao (shop/bank/mail) -> {cena, x, y, nome, tipo}; outro mapa conta +100000
+function WBOT_BolsaNpc(func)
+	local tab = WBOT_BolsaDado(WBOT_NPC_FUNC_O, WBOT_NPC_FUNC_N) or {}
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return nil end
+	local melhor, md = nil, nil
+	local agora = WBOT_Agora()
+	WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
+	for _, n in ipairs(tab) do
+		if n[6] == func and (WBOT.bolsaNpcRuim[n[1] .. ":" .. n[4] .. ":" .. n[5]] or 0) <= agora then
+			local d = math.sqrt((n[4] - x) * (n[4] - x) + (n[5] - y) * (n[5] - y))
+			if n[3] ~= c then d = d + 100000 end
+			if WBOT_FollowNaCave and WBOT_FollowNaCave(n[3]) then d = d + 1000000 end
+			if md == nil or d < md then melhor, md = n, d end
+		end
+	end
+	if melhor == nil then return nil end
+	return {melhor[3], melhor[4], melhor[5], melhor[2], melhor[1]}
+end
+
+-- ===== janelas =====
+WBOT_BOLSA_JANELA = {vender = "frmSaleShopEx", banco = "frmWarehouseEx", correio = "frmMailEx"}
+WBOT_BOLSA_LINKS = {vender = "npc_shop:sale", banco = "bank:show", correio = "mail:"}
+WBOT_BOLSA_FUNC = {vender = "shop", banco = "bank", correio = "mail"}
+WBOT_BOLSA_NOMES = {vender = "selling", banco = "warehouse", correio = "mail"}
+
+function WBOT_BolsaJanelaAberta(fase)
+	local f = uiGetglobal("layWorld." .. WBOT_BOLSA_JANELA[fase])
+	return f ~= nil and f:getVisible() == true
+end
+
+function WBOT_BolsaFecharJanelas()
+	for _, n in pairs(WBOT_BOLSA_JANELA) do WBOT_QEsconde("layWorld." .. n) end
+	WBOT_QEsconde("layWorld.frmDialogerEx")
+end
+
+-- clica o link do dialogo como o jogador (tratador do clique no dialogo)
+function WBOT_BolsaClicarLink(link)
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local ed = dlg and SAPI.GetChild(dlg, "edtdialogerTest")
+	if layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink and ed then
+		pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, link)
+		return true
+	end
+	return false
+end
+
+-- eventos (chamado pelo WBOT_Bloq_OnEvent): true = era da bolsa
+function WBOT_BolsaEvento(event, arg)
+	if event == "EVENT_SendMailResult" then
+		local B = WBOT.bolsa
+		if B and B.mail then B.mail.res = arg and arg[1] end
+		if WBOT.mailDireto and WBOT.mailDireto.res == nil then WBOT.mailDireto.res = arg and arg[1] end
+		return true
+	end
+	if event == "EVENT_ViewMail" then
+		local T = WBOT.mailTeste
+		if T and T.evento == nil then
+			T.evento = WBOT_Agora()
+			if WBOT_Log then pcall(WBOT_Log, string.format("BAG mail test: server answered (EVENT_ViewMail) after %.1f s", T.evento - T.ini)) end
+		end
+		return true
+	end
+	if event == "event_open_sale_shop" or event == "CEV_BANK_RECV_DATA" then
+		local B = WBOT.bolsa
+		if B then
+			if event == "event_open_sale_shop" then B.npcOid = arg and arg[2] else B.npcOid = arg and arg[1] end
+		end
+		return true
+	end
+	local J = WBOT.mailJob   -- v2.113: caixa do WBOT indo ao Post Officer
+	if event == "event_interactive_with_npc" and J and arg and type(arg[2]) == "string" then
+		local texto = string.gsub(arg[2], "&amp;", "&")
+		for l in WBOT_Itera(texto, 'hlink="String:([^"]*)"') do
+			if string.find(l, "mail:", 1, true) then J.link = l; J.linkProx = 0; break end
+		end
+		if WBOT.bolsa == nil then return true end
+	end
+	local B = WBOT.bolsa
+	if event == "event_interactive_with_npc" and B and B.fase and arg and type(arg[2]) == "string" then
+		local texto = string.gsub(arg[2], "&amp;", "&")
+		local chave = WBOT_BOLSA_LINKS[B.fase]
+		for l in WBOT_Itera(texto, 'hlink="String:([^"]*)"') do
+			if string.find(l, chave, 1, true) then
+				B.link = l
+				B.linkProx = 0
+				return true
+			end
+		end
+		B.semLink = (B.semLink or 0) + 1
+		if B.semLink == 1 and WBOT_Log then pcall(WBOT_Log, "BAG " .. B.fase .. ": NPC dialog has no '" .. chave .. "' link") end
+		return true
+	end
+	return false
+end
+
+-- ===== etapas =====
+function WBOT_BolsaProxFase(B, agora)
+	local _, lst = WBOT_BolsaCheia()
+	local ordem = {"vender", "banco", "correio"}
+	local ini = 1
+	for i, f in ipairs(ordem) do
+		if f == B.feita then ini = i + 1 end
+	end
+	for i = ini, 3 do
+		local f = ordem[i]
+		local tem = false
+		if f == "vender" then tem = table.getn(WBOT_BolsaParaVender(lst)) > 0
+		elseif f == "banco" then tem = table.getn(WBOT_BolsaParaBanco(lst)) > 0
+		elseif f == "correio" then
+			for _ in pairs(B.correio or {}) do tem = true end
+			if tem and WBOT_CorreioNome() == "" then
+				WBOT_BolsaAviso(agora, "warehouse full and no 'Mail to' name: items stay in the bag", true)
+				tem = false
+			end
+		end
+		if tem then
+			local npc = WBOT_BolsaNpc(WBOT_BOLSA_FUNC[f])
+			if npc then
+				B.fase, B.npc, B.desde, B.E, B.link, B.semLink, B.aberta = f, npc, agora, {}, nil, 0, false
+				B.passo = 0
+				WBOT_BolsaAviso(agora, string.format("bag full: %s at %s (%d,%d map %d)", WBOT_BOLSA_NOMES[f], tostring(npc[4]), npc[2], npc[3], npc[1]))
+				return true
+			end
+			WBOT_BolsaAviso(agora, "no NPC known for " .. WBOT_BOLSA_NOMES[f], false)
+		end
+		B.feita = f
+	end
+	return false
+end
+
+function WBOT_BolsaFim(agora, txt, falhou)
+	local B = WBOT.bolsa
+	WBOT.bolsa = nil
+	WBOT_BolsaFecharJanelas()
+	WBOT_IrFim()
+	WBOT.qIndo = nil
+	if B and B.ini then WBOT.ini = B.ini end
+	local cheia = WBOT_BolsaCheia()
+	if falhou or cheia then WBOT.bolsaSemAte = agora + WBOT_BOLSA_ESPERA end
+	WBOT_BolsaAviso(agora, txt .. (cheia and " (bag still full: trying again in 10 min)" or ""), falhou or cheia)
+end
+
+-- vender: um item por vez no carrinho; carrinho cheio (AddSaleItem false) ou nada mais = Sell
+function WBOT_BolsaVender(agora, B)
+	local f = uiGetglobal("layWorld.frmSaleShopEx")
+	local npc = (f and f:Get("NpcObjectId")) or B.npcOid
+	local _, lst = WBOT_BolsaCheia()
+	local pode = {}
+	if uiBusinessGetCanSaleItems then
+		for _, v in ipairs(uiBusinessGetCanSaleItems() or {}) do
+			if v.ObjectId then pode[v.ObjectId] = true end
+		end
+	end
+	local noCarro = {}
+	local nCarro = 0
+	if uiBusinessGetSaleItems then
+		for _, o in ipairs(uiBusinessGetSaleItems() or {}) do noCarro[o] = true; nCarro = nCarro + 1 end
+	end
+	B.vendeTent = B.vendeTent or {}
+	local cheio = false
+	for _, it in ipairs(WBOT_BolsaParaVender(lst)) do
+		if pode[it.oid] and not noCarro[it.oid] and (B.vendeTent[it.oid] or 0) < 2 then
+			B.vendeTent[it.oid] = (B.vendeTent[it.oid] or 0) + 1
+			if uiBusinessAddSaleItem(it.oid) == true then
+				WBOT_Estado("Bag full: selling (" .. (nCarro + 1) .. " in the cart)")
+				return
+			end
+			cheio = true
+			break
+		end
+	end
+	if nCarro > 0 then
+		local ok
+		if layWorld_frmSaleShopEx_btSell then
+			pcall(layWorld_frmSaleShopEx_btSell, f)
+			ok = true
+		else
+			ok = uiBusinessSale(npc)
+		end
+		B.vendidos = (B.vendidos or 0) + nCarro
+		B.vendeTent = {}
+		if WBOT_Log then pcall(WBOT_Log, "BAG sold " .. nCarro .. " item(s)" .. (cheio and " (cart full)" or "")) end
+		B.aberta, B.link = false, nil        -- o Sell fecha a janela; se sobrou, abre de novo
+		B.E = {}
+		return
+	end
+	-- nada mais a vender aqui
+	WBOT_QEsconde("layWorld.frmSaleShopEx")
+	if (B.vendidos or 0) == 0 then WBOT_BolsaAviso(agora, "the NPC did not take any marked item", false) end
+	B.feita = "vender"
+	B.fase = nil
+end
+
+-- armazem: espaco com o mesmo item empilhavel (abaixo do maximo) ou o 1o vazio
+function WBOT_BolsaBancoDestino(cid)
+	if uiBank_GetBankDefaultLineCol == nil or uiBank_GetBankItemInfoByLineCol == nil then return nil end
+	local cls = uiItemGetItemClassInfoByTableIndex(cid)
+	local pilha = cls and cls.IsCountable == true and (cls.MaxCount or 1) > 1 and cls.MaxCount
+	local line, col = uiBank_GetBankDefaultLineCol()
+	local vazio = nil
+	for i = 1, line or 0 do
+		for j = 1, col or 0 do
+			local img, count, _, cid2 = uiBank_GetBankItemInfoByLineCol(i, j)
+			if img == nil then
+				if vazio == nil then vazio = {i, j} end
+			elseif pilha and cid2 == cid and (tonumber(count) or 1) < pilha then
+				return {i, j}, "stack"
+			end
+		end
+	end
+	if vazio then return vazio, "empty" end
+	return nil
+end
+
+function WBOT_BolsaBanco(agora, B)
+	local npc = UI_Bank_Npc_Object_Id
+	if npc == nil or npc == 0 then npc = B.npcOid end
+	local _, lst = WBOT_BolsaCheia()
+	B.bancoTent = B.bancoTent or {}
+	B.correio = B.correio or {}
+	for _, it in ipairs(WBOT_BolsaParaBanco(lst)) do
+		if not B.correio[it.oid] then
+			local destino, como = WBOT_BolsaBancoDestino(it.cid)
+			if destino == nil or (B.bancoTent[it.oid] or 0) >= 3 then
+				B.correio[it.oid] = it.cid              -- armazem cheio (ou nao aceitou): vai por correio
+				if WBOT_Log then pcall(WBOT_Log, "BAG warehouse: no room for item " .. tostring(it.cid) .. ", mail it") end
+			else
+				B.bancoTent[it.oid] = (B.bancoTent[it.oid] or 0) + 1
+				uiBank_ItemPutInDefaultBank(it.oid, destino[1], destino[2], npc)
+				B.guardados = (B.guardados or 0) + 1
+				if WBOT_Log then pcall(WBOT_Log, string.format("BAG warehouse: item %s -> %d,%d (%s)", tostring(it.cid), destino[1], destino[2], como)) end
+				WBOT_Estado("Bag full: storing in the warehouse")
+				return
+			end
+		end
+	end
+	WBOT_QEsconde("layWorld.frmWarehouseEx")
+	B.feita = "banco"
+	B.fase = nil
+end
+
+-- correio: um item por carta; Receiver = "Mail to", Subject = meu nome, corpo vazio, anexo; confere e envia
+function WBOT_BolsaCorreio(agora, B, direto)
+	local dest = WBOT_CorreioNome()
+	local M = B.mail
+	if M then                                  -- esperando o resultado do envio
+		local noBag = uiItemGetBagItemInfoByObjectId(M.oid) ~= nil
+		if M.res == 1 or (M.res == nil and not noBag) then
+			B.correio[M.oid] = nil
+			B.enviados = (B.enviados or 0) + 1
+			if M.direto then WBOT.mailDiretoRuimAte = nil end
+			if WBOT_Log then pcall(WBOT_Log, "BAG mail: item " .. tostring(M.cid) .. " sent to " .. dest .. (M.direto and " (WBOT mail box, no Post Officer)" or "")) end
+			B.mail = nil
+			return
+		end
+		if M.res ~= nil or agora > M.ate then
+			B.mail = nil
+			if M.direto then                     -- v2.112: sem o Post Officer nao deu: vai ate ele
+				B.direto = false
+				if M.res == nil then WBOT.mailDiretoRuimAte = agora + WBOT_MAIL_DIRETO_RUIM end
+				WBOT.mailPrecisaNpc = true   -- v2.113: este servidor so aceita pelo Post Officer
+				if WBOT_Log then pcall(WBOT_Log, "BAG mail: direct send " .. (M.res == nil and "got no answer" or ("refused (result " .. tostring(M.res) .. ")")) .. ": going to the Post Officer") end
+				return
+			end
+			WBOT_BolsaFim(agora, "mail to " .. dest .. " failed (result " .. tostring(M.res) .. ")", true)
+		end
+		return
+	end
+	local oid, cid = nil, nil
+	for o, c in pairs(B.correio) do
+		if uiItemGetBagItemInfoByObjectId(o) == nil then
+			B.correio[o] = nil                     -- nao esta mais na bolsa
+		elseif uiMailCanSendItem and uiMailCanSendItem(o) == false then
+			B.correio[o] = nil
+			if WBOT_Log then pcall(WBOT_Log, "BAG mail: item " .. tostring(c) .. " cannot be mailed") end
+		else
+			oid, cid = o, c
+			break
+		end
+	end
+	if oid == nil then
+		WBOT_QEsconde("layWorld.frmMailEx")
+		B.feita = "correio"
+		B.fase = nil
+		return
+	end
+	local m1, m2 = uiGetMyInfo("Money")
+	if (tonumber(m1) or 0) + (tonumber(m2) or 0) < WBOT_BOLSA_POSTAGEM then
+		WBOT_BolsaFim(agora, "not enough money for the postage (1000 copper)", true)
+		return
+	end
+	if direto then                               -- v2.112: direto pela funcao do client, sem a janela nem o NPC
+		local eu = uiGetMyInfo("Role") or ""
+		local ok = pcall(uiMailSendMail, eu, dest, "", oid, 0)
+		if not ok then
+			B.direto = false
+			if WBOT_Log then pcall(WBOT_Log, "BAG mail: uiMailSendMail error: going to the Post Officer") end
+			return
+		end
+		B.mail = {oid = oid, cid = cid, ate = agora + WBOT_MAIL_RESPOSTA, direto = true}
+		if WBOT_Log then pcall(WBOT_Log, "BAG mail: sending item " .. tostring(cid) .. " to " .. dest .. " from the WBOT mail box (no Post Officer)") end
+		WBOT_Estado("Bag full: mailing to " .. dest .. " (here)")
+		return
+	end
+	local fm = uiGetglobal("layWorld.frmMailEx")
+	local fs = fm and SAPI.GetChild(fm, "frmSendMail")
+	if fs == nil then return end
+	if not (fs:getVisible() == true) then         -- aba Outbox
+		if layWorld_frmMailEx_CheckButton_OnLClick then pcall(layWorld_frmMailEx_CheckButton_OnLClick, 1) else fs:Show() end
+		return
+	end
+	local eNome, eTit, eTxt = SAPI.GetChild(fs, "edbSendMailName"), SAPI.GetChild(fs, "edbMailTitle"), SAPI.GetChild(fs, "edbMailText")
+	local bt = SAPI.GetChild(fs, "btnItem")
+	if eNome == nil or eTit == nil or bt == nil then return end
+	local eu = uiGetMyInfo("Role") or ""
+	eNome:SetText(dest)
+	eTit:SetText(eu)
+	if eTxt then eTxt:SetText("") end
+	bt:Set(EV_UI_SHORTCUT_TYPE_KEY, EV_SHORTCUT_OBJECT_ITEM)
+	bt:Set(EV_UI_SHORTCUT_OBJECTID_KEY, oid)
+	bt:Set(EV_UI_SHORTCUT_CLASSID_KEY, cid)
+	if LClass_ItemFreezeManager and LClass_ItemFreezeManager.Push then pcall(LClass_ItemFreezeManager.Push, LClass_ItemFreezeManager, oid) end
+	if layWorld_frmMailEx_frmSendMail_btnItem_Refresh then pcall(layWorld_frmMailEx_frmSendMail_btnItem_Refresh, bt) end
+	-- confere o que ficou na janela (erro de digitacao / campo vazio / anexo errado)
+	B.confere = (B.confere or 0) + 1
+	if eNome:getText() ~= dest or eTit:getText() ~= eu or bt:Get(EV_UI_SHORTCUT_OBJECTID_KEY) ~= oid then
+		if B.confere >= 3 then
+			WBOT_BolsaFim(agora, "mail window did not keep the fields (receiver/subject/attachment)", true)
+		end
+		return
+	end
+	B.confere = 0
+	local pacote = {eu, dest, "", oid, 0}
+	if layWorld_frmMailEx_frmSendMail_btMailSend_MailAttachYES then
+		pcall(layWorld_frmMailEx_frmSendMail_btMailSend_MailAttachYES, nil, pacote)
+	else
+		uiMailSendMail(eu, dest, "", oid, 0)
+	end
+	B.mail = {oid = oid, cid = cid, ate = agora + WBOT_BOLSA_CORREIO_RESPOSTA}
+	if WBOT_Log then pcall(WBOT_Log, "BAG mail: sending item " .. tostring(cid) .. " to " .. dest .. " (subject " .. eu .. ")") end
+	WBOT_Estado("Bag full: mailing to " .. dest)
+end
+
+-- ===== tick =====
+-- true = a bolsa esta cuidando (o tick para aqui). Nao comeca em luta, apanhando, morto, voando, dentro de cave nem
+-- no cave run; com a etapa em andamento, apanhando = volta a caca para lutar (e continua depois).
+function WBOT_Bolsa(agora)
+	local B = WBOT.bolsa
+	local c = WBOT_Posicao()
+	if c == nil then return false end
+	if B == nil then
+		if not WBOT_BolsaLigada() or agora < (WBOT.bolsaProx or 0) or agora < (WBOT.bolsaSemAte or 0) then return false end
+		WBOT.bolsaProx = agora + WBOT_BOLSA_INTERVALO
+		if WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
+		if WBOT_EmBatalha(agora) or agora < (WBOT.hpCaiuAte or 0) then return false end
+		local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+		if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) then return false end   -- termina a luta antes
+		local cheia, lst = WBOT_BolsaCheia()
+		if not cheia then return false end
+		if table.getn(WBOT_BolsaParaVender(lst)) == 0 and table.getn(WBOT_BolsaParaBanco(lst)) == 0 then
+			WBOT.bolsaSemAte = agora + WBOT_BOLSA_ESPERA
+			WBOT_BolsaAviso(agora, "bag full and nothing marked to sell or store (Loot tab: Auto sell / Warehouse)", true)
+			return false
+		end
+		B = {inicio = agora, ini = WBOT.ini, correio = {}}
+		WBOT.bolsa = B
+		if WBOT_Log then pcall(WBOT_Log, "BAG full: start") end
+	end
+	if agora < (WBOT.hpCaiuAte or 0) then return false end      -- apanhando: luta e volta depois
+	if B.fase == nil then
+		if not WBOT_BolsaProxFase(B, agora) then
+			local txt = string.format("bag done: sold %d, stored %d, mailed %d", B.vendidos or 0, B.guardados or 0, B.enviados or 0)
+			WBOT_BolsaFim(agora, txt, false)
+			return false
+		end
+	end
+	if agora - B.desde > WBOT_BOLSA_PRAZO then
+		local n = B.npc
+		WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
+		if n then WBOT.bolsaNpcRuim[n[5] .. ":" .. n[2] .. ":" .. n[3]] = agora + WBOT_BOLSA_ESPERA end
+		WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[B.fase] .. " at " .. tostring(n and n[4]) .. " did not work in " .. WBOT_BOLSA_PRAZO .. " s", true)
+		return true
+	end
+	if agora < (B.passo or 0) then return true end
+	B.passo = agora + WBOT_BOLSA_PASSO
+	-- v2.112: correio primeiro daqui mesmo (caixa do WBOT); sem resposta ou recusado = vai ao Post Officer
+	if B.fase == "correio" and B.direto ~= false and (B.mail == nil or B.mail.direto) and not WBOT_MailPeloNpc()
+			and not WBOT_BolsaJanelaAberta("correio") and agora >= (WBOT.mailDiretoRuimAte or 0) then
+		WBOT_IrFim()
+		WBOT_BolsaCorreio(agora, B, true)
+		return true
+	end
+	if WBOT_BolsaJanelaAberta(B.fase) then
+		B.aberta = true
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		if B.fase == "vender" then WBOT_BolsaVender(agora, B)
+		elseif B.fase == "banco" then WBOT_BolsaBanco(agora, B)
+		else WBOT_BolsaCorreio(agora, B) end
+		return true
+	end
+	local loc = WBOT_QNpcAjustar(B.npc)
+	local cc = WBOT_Posicao()
+	local d = WBOT_QDist(loc)
+	if cc ~= loc[1] or d > WBOT_BOLSA_PERTO then
+		WBOT_QIr(agora, loc)
+		WBOT_Estado(string.format("Bag full: going to %s (%d)", tostring(loc[4]), math.floor(d)))
+		return true
+	end
+	WBOT_IrFim()
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local aberto = dlg and dlg:getVisible() == true
+	if aberto and B.link and agora >= (B.linkProx or 0) then
+		B.linkProx = agora + WBOT_BOLSA_LINK
+		WBOT_BolsaClicarLink(B.link)
+		if WBOT_Log then pcall(WBOT_Log, "BAG " .. B.fase .. ": click " .. B.link) end
+		WBOT_Estado("Bag full: opening " .. WBOT_BOLSA_NOMES[B.fase])
+		return true
+	end
+	if not aberto then
+		B.link = nil
+		WBOT_NpcAbrirDialogo(agora, B.E, "bag " .. B.fase, loc[1], loc[2], loc[3], loc[4], loc[5])
+	end
+	WBOT_Estado("Bag full: talking to " .. tostring(loc[4]))
+	return true
+end
+
+-- -wbotmail (opcao A do usuario, so teste): pede a janela do correio pelo mesmo link do dialogo, sem falar com o NPC.
+-- v2.111 (log do AKG07: o teste foi feito a 3 do Post Officer e a v2.110 dizia "OPENED away" so porque o servidor
+-- respondeu; a janela fechou na hora): diz a distancia ate o Post Officer mais perto e, 2 s depois da resposta do
+-- servidor, se a janela continuou aberta. Resultados: o servidor nao respondeu / respondeu mas o client fechou a
+-- janela (conferencia de distancia do client) / abriu e ficou aberta.
+WBOT_MAILTESTE_ESPERA = 5     -- s esperando a resposta do servidor
+WBOT_MAILTESTE_FICA = 2       -- s com a janela aberta para contar como "ficou aberta"
+WBOT_MAILTESTE_PERTO = 10     -- abaixo disso o teste nao vale como "longe"
+
+function WBOT_BolsaTesteMail()
+	local agora = WBOT_Agora()
+	local c, x, y = WBOT_Posicao()
+	local npc = WBOT_BolsaNpc("mail")
+	local d = nil
+	if npc and c == npc[1] then d = WBOT_QDist(npc) end
+	WBOT.mailTeste = {ini = agora, dist = d, npc = npc}
+	local ok = WBOT_BolsaClicarLink("mail:NA?NA=0")
+	local onde = d and string.format("%d from %s (%d,%d)", math.floor(d), tostring(npc[4]), npc[2], npc[3])
+		or "no Post Officer on this map"
+	WBOT_BolsaAviso(agora, string.format("mail test at %s,%s,%s: %s; asked the Mail window (%s)", tostring(c),
+		tostring(x), tostring(y), onde, ok and "sent" or "no dialog handler"), true)
+	if d and d < WBOT_MAILTESTE_PERTO then
+		WBOT_BolsaAviso(agora, "mail test: you are next to the Post Officer; walk away (> " .. WBOT_MAILTESTE_PERTO .. ") for a real test", true)
+	end
+end
+
+-- chamado no OnUpdate (bot ligado ou parado)
+function WBOT_BolsaTesteTick(agora)
+	local T = WBOT.mailTeste
+	if T == nil then return end
+	local f = uiGetglobal("layWorld.frmMailEx")
+	local vis = f ~= nil and f:getVisible() == true
+	if vis then
+		T.visto = T.visto or agora
+	else
+		T.visto = nil
+	end
+	local onde = T.dist and string.format("%d from the Post Officer", math.floor(T.dist)) or "no Post Officer on this map"
+	if T.evento == nil then
+		if agora - T.ini > WBOT_MAILTESTE_ESPERA then
+			WBOT.mailTeste = nil
+			WBOT_BolsaAviso(agora, "mail test FAILED: the server did not answer (" .. onde .. ")", true)
+		end
+		return
+	end
+	if T.visto and agora - T.visto >= WBOT_MAILTESTE_FICA then
+		WBOT.mailTeste = nil
+		WBOT_BolsaAviso(agora, "mail test OK: the Mail window opened and stayed open (" .. onde .. ")", true)
+	elseif agora - T.evento >= WBOT_MAILTESTE_FICA + 1 then
+		WBOT.mailTeste = nil
+		WBOT_BolsaAviso(agora, "mail test FAILED: the server answered but the client closed the Mail window (" .. onde .. ")", true)
+	end
+end
+
+-- ===== v2.112: caixa de correio do WBOT (aba Loot > Warehouse) =====
+-- Pedido do usuario (04/12): a janela de Mail do jogo nao fica aberta longe do Post Officer (o client a fecha pela
+-- distancia, -wbotmail da v2.111). A caixa do WBOT faz o mesmo que o botao Send do jogo (frm_mail_ex.lua): chama
+-- uiMailSendMail(subject, receiver, texto, item, dinheiro) direto, sem a janela. No servidor do Nimbus o envio
+-- (CGameSystemMail_Svr::OnRecv_UserSendMail) nao confere NPC nem distancia; no oficial so testando.
+-- Resultado = EVENT_SendMailResult (1 = ok). Postagem: 1000 cobres com item ou dinheiro, 10 sem.
+WBOT_MAIL_RESPOSTA = 8          -- s esperando o resultado
+WBOT_MAIL_DIRETO_RUIM = 3600    -- s sem tentar o envio direto na bolsa cheia depois de um envio sem resposta
+
+function WBOT_MailTexto(nome)
+	local eb = WBOT_Filho(nome)
+	local s = eb and eb:getText()
+	if type(s) ~= "string" then return "" end
+	s = string.gsub(s, "^%s+", "")
+	return (string.gsub(s, "%s+$", ""))
+end
+
+function WBOT_MailSt(txt)
+	WBOT.mailSt = txt
+	local lb = WBOT_Filho("lbMailSt")
+	if lb then lb:SetText(txt or "") end
+end
+
+function WBOT_Mail_Desenha()
+	local bt = WBOT_Filho("btMailItem")
+	if bt == nil then return end
+	local icon = 0
+	local M = WBOT.mailItem
+	if M and M.cid then
+		local info = uiItemGetItemClassInfoByTableIndex(M.cid)
+		if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+	end
+	bt:SetNormalImage(icon)
+end
+
+function WBOT_Mail_DragIn(self, drag)
+	local src = uiGetglobal(drag)
+	if src == nil or src:Get(EV_UI_SHORTCUT_OWNER_KEY) ~= EV_UI_SHORTCUT_OWNER_ITEM then return end
+	local oid, c = src:Get(EV_UI_SHORTCUT_OBJECTID_KEY), src:Get(EV_UI_SHORTCUT_CLASSID_KEY)
+	if uiClearDrag then uiClearDrag() end
+	if oid == nil or oid == 0 then return end
+	if uiMailCanSendItem and uiMailCanSendItem(oid) == false then
+		WBOT_MailSt("This item cannot be mailed.")
+		return
+	end
+	WBOT.mailItem = {oid = oid, cid = c}
+	WBOT_Mail_Desenha()
+end
+
+function WBOT_Mail_Limpar(self)
+	WBOT.mailItem = nil
+	WBOT_Mail_Desenha()
+end
+
+function WBOT_MailEnviarClique()
+	local agora = WBOT_Agora()
+	if WBOT.mailDireto and WBOT.mailDireto.res == nil then WBOT_MailSt("Wait: sending..."); return end
+	if WBOT.bolsa and WBOT.bolsa.mail then WBOT_MailSt("Wait: the bot is mailing (bag full)."); return end
+	local dest = WBOT_CorreioNome()
+	if dest == "" then WBOT_MailSt("Write the receiver (Mail to)."); return end
+	local eu = uiGetMyInfo("Role") or ""
+	if dest == eu then WBOT_MailSt("You cannot mail yourself."); return end
+	local tit = WBOT_MailTexto("ebMailTit")
+	if tit == "" then tit = eu end
+	local txt = WBOT_MailTexto("ebMailTxt")
+	local g = tonumber(WBOT_MailTexto("ebMailG")) or 0
+	local a = tonumber(WBOT_MailTexto("ebMailA")) or 0
+	local cu = tonumber(WBOT_MailTexto("ebMailC")) or 0
+	if g < 0 then g = 0 end
+	if a < 0 then a = 0 end
+	if cu < 0 then cu = 0 end
+	local din = math.floor(g) * 10000 + math.floor(a) * 100 + math.floor(cu)
+	local oid = WBOT.mailItem and WBOT.mailItem.oid
+	if oid and uiItemGetBagItemInfoByObjectId(oid) == nil then
+		WBOT.mailItem = nil
+		WBOT_Mail_Desenha()
+		WBOT_MailSt("The item is not in the bag anymore.")
+		return
+	end
+	local post = (oid or din > 0) and WBOT_BOLSA_POSTAGEM or 10
+	local m1, m2 = uiGetMyInfo("Money")
+	if (tonumber(m1) or 0) + (tonumber(m2) or 0) < post + din then
+		WBOT_MailSt("Not enough money (postage " .. post .. " copper).")
+		return
+	end
+	if WBOT.mailJob then WBOT_MailSt("Wait: going to the Post Officer..."); return end
+	local P = {tit = tit, dest = dest, txt = txt, oid = oid, din = din}
+	if WBOT_MailPeloNpc() and not WBOT_BolsaJanelaAberta("correio") then
+		WBOT_MailJobComecar(agora, P, "official server: only from the Post Officer")
+		return
+	end
+	local ok, err = pcall(uiMailSendMail, tit, dest, txt, oid or 0, din)
+	if not ok then WBOT_MailSt("Send error: " .. tostring(err)); return end
+	WBOT.mailDireto = {ini = agora, oid = oid, dest = dest, P = P, job = WBOT_BolsaJanelaAberta("correio")}
+	WBOT_MailSt("Sending to " .. dest .. "...")
+	if WBOT_Log then pcall(WBOT_Log, string.format("BAG mail box: send to %s subject '%s' item %s money %d", dest, tit, tostring(oid), din)) end
+end
+
+-- chamado no OnUpdate (bot ligado ou parado)
+function WBOT_MailDiretoTick(agora)
+	local D = WBOT.mailDireto
+	if D == nil then return end
+	if D.res == 1 then
+		WBOT.mailDireto = nil
+		WBOT.mailDiretoRuimAte = nil
+		if D.oid and WBOT.mailItem and WBOT.mailItem.oid == D.oid then WBOT.mailItem = nil; WBOT_Mail_Desenha() end
+		local eb = WBOT_Filho("ebMailTxt")
+		if eb then eb:SetText("") end
+		WBOT_MailSt("Sent to " .. D.dest .. " (OK).")
+		if D.fechar then WBOT_QEsconde("layWorld.frmMailEx") end
+		if WBOT_Log then pcall(WBOT_Log, "BAG mail box: sent to " .. D.dest .. " (OK)") end
+	elseif D.res ~= nil then
+		WBOT.mailDireto = nil
+		if WBOT_Log then pcall(WBOT_Log, "BAG mail box: refused, result " .. tostring(D.res)) end
+		if D.P and not D.job then            -- v2.113: daqui nao vale: vai ao Post Officer e manda pela janela
+			WBOT.mailPrecisaNpc = true
+			WBOT_MailJobComecar(agora, D.P, "refused here")
+			return
+		end
+		WBOT_MailSt("FAILED: the server refused (result " .. tostring(D.res) .. ").")
+	elseif agora - D.ini > WBOT_MAIL_RESPOSTA then
+		WBOT.mailDireto = nil
+		WBOT.mailDiretoRuimAte = agora + WBOT_MAIL_DIRETO_RUIM
+		if D.P and not D.job then
+			WBOT.mailPrecisaNpc = true
+			if WBOT_Log then pcall(WBOT_Log, "BAG mail box: no answer in " .. WBOT_MAIL_RESPOSTA .. " s") end
+			WBOT_MailJobComecar(agora, D.P, "no answer here")
+			return
+		end
+		WBOT_MailSt("FAILED: no answer from the server (needs the Post Officer?).")
+		if WBOT_Log then pcall(WBOT_Log, "BAG mail box: no answer in " .. WBOT_MAIL_RESPOSTA .. " s") end
+	end
+end
+
+-- ===== v2.113: caixa do WBOT pelo Post Officer =====
+-- Oficial (teste do usuario 04/12): uiMailSendMail sem a janela do correio aberta pelo dialogo do Post Officer e
+-- recusado (result 0), ate do lado dele; com a janela aberta pelo NPC o envio passa. Entao o Send da caixa, no
+-- oficial (ou depois de uma recusa daqui), anda ate o Post Officer mais perto, abre o dialogo, clica o link do correio
+-- e manda pela funcao com a janela aberta. Bot ligado ou parado (OnUpdate); com o bot ligado o tick espera.
+WBOT_MAIL_JOB_PRAZO = 150      -- s para chegar, abrir e mandar
+WBOT_MAIL_JOB_PERTO = 4        -- distancia para falar com o Post Officer
+WBOT_MAIL_JOB_LINK = 1.5       -- s entre cliques no link do correio
+
+function WBOT_MailPeloNpc()
+	if WBOT.mailPrecisaNpc ~= nil then return WBOT.mailPrecisaNpc end   -- aprendido (recusa / sem resposta daqui)
+	return WBOT_FORM_OBJ ~= nil   -- oficial: so pelo Post Officer
+end
+
+function WBOT_MailJobComecar(agora, P, motivo)
+	local npc = WBOT_BolsaNpc("mail")
+	local c = WBOT_Posicao()
+	if npc == nil or c == nil or npc[1] ~= c then
+		WBOT_MailSt("FAILED: no Post Officer in this map. Go to one and Send again.")
+		if WBOT_Log then pcall(WBOT_Log, "BAG mail box: " .. tostring(motivo) .. "; no Post Officer in this map") end
+		return
+	end
+	WBOT.mailJob = {P = P, npc = npc, E = {}, ini = agora}
+	WBOT_MailSt("Going to " .. tostring(npc[4]) .. " to send...")
+	if WBOT_Log then pcall(WBOT_Log, string.format("BAG mail box: %s: going to %s at %d,%d", tostring(motivo), tostring(npc[4]), npc[2], npc[3])) end
+end
+
+function WBOT_MailJobFim(txt, falhou)
+	WBOT.mailJob = nil
+	if WBOT_IrFim then pcall(WBOT_IrFim) end
+	WBOT_MailSt(txt)
+	if WBOT_Log then pcall(WBOT_Log, "BAG mail box: " .. txt) end
+end
+
+-- chamado no OnUpdate (bot ligado ou parado); true = cuidando (o tick do bot espera)
+function WBOT_MailJobTick(agora)
+	local J = WBOT.mailJob
+	if J == nil then return false end
+	local P = J.P
+	if agora - J.ini > WBOT_MAIL_JOB_PRAZO then
+		WBOT_MailJobFim("FAILED: could not open the Mail at " .. tostring(J.npc[4]) .. " in " .. WBOT_MAIL_JOB_PRAZO .. " s.", true)
+		return false
+	end
+	if P.oid and uiItemGetBagItemInfoByObjectId(P.oid) == nil then
+		WBOT.mailItem = nil
+		WBOT_Mail_Desenha()
+		WBOT_MailJobFim("The item is not in the bag anymore.", true)
+		return false
+	end
+	if agora < (J.passo or 0) then return true end
+	J.passo = agora + 0.3
+	if WBOT_BolsaJanelaAberta("correio") then
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		if J.abriuEm == nil then J.abriuEm = agora; return true end
+		if agora - J.abriuEm < 0.6 then return true end   -- a janela termina de abrir
+		local ok, err = pcall(uiMailSendMail, P.tit, P.dest, P.txt, P.oid or 0, P.din)
+		WBOT.mailJob = nil
+		if not ok then WBOT_MailSt("Send error: " .. tostring(err)); return false end
+		WBOT.mailDireto = {ini = agora, oid = P.oid, dest = P.dest, P = P, job = true, fechar = true}
+		WBOT_MailSt("Sending to " .. P.dest .. " at the Post Officer...")
+		if WBOT_Log then pcall(WBOT_Log, "BAG mail box: Mail open at " .. tostring(J.npc[4]) .. ": sending to " .. P.dest) end
+		return true
+	end
+	local loc = WBOT_QNpcAjustar(J.npc)
+	local d = WBOT_QDist(loc)
+	if d > WBOT_MAIL_JOB_PERTO then
+		-- anda direto (WBOT_QIr usa a fila do tick, que nao roda com o bot parado): pede de novo parado 3 s
+		local _, px, py = WBOT_Posicao()
+		if J.andou == nil or (px and J.px and math.abs(px - J.px) + math.abs(py - J.py) > 1) then J.andou = agora; J.px, J.py = px, py end
+		if J.pediu == nil or agora - J.andou > 3 then
+			J.pediu, J.andou = agora, agora
+			WBOT_Andar("mail:post", loc[1], loc[2], loc[3], loc[4])
+		end
+		WBOT_MailSt(string.format("Going to %s (%d)...", tostring(loc[4]), math.floor(d)))
+		if WBOT.ligado then WBOT_Estado(string.format("Mail: going to %s (%d)", tostring(loc[4]), math.floor(d))) end
+		return true
+	end
+	WBOT_IrFim()
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local aberto = dlg and dlg:getVisible() == true
+	if aberto then
+		if J.dlgDesde == nil then J.dlgDesde = agora end
+		local link = J.link
+		if link == nil and agora - J.dlgDesde > 2 then link = "mail:NA?NA=0" end   -- sem o evento: o link conhecido
+		if link and agora >= (J.linkProx or 0) then
+			J.linkProx = agora + WBOT_MAIL_JOB_LINK
+			WBOT_BolsaClicarLink(link)
+			if WBOT_Log then pcall(WBOT_Log, "BAG mail box: click " .. link) end
+		end
+	else
+		J.dlgDesde, J.link = nil, nil
+		WBOT_NpcAbrirDialogo(agora, J.E, "mail box", loc[1], loc[2], loc[3], loc[4], loc[5])
+	end
+	WBOT_MailSt("Opening the Mail at " .. tostring(loc[4]) .. "...")
+	if WBOT.ligado then WBOT_Estado("Mail: opening the Mail at " .. tostring(loc[4])) end
+	return true
+end
+end -- ===== fim 14_bolsa.lua =====
 do -- ===== modulo 15_best.lua =====
 -- v2.54 BESTIARY (pedido do usuario): lista dos mobs ja mortos (retrato e nome), separada em Mobs e Bosses; ao clicar
 -- mostra os drops ja vistos no corpo, o ouro por morte (caixa ouro/prata/cobre como a da bolsa "i"), nivel, vida,
@@ -3110,6 +4171,239 @@ function WBOT_BestLinha(i)
 	end
 end
 end -- ===== fim 15_best.lua =====
+do -- ===== modulo 16_save.lua =====
+-- WBOT modulo 16_save: aba Save (v2.103): salvar a configuracao com um nome e importar em outro personagem.
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+--
+-- Arquivo comum do PC: <pasta ui>/wbot_saves.txt, um bloco por save:
+--   S<TAB>nome<TAB>personagem<TAB>data
+--   chave=valor            (as chaves do wbot_<personagem>.cfg)
+--   E
+-- Gravado por .tmp + troca (como o Bestiary). Cada janela rele o arquivo a cada WBOT_SAVE_RELER s com a aba aberta
+-- e redesenha quando muda: o save feito num client aparece nos outros sem -wbotr.
+-- Importar copia as chaves para o cfg deste personagem (as que o save nao tem saem, para ficar igual), menos as do
+-- proprio personagem (WBOT_SAVE_FORA), e recarrega a janela na hora.
+
+WBOT_SAVE_ARQ = "wbot_saves.txt"
+WBOT_SAVE_RELER = 2
+WBOT_SAVE_LINHAS = 10
+WBOT_SAVE_NOME_MAX = 24
+-- coisas do personagem (nao vao no save nem sao trocadas ao importar)
+WBOT_SAVE_FORA = {
+	WBotPagina = true, WBotMin = true, WBotLog = true,
+	WBotQSel = true, WBotQDes = true, WBotQPonto = true, WBotNpcAus = true,
+	WBotEncOid = true, WBotEncCls = true,
+	WBotEntra = true, WBotEntraT = true,
+	WBotBestVis = true, WBotBestVer = true,
+	WBotTravaRangePos = true, WBotConf = true,
+}
+WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink"}
+
+function WBOT_SaveFora(k)
+	if WBOT_SAVE_FORA[k] then return true end
+	for _, p in ipairs(WBOT_SAVE_FORA_PREFIXO) do
+		if string.sub(k, 1, string.len(p)) == p then return true end
+	end
+	return false
+end
+
+function WBOT_SaveTexto()
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return nil end
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_SAVE_ARQ, "r")
+	if not ok or f == nil then return "" end
+	local t = f:read("*a") or ""
+	f:close()
+	return t
+end
+
+-- lista {{nome, char, data, v = {chave = valor}}} na ordem do arquivo; so blocos completos (com E)
+function WBOT_SaveLer(texto)
+	local lista, atual = {}, nil
+	local ini = 1
+	while ini <= string.len(texto) do
+		local _, fim, linha = string.find(texto, "([^\n]*)\n?", ini)
+		if fim == nil or fim < ini then break end
+		ini = fim + 1
+		linha = string.gsub(linha, "\r$", "")
+		local _, _, nome, ch, dt = string.find(linha, "^S\t([^\t]*)\t([^\t]*)\t?(.*)$")
+		if nome then
+			atual = {nome = nome, char = ch, data = dt, v = {}}
+		elseif linha == "E" then
+			if atual then table.insert(lista, atual) end
+			atual = nil
+		elseif atual then
+			local _, _, k, v = string.find(linha, "^([%w_]+)=(.*)$")
+			if k then atual.v[k] = v end
+		end
+	end
+	return lista
+end
+
+function WBOT_SaveLista()
+	local t = WBOT_SaveTexto()
+	if t ~= nil and t ~= WBOT.saveTexto then
+		WBOT.saveTexto = t
+		WBOT.saveLista = WBOT_SaveLer(t)
+	end
+	return WBOT.saveLista or {}
+end
+
+function WBOT_SaveEscrever(lista)
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return false end
+	local partes = {}
+	for _, s in ipairs(lista) do
+		table.insert(partes, "S\t" .. s.nome .. "\t" .. (s.char or "") .. "\t" .. (s.data or ""))
+		local ks = {}
+		for k, _ in pairs(s.v) do table.insert(ks, k) end
+		table.sort(ks)
+		for _, k in ipairs(ks) do table.insert(partes, k .. "=" .. s.v[k]) end
+		table.insert(partes, "E")
+	end
+	local texto = table.concat(partes, "\n") .. "\n"
+	local nome = string.gsub(tostring(WBOT_CfgNome() or "x"), "[^%w]", "_")
+	local tmp = WBOT_CFG_DIR .. "wbot_saves_" .. nome .. ".tmp"
+	local ok, f = pcall(io.open, tmp, "w")
+	if not ok or f == nil then return false end
+	f:write(texto)
+	f:close()
+	local okR = false
+	if os and os.rename then
+		pcall(os.remove, WBOT_CFG_DIR .. WBOT_SAVE_ARQ)
+		local ok2, r = pcall(os.rename, tmp, WBOT_CFG_DIR .. WBOT_SAVE_ARQ)
+		okR = ok2 and r
+	end
+	if not okR then
+		local ok3, g = pcall(io.open, WBOT_CFG_DIR .. WBOT_SAVE_ARQ, "w")
+		if not ok3 or g == nil then return false end
+		g:write(texto)
+		g:close()
+		if os and os.remove then pcall(os.remove, tmp) end
+	end
+	WBOT.saveTexto = nil
+	return true
+end
+
+function WBOT_SaveMsg(t)
+	local lb = WBOT_Filho("lbSvMsg")
+	if lb then lb:SetText(t) end
+end
+
+-- botao Save: grava a configuracao deste personagem com o nome da caixa (mesmo nome = substitui)
+function WBOT_SaveSalvar()
+	if WBOT_Salvar then pcall(WBOT_Salvar) end   -- caixas de texto ainda nao gravadas
+	local eb = WBOT_Filho("ebSvNome")
+	local nome = eb and eb:getText() or ""
+	nome = string.gsub(nome, "[\t\r\n=]", " ")
+	nome = string.gsub(nome, "^%s+", "")
+	nome = string.gsub(nome, "%s+$", "")
+	if string.len(nome) > WBOT_SAVE_NOME_MAX then nome = string.sub(nome, 1, WBOT_SAVE_NOME_MAX) end
+	if nome == "" then WBOT_SaveMsg("Type a save name first."); return end
+	if not WBOT_CfgCarregar() or not WBOT_CFG.ok then WBOT_SaveMsg("Cannot write files here."); return end
+	local v = {}
+	for k, val in pairs(WBOT_CFG.v) do
+		if not WBOT_SaveFora(k) then v[k] = val end
+	end
+	local data = (os and os.date) and os.date("%d/%m %H:%M") or ""
+	local lista, achou = {}, false
+	for _, s in ipairs(WBOT_SaveLer(WBOT_SaveTexto() or "")) do
+		if s.nome == nome then
+			table.insert(lista, {nome = nome, char = WBOT_CfgNome(), data = data, v = v})
+			achou = true
+		else
+			table.insert(lista, s)
+		end
+	end
+	if not achou then table.insert(lista, {nome = nome, char = WBOT_CfgNome(), data = data, v = v}) end
+	if WBOT_SaveEscrever(lista) then
+		WBOT_SaveMsg((achou and "Replaced: " or "Saved: ") .. nome)
+		pcall(WBOT_Log, "SAVE " .. nome)
+	else
+		WBOT_SaveMsg("Could not write " .. WBOT_SAVE_ARQ)
+	end
+	WBOT_SaveDesenhar()
+end
+
+-- botao Import da linha i: copia o save para este personagem e recarrega a janela
+function WBOT_SaveImportar(i)
+	local s = WBOT_SaveLista()[(WBOT.saveIni or 0) + i]
+	if s == nil then return end
+	if not WBOT_CfgCarregar() then return end
+	for k, _ in pairs(WBOT_CFG.v) do        -- o que o save nao tem volta ao padrao
+		if s.v[k] == nil and not WBOT_SaveFora(k) then WBOT_CFG.v[k] = nil end
+	end
+	for k, val in pairs(s.v) do
+		if not WBOT_SaveFora(k) then
+			WBOT_CFG.v[k] = val
+			if uiSetUserConfig then pcall(uiSetUserConfig, k, val) end
+		end
+	end
+	WBOT_CfgGravar()
+	-- a janela inteira com os valores novos (sem -wbotr)
+	WBOT.bestVer = nil
+	pcall(WBOT_Carregar)
+	pcall(WBOT_LootCarregar)
+	pcall(WBOT_Bloq_Carregar)
+	pcall(WBOT_FayCarregar)
+	pcall(WBOT_FollowCarregar)
+	pcall(WBOT_QPontoMostrar)
+	WBOT_SaveMsg("Imported: " .. s.nome .. " (from " .. (s.char or "?") .. ")")
+	pcall(WBOT_Log, "SAVE import " .. s.nome .. " from " .. (s.char or "?"))
+	WBOT_SaveDesenhar()
+end
+
+function WBOT_SaveRolar(d)
+	local n = table.getn(WBOT_SaveLista())
+	local ini = (WBOT.saveIni or 0) + d * WBOT_SAVE_LINHAS
+	if ini > n - 1 then ini = n - 1 end
+	if ini < 0 then ini = 0 end
+	ini = ini - math.mod(ini, WBOT_SAVE_LINHAS)
+	WBOT.saveIni = ini
+	WBOT_SaveDesenhar()
+end
+
+function WBOT_SaveDesenhar()
+	local lista = WBOT_SaveLista()
+	local n = table.getn(lista)
+	local ini = WBOT.saveIni or 0
+	if ini >= n then ini = math.max(0, n - 1); ini = ini - math.mod(ini, WBOT_SAVE_LINHAS); WBOT.saveIni = ini end
+	for i = 1, WBOT_SAVE_LINHAS do
+		local s = lista[ini + i]
+		local lb, bt = WBOT_Filho("lbSv" .. i), WBOT_Filho("btSvImp" .. i)
+		if lb then
+			if s then
+				lb:SetText(s.nome .. " - " .. (s.char or "") .. ((s.data and s.data ~= "") and (" " .. s.data) or ""))
+				lb:Show()
+			else
+				lb:SetText("")
+				lb:Hide()
+			end
+		end
+		if bt then if s then bt:Show() else bt:Hide() end end
+	end
+	local vazio = WBOT_Filho("lbSvVazio")
+	if vazio then if n == 0 then vazio:Show() else vazio:Hide() end end
+	local pg = WBOT_Filho("lbSvPag")
+	if pg then
+		if n > WBOT_SAVE_LINHAS then
+			pg:SetText((ini + 1) .. "-" .. math.min(n, ini + WBOT_SAVE_LINHAS) .. " of " .. n)
+		else
+			pg:SetText("")
+		end
+	end
+	WBOT.saveDesenhado = WBOT.saveTexto
+end
+
+-- no OnUpdate: com a aba Save aberta, rele o arquivo e redesenha se outro client salvou
+function WBOT_SaveTick(agora)
+	if WBOT.pagina ~= "save" then return end
+	if agora < (WBOT.saveProx or 0) then return end
+	WBOT.saveProx = agora + WBOT_SAVE_RELER
+	local f = WBOT_Form()
+	if f == nil or (f.getVisible and not f:getVisible()) then return end
+	WBOT_SaveLista()
+	if WBOT.saveTexto ~= WBOT.saveDesenhado then WBOT_SaveDesenhar() end
+end
+end -- ===== fim 16_save.lua =====
 do -- ===== modulo 20_quest.lua =====
 -- WBOT modulo 20_quest: Quests: painel, analise do texto, objetivo, entrega, modo Quest.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -3613,8 +4907,10 @@ end
 function WBOT_QEntregaPerto(lista)
 	local c = WBOT_Posicao()
 	local melhor, nomeM, dm = nil, nil, nil
+	local agora = WBOT_Agora()
 	for _, v in ipairs(lista) do
-		if WBOT.qSel[v[1]] and uiTaskCanFinishTask(v[1]) == true then
+		-- v2.109: a entrega que nao sai fica de lado (WBOT_QEntregaTrava): antes a entrega ignorava o qPular
+		if WBOT.qSel[v[1]] and uiTaskCanFinishTask(v[1]) == true and (WBOT.qPular[v[1]] or 0) <= agora then
 			if v[1] == WBOT.qEntregando then return v[1], v[2] end
 			local a = WBOT_QAnalisar(v[1])
 			local e = a and a.entrega
@@ -3705,8 +5001,49 @@ function WBOT_QViagem(agora, loc, aPe)
 	return ok and r
 end
 
+-- v2.108 (print do usuario: "Failed to auto-path [Belvedere (50,-389)->Moon Dragon Village(1413,1325)]" sem parar; a
+-- quest route mandou o Char11 a Flower Faerie (quest 2568) em outro continente, sem teleporte do nivel dele, e o prazo
+-- da ida era de 18 min): indo a outro mapa sem teleporte, WBOT_Q_MAPA_PRESO s sem sair do lugar = nao ha caminho
+-- daqui para esse mapa (WBOT.mapaSemCaminho por WBOT_Q_MAPA_SEM s): a quest da rota e pulada e a quest atual fica de lado.
+WBOT_Q_MAPA_PRESO = 20
+WBOT_Q_MAPA_SEM = 1800
+
+function WBOT_MapaSemCaminho(c, tc, agora)
+	if c == nil or tc == nil or c == tc or WBOT.mapaSemCaminho == nil then return false end
+	return (WBOT.mapaSemCaminho[c .. ">" .. tc] or 0) > agora
+end
+
+function WBOT_QMapaPreso(agora, loc)
+	local c, x, y = WBOT_Posicao()
+	if c == nil or x == nil or loc[1] == nil or c == loc[1] then WBOT.qMapaIr = nil; return false end
+	local chave = c .. ">" .. loc[1]
+	local M = WBOT.qMapaIr
+	if M == nil or M.chave ~= chave or math.abs(x - M.x) + math.abs(y - M.y) > 3 then
+		WBOT.qMapaIr = {chave = chave, x = x, y = y, desde = agora}
+		return false
+	end
+	if agora - M.desde < WBOT_Q_MAPA_PRESO then return false end
+	WBOT.qMapaIr = nil
+	WBOT.mapaSemCaminho = WBOT.mapaSemCaminho or {}
+	WBOT.mapaSemCaminho[chave] = agora + WBOT_Q_MAPA_SEM
+	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST no way from map %d to map %d (%s): did not move in %d s",
+		c, loc[1], tostring(loc[4]), WBOT_Q_MAPA_PRESO)) end
+	WBOT_IrFim()
+	if WBOT.qProx and WBOT.qProx.alvo then
+		WBOT_RotaQPular(WBOT.qProx.alvo, "no way to map " .. loc[1])
+		WBOT.qProx = nil
+	elseif WBOT.qAtual then
+		WBOT.qPular[WBOT.qAtual] = agora + WBOT_Q_DEPOIS
+		WBOT.qMotivo = "No way to map " .. loc[1] .. ", quest set aside"
+		WBOT_Estado(WBOT.qMotivo)
+		WBOT.qAtual, WBOT.qEntregando = nil, nil
+	end
+	return true
+end
+
 function WBOT_QIr(agora, loc, aPe)
-	if not WBOT.qViagemDentro and WBOT_QViagem(agora, loc, aPe) then return "travel" end
+	if not WBOT.qViagemDentro and WBOT_QViagem(agora, loc, aPe) then WBOT.qMapaIr = nil; return "travel" end
+	if WBOT_QMapaPreso(agora, loc) then return "stuck" end
 	local chave = "q:" .. loc[1] .. ":" .. loc[2] .. ":" .. loc[3]
 	if WBOT.qIndo ~= chave then        -- destino novo (ou o modo Quest zerou o qIndo): comeca de novo
 		WBOT.qIndo = chave
@@ -3844,7 +5181,21 @@ end
 
 -- v1.128: quest repetivel sem ser de reputacao (once 0, nao diaria; WBOT_QREPETE)
 function WBOT_QRepetivel(id)
-	return WBOT_QREPETE ~= nil and WBOT_QREPETE[id] ~= nil
+	if WBOT_QREPETE ~= nil and WBOT_QREPETE[id] ~= nil then return true end
+	-- v2.113: reputacao tambem se pega de novo (once 0, nao diaria)
+	local d = WBOT_QDADOR and WBOT_QDADOR[id]
+	return d ~= nil and d[6] == 1
+end
+
+-- v2.113: quem da a quest = {cena, x, y, nome, tipo}: dados da rota; senao WBOT_QDADOR (todas as quests,
+-- inclusive reputacao/diarias, que ficam fora da rota e o time nao achava)
+function WBOT_QDadorLoc(q)
+	local r = WBOT_QROTA and WBOT_QROTA[q]
+	local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
+	if n then return {n[2], n[3], n[4], n[1], r[7]} end
+	local d = WBOT_QDADOR and WBOT_QDADOR[q]
+	if d then return {d[3], d[4], d[5], d[2], d[1]} end
+	return nil
 end
 
 -- eventos (do wtWBotTick): dialogo do NPC e dialogo de concluir
@@ -3856,6 +5207,9 @@ function WBOT_QEvento(event, arg)
 	end
 	local fv = (WBOT.followViagem or 0) > WBOT_Agora()   -- v1.166: Follow entrando/saindo de cave
 	local fq = (WBOT.followQAte or 0) > WBOT_Agora()   -- v2.94: Follow pegando/entregando as quests do lider
+	-- v2.104: a resposta do servidor pode vir depois dos 2 s (fila ocupada): entregando/pegando no Follow tambem vale
+	if not fq and not WBOT.modoQuest and WBOT_FollowQLigado and WBOT_FollowQLigado()
+			and (WBOT.qEntregando or WBOT.qConcluir or (WBOT.qProx and WBOT.qProx.follow)) then fq = true end
 	if not WBOT.ligado or not (WBOT.modoQuest or WBOT.caveRun or fv or fq) or arg == nil then return end   -- v1.149: cave run
 	if event == "event_interactive_with_npc" then
 		local texto = arg[2]
@@ -3949,11 +5303,13 @@ function WBOT_QEvento(event, arg)
 		if q == nil then return end
 		local _, _, link = string.find(texto, 'hlink="String:(task:TryFinish%?id=' .. q .. '[^%d][^"]*)"')
 		if link == nil then _, _, link = string.find(texto, 'hlink="String:(task:TryFinish%?id=' .. q .. ')"') end
+		WBOT_QEntregaDialogo(q, texto, link)   -- v2.109: o dialogo abriu (com ou sem o link de entrega)
 		if link then
 			WBOT_Fila(function() uiPost(link) end, WBOT_ESPERA_DIALOGO)
 			local _, _, obj = string.find(link, "npc=(%d+)")
 			WBOT.qNpcObj = obj and {tonumber(obj), WBOT.qEntregando} or nil
 			WBOT.qEsconder = WBOT_Agora() + 0.3
+			WBOT.qFimPostou = WBOT_Agora()   -- v2.104: o Follow nao fala de novo com o NPC enquanto espera a resposta
 			WBOT_Estado("Delivering quest")
 		end
 	elseif event == "event_show_task_dialog" then
@@ -3972,6 +5328,69 @@ function WBOT_QEvento(event, arg)
 			WBOT.qAceitar = {WBOT.qProx.id, WBOT_Agora() + 0.3}   -- v1.111
 		end
 	end
+end
+
+-- v2.109 (log do AKG: 5h30 em "Click Coward Aborigine to deliver" com a quest 86 pronta; o time inteiro esperando):
+-- a entrega nao tinha limite. Perto do NPC sem entregar por WBOT_Q_ENTREGA_MAX s = a quest fica de lado
+-- WBOT_Q_ENTREGA_DEPOIS s e o log diz se o dialogo abriu e quais links ele trouxe.
+WBOT_Q_ENTREGA_MAX = 120
+WBOT_Q_ENTREGA_DEPOIS = 900
+
+function WBOT_QEntregaReg(q, agora)
+	WBOT.qEntregaT = WBOT.qEntregaT or {}
+	local T = WBOT.qEntregaT[q]
+	if T == nil or agora - (T.visto or 0) > 30 then
+		T = {ini = agora, dialogos = 0, semLink = 0}
+		WBOT.qEntregaT[q] = T
+	end
+	T.visto = agora
+	return T
+end
+
+-- event_interactive_with_npc durante a entrega
+function WBOT_QEntregaDialogo(q, texto, link)
+	local T = WBOT_QEntregaReg(q, WBOT_Agora())
+	T.dialogos = T.dialogos + 1
+	if link then return end
+	T.semLink = T.semLink + 1
+	local ls = {}
+	for l in WBOT_Itera(texto, 'hlink="String:([^"]*)"') do
+		table.insert(ls, l)
+		if table.getn(ls) >= 8 then break end
+	end
+	T.links = table.concat(ls, " | ")
+	if T.semLink == 1 and WBOT_Log then
+		pcall(WBOT_Log, string.format("QUEST deliver %d: the NPC dialog has no TryFinish link for it; links: %s",
+			q, T.links ~= "" and T.links or "(none)"))
+	end
+end
+
+-- true = a quest foi posta de lado (o tick ja cuidou)
+function WBOT_QEntregaTrava(agora, q, e, nome)
+	local T = WBOT_QEntregaReg(q, agora)
+	if agora - T.ini < WBOT_Q_ENTREGA_MAX then return false end
+	local motivo
+	if T.dialogos == 0 then
+		motivo = "the NPC dialog never opened"
+	elseif T.semLink > 0 then
+		motivo = "the NPC does not offer the delivery (no TryFinish link)"
+	else
+		motivo = "the game did not finish it (bag full?)"
+	end
+	if WBOT_Log then
+		pcall(WBOT_Log, string.format("QUEST %d %s: not delivered to %s in %d s (%d tries, %d dialogs): %s; set aside %d s",
+			q, tostring(nome), tostring(e[4]), WBOT_Q_ENTREGA_MAX, WBOT.qTentativas or 0, T.dialogos, motivo,
+			WBOT_Q_ENTREGA_DEPOIS))
+	end
+	WBOT.qEntregaT[q] = nil
+	WBOT.qPular[q] = agora + WBOT_Q_ENTREGA_DEPOIS
+	WBOT.qMotivo = "Cannot deliver " .. tostring(nome) .. ": " .. motivo
+	if uiClientMsg then pcall(uiClientMsg, "WBOT: " .. WBOT.qMotivo, true) end
+	WBOT.qEntregando, WBOT.qTentativas, WBOT.qAtual = nil, 0, nil
+	WBOT_QEsconde("layWorld.frmDialogerEx")
+	WBOT_QEsconde("layWorld.frmTaskEx")
+	WBOT_Estado(WBOT.qMotivo)
+	return true
 end
 
 function WBOT_QEsconde(nome)
@@ -4452,6 +5871,7 @@ function WBOT_Quest(agora)
 			WBOT_QIr(agora, e)
 			WBOT_Estado(string.format("Going to %s (%d)", e[4], math.floor(d)))
 		else
+			if WBOT_QEntregaTrava(agora, q, e, nome) then return true end   -- v2.109
 			WBOT_QFalar(agora, e[4], e[5])
 			if (WBOT.qTentativas or 0) > 4 then
 				WBOT_Estado("Click " .. e[4] .. " to deliver")
@@ -4468,6 +5888,16 @@ function WBOT_Quest(agora)
 		if rd ~= nil then return rd end
 	end
 	local o = a.obj[1]
+	-- v2.106: mob com ponto de caca fixo (WBOT_Q_MOB_PONTO) entre os alvos que faltam: vai a ele, nesse ponto
+	WBOT.qPontoFixo = nil
+	for _, ob in ipairs(a.obj or {}) do
+		local pf = WBOT_QMobPonto(ob[4])
+		if pf then
+			o = {pf[1], pf[2], pf[3], ob[4], ob[5], ob[6]}
+			WBOT.qPontoFixo = {pf[1], pf[2], pf[3], nome = ob[4], ate = agora + 2}
+			break
+		end
+	end
 	-- v2.49: quest que so pede um item ganho em OUTRA quest (1338 Mystic Key <- Blaze Token das 1337/1335): faz ou entrega
 	-- a outra, se ela esta aceita; senao vai ao chefe da cave mesmo assim
 	local ex = WBOT_QEXTRA[q]
@@ -4715,7 +6145,10 @@ function WBOT_Quest(agora)
 	local c = WBOT_Posicao()
 	pcall(WBOT_QSpawnVigia, agora)   -- v2.78
 	local sp = WBOT.qSpawn
-	if sp and sp.q == q and sp.ponto == chave and agora < sp.ate and sp[1] == c then
+	if WBOT.qPontoFixo then
+		WBOT.ini = {WBOT.qPontoFixo[1], WBOT.qPontoFixo[2], WBOT.qPontoFixo[3]}   -- v2.106: ponto fixo, sem trocar de spawn
+		WBOT.qSpawn = nil
+	elseif sp and sp.q == q and sp.ponto == chave and agora < sp.ate and sp[1] == c then
 		WBOT.ini = {c, sp[2], sp[3]}   -- v1.164: so havia mobs completos no ponto: caca no spawn do que falta
 	elseif WBOT.qPontoReal and WBOT.qPontoReal[1] == chave then
 		WBOT.ini = {c, WBOT.qPontoReal[2], WBOT.qPontoReal[3]}   -- v1.100: ponto do link inalcancavel
@@ -4944,7 +6377,24 @@ function WBOT_QSpawnsDe(q)
 	return r
 end
 
+-- v2.106 (pedido do usuario: o Elite Wolf King nao era achado; o link e o npc.dat dao 415,613 e ele fica perto de
+-- 413,626; o bot seguia um Guard of Wolf King e o ponto ia para 397,597): mob que se caca num ponto fixo. Nome do mob =
+-- {cena, x, y}. O ponto nao muda (sem troca de grupo de spawns nem "seguir o mob").
+WBOT_Q_MOB_PONTO = {
+	["Elite Wolf King"] = {1, 413, 626},
+}
+
+function WBOT_QMobPonto(nome)
+	if type(nome) ~= "string" or nome == "" then return nil end
+	if WBOT_Q_MOB_PONTO[nome] then return WBOT_Q_MOB_PONTO[nome] end
+	for k, p in pairs(WBOT_Q_MOB_PONTO) do
+		if string.find(nome, k, 1, true) then return p end   -- "Kill Elite Wolf King 0/1"
+	end
+	return nil
+end
+
 function WBOT_QSpawnPode(agora)
+	if WBOT.qPontoFixo and agora < (WBOT.qPontoFixo.ate or 0) then return false end   -- v2.106
 	if not WBOT.modoQuest or WBOT.qNoPonto == nil or WBOT.qAlvoNome == nil or WBOT.qAtual == nil then return false end
 	if agora < (WBOT.rotaCaveAte or 0) or agora < (WBOT.atacadoAte or 0) then return false end
 	-- em time quem escolhe o lugar e o lider
@@ -5627,6 +7077,8 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 			if pg and WBOT_NpcAusente(pg[5]) then a = nil end   -- v1.128: NPC que nao existe
 			if WBOT_NpcAusente(q[7]) or WBOT_NpcAusente(q[8]) then a = nil end
 			if a and perto and not WBOT_RotaQPerto(id, q, a, perto) then a = nil end   -- v2.80
+			-- v2.108: mapa sem caminho daqui (visto ao tentar ir)
+			if a and e and (WBOT_MapaSemCaminho(c, a[2], agora) or WBOT_MapaSemCaminho(c, e[2], agora)) then a = nil end
 			if a and e and (uiTaskIsFinished(id) ~= true or (WBOT_QRepetivel(id) and pg ~= nil)) then
 				local ok = true
 				for _, pre in ipairs(q[6]) do
@@ -5659,6 +7111,7 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 		local md = nil
 		for id, pg in pairs(podem) do
 			if not aceitas[id] and not des[id] and (WBOT.rotaPular[id] or 0) <= agora and WBOT_QProxTipoOk(id) and pg[1] and pg[2]
+					and not WBOT_MapaSemCaminho(c, pg[1], agora)
 					and not WBOT_NpcAusente(pg[5]) and WBOT_QNivelOk(id) == true then   -- v1.128; v1.158: nivel conhecido
 				local dd = WBOT_RotaDist(c, x, y, pg[1], pg[2], pg[3])
 				if md == nil or dd < md then
@@ -8968,8 +10421,7 @@ end
 function WBOT_QTemNaoPosso(agora, q)
 	if uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q) then return true end
 	if WBOT_TimeDesligadas(agora)[q] then return true end
-	local r = WBOT_QROTA and WBOT_QROTA[q]
-	if not (r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]) then return true end
+	if not WBOT_QDadorLoc(q) then return true end   -- v2.113
 	if WBOT.syncPular and (WBOT.syncPular[q] or 0) > agora and not (WBOT.qProx and WBOT.qProx.alvo == q) then return true end
 	return false
 end
@@ -9728,11 +11180,11 @@ function WBOT_SyncQuest(agora)
 	if WBOT.syncQ then
 		local motivo
 		if WBOT_QAceitaJa(WBOT.syncQ) then motivo = "I already have it"
-		elseif uiTaskIsFinished(WBOT.syncQ) == true then motivo = "I already finished it"
+		elseif uiTaskIsFinished(WBOT.syncQ) == true and not WBOT_QRepetivel(WBOT.syncQ) then motivo = "I already finished it"
 		elseif WBOT.qProx and WBOT.qProx.alvo == WBOT.syncQ then motivo = "taking it now"
 		elseif WBOT.syncPular and (WBOT.syncPular[WBOT.syncQ] or 0) > agora then
 			motivo = string.format("tried, waiting %d s", math.ceil(WBOT.syncPular[WBOT.syncQ] - agora))
-		elseif not (WBOT_QROTA and WBOT_QROTA[WBOT.syncQ] and WBOT_QROTA_NPC and WBOT_QROTA_NPC[WBOT_QROTA[WBOT.syncQ][7]]) then
+		elseif not WBOT_QDadorLoc(WBOT.syncQ) then
 			motivo = "no NPC for it in the route data"
 		end
 		local chave = tostring(WBOT.syncQ) .. ":" .. tostring(motivo and string.gsub(motivo, "%d+", "N"))
@@ -9742,13 +11194,12 @@ function WBOT_SyncQuest(agora)
 		end
 	end
 	if pegar and WBOT.qProx == nil then
-		local q = WBOT_QROTA and WBOT_QROTA[pegar]
-		local a = q and WBOT_QROTA_NPC and WBOT_QROTA_NPC[q[7]]
+		local a = WBOT_QDadorLoc(pegar)   -- v2.113: tambem reputacao
 		if a then
-			if WBOT_Log then pcall(WBOT_Log, "QUEST team: taking leader's quest " .. pegar .. " at " .. tostring(a[1])) end
+			if WBOT_Log then pcall(WBOT_Log, "QUEST team: taking leader's quest " .. pegar .. " at " .. tostring(a[4])) end
 			WBOT.syncPular = WBOT.syncPular or {}
 			WBOT.syncPular[pegar] = agora + 300
-			WBOT.qProx = {npc = {a[2], a[3], a[4], a[1], q[7]}, ate = agora + 180, falas = 0, proxFalar = agora,
+			WBOT.qProx = {npc = a, ate = agora + 180, falas = 0, proxFalar = agora,
 				tentou = {}, alvo = pegar, sync = true}   -- v2.88: sync = so esta quest (sem lote, sem mesmo NPC)
 			WBOT_Estado("Sync: taking the leader's quest")
 			return true
@@ -10132,6 +11583,11 @@ function WBOT_FollowGravar(agora)
 	local sit = 9
 	local okSit, eu = pcall(WBOT_SentadoEu, agora)
 	if okSit and eu == true then sit = 1 elseif okSit and eu == false then sit = 0 end
+	-- v2.107: encantando o tick para antes de olhar o HP: o campo 12 (apanhando) vem daqui
+	local hpE = uiGetMyInfo("Hp")
+	if hpE and WBOT.gravaHp and hpE < WBOT.gravaHp then WBOT.gravaApanhouAte = agora + WBOT_Q_ATACADO end
+	WBOT.gravaHp = hpE
+	local apanhando = WBOT_Apanhando(agora) or agora < (WBOT.gravaApanhouAte or 0)
 	WBOT.followSeq = (WBOT.followSeq or 0) + 1
 	local ok, f = pcall(io.open, WBOT_FollowArq(me), "w")
 	if ok and f then
@@ -10144,8 +11600,10 @@ function WBOT_FollowGravar(agora)
 		if rq and rq.cena and rq.i and rq.cena == cc and WBOT.ligado then rc, ri = rq.cena, rq.i end
 		-- v2.32: campo 12 = apanhando agora (HP caindo; o time na cave para e ajuda mesmo sem saber o alvo)
 		-- v2.96: campo 13 = sentado (1 sim, 0 nao, 9 = nao sei: WBOT.bat fechado)
-		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
-			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, WBOT_Apanhando(agora) and 1 or 0, sit))   -- v1.172: campo 9 = montado
+		-- v2.107: campo 14 = encantando (a guarda do time vem para perto)
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, apanhando and 1 or 0, sit,
+			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0))   -- v1.172: campo 9 = montado
 		f:close()
 	end
 end
@@ -10180,7 +11638,8 @@ function WBOT_FollowLerLuta(agora, nome)
 	local _, _, st = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.96
 	local sentado
 	if st == "1" then sentado = true elseif st == "0" then sentado = false end
-	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado
+	local _, _, en = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.107
+	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1"
 end
 
 -- v1.163: estou numa cave/instancia (ali a posicao do time no mapa nao vale)
@@ -11156,6 +12615,7 @@ function WBOT_Follow(agora)
 	end
 	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
 	F.hp = m.hp
+	WBOT.followDist, WBOT.followDistT = nil, nil   -- v2.105: distancia ao seguido (a Fay nao segura o Follow longe dele)
 	local inimigo, posArq, teleArq, montArq, _, _, sitArq = WBOT_FollowLerLuta(agora, m.nome)
 	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
 	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
@@ -11170,6 +12630,7 @@ function WBOT_Follow(agora)
 	if posArq == nil and m.c and c and m.c ~= c and WBOT_FollowNaCave(c) then m.x, m.c, m.semPos = nil, nil, true end
 	local dist = 99999
 	if c and m.c and c == m.c then dist = math.sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y)) end
+	WBOT.followDist, WBOT.followDistT = dist, agora
 	-- v1.167: ele estava do meu lado e "pulou" (outro mapa ou mais de WBOT_FOLLOW_PULO de uma vez) = pegou um
 	-- teleporte: uso a mesma linha (estacao perto de onde ele estava -> estacao perto de onde ele apareceu). Sem linha
 	-- conhecida (ou eu nao estava perto) = planeja de novo na hora (o plano escolhe teleporte ou andar).
@@ -11261,6 +12722,13 @@ function WBOT_Follow(agora)
 		WBOT_FollowSt("Follow: attacked, fighting")
 		return cacaAqui()
 	end
+	-- v2.104 (log do AKG04: "Opening body" e no tick seguinte "Follow: next to AKG": o item da quest ficava no chao):
+	-- corpo do alvo morto ainda nao lootado (ou loot em andamento) = devolve a caca, que abre o corpo e pega (como a
+	-- v2.52 fez para o membro do time no modo Quest)
+	if WBOT_FollowLootPendente() then
+		WBOT_FollowSt("Follow: looting the body")
+		return cacaAqui()
+	end
 	-- v2.96: Sync Sit Down (X): ele sentado = sento junto e nao ataco
 	local okSit, rSit = pcall(WBOT_FollowSit, agora, F, m, dist, sitArq)
 	if not okSit and WBOT_Log then pcall(WBOT_Log, "FOLLOW sit error: " .. tostring(rSit)) end
@@ -11336,6 +12804,8 @@ end
 WBOT_FOLLOW_Q_PERTO = 60
 WBOT_FOLLOW_Q_DENOVO = 300
 WBOT_FOLLOW_Q_ENTREGA_MAX = 60
+WBOT_FOLLOW_Q_RESPOSTA = 4     -- v2.104
+WBOT_FOLLOW_Q_CLIQUE = 90      -- v2.114: s que o clique dele no TryFinish vale como "entregou"
 
 function WBOT_FollowQLigado()
 	return WBOT_FollowLigado() and WBOT_GetCfg("WBotFollowQuest") == "1"
@@ -11348,6 +12818,14 @@ end
 function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	if not WBOT_FollowQLigado() then WBOT.followQAte = nil; return false end
 	WBOT.followQAte = agora + 2               -- o WBOT_QEvento trata os dialogos de quest
+	-- v2.104 (log do AKG04: clicava no TryFinish e nunca concluia): como o WBOT_Quest, fecha o dialogo do NPC 0,3 s
+	-- depois do clique (WBOT.qEsconder do WBOT_QEvento); com ele aberto a janela de concluir nao vinha e o Follow
+	-- falava com o NPC de novo
+	if WBOT_FilaOcupada() then return true end
+	if WBOT.qEsconder and agora >= WBOT.qEsconder then
+		WBOT.qEsconder = nil
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+	end
 	if WBOT_QConcluir(agora) then return true end
 	if WBOT_QReaceitar(agora) then return true end
 	local FQ = F.q or {tent = {}}
@@ -11362,10 +12840,32 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	end
 	local LT = WBOT_QTemLer(m.nome)
 	if LT == nil then return false end
+	-- v2.114 (usuario: "demorando muito pros membros que seguem entregarem"; log: o AKG clicou o TryFinish as 22:29:16
+	-- e a quest so saiu da lista dele 25 s depois): o clique dele no link de entrega (wbot_link_<nome>.txt) ja conta
+	-- como entregue; entrego junto, sem esperar a quest sair da lista dele
+	FQ.ent2 = FQ.ent2 or {}
+	local LR = WBOT_LinkLer(m.nome)
+	if (LR == nil or LR.seq == nil) and FQ.linkSeq == nil then FQ.linkSeq = 0 end   -- sem arquivo: o 1o clique vale
+	if LR and LR.seq then
+		if FQ.linkSeq == nil then FQ.linkSeq = LR.seq
+		elseif LR.seq ~= FQ.linkSeq then
+			FQ.linkSeq = LR.seq
+			for _, l in ipairs(LR.links) do
+				local _, _, id = string.find(l, "TryFinish%?id=(%d+)")
+				id = tonumber(id)
+				if id and FQ.ent2[id] == nil then
+					FQ.ent2[id] = agora
+					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " clicked to deliver quest " .. id .. ": delivering mine now") end
+				end
+			end
+		end
+	end
 	-- (1) entregar o que ele ja entregou
 	for _, v in ipairs(WBOT_QLista()) do
 		local q = v[1]
-		if LT.feita[q] and uiTaskCanFinishTask(q) == true and (FQ.tent["f" .. q] or 0) <= agora then
+		local clicou = FQ.ent2[q] and agora - FQ.ent2[q] < WBOT_FOLLOW_Q_CLIQUE
+		if FQ.ent2[q] and not clicou then FQ.ent2[q] = nil end
+		if (LT.feita[q] or clicou) and uiTaskCanFinishTask(q) == true and (FQ.tent["f" .. q] or 0) <= agora then
 			local e
 			local okA, a = pcall(WBOT_QAnalisar, q)
 			if okA and a and a.entrega then e = a.entrega end
@@ -11385,6 +12885,10 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 					WBOT_QNpcAjustar(e)   -- v2.95
 					if WBOT_QDist(e) > WBOT_Q_PERTO_NPC then
 						WBOT_QIr(agora, e)
+					elseif agora - (WBOT.qFimPostou or -99) < WBOT_FOLLOW_Q_RESPOSTA then
+						-- v2.104: TryFinish clicado: espera a janela de concluir (falar de novo cancelava o pedido)
+						WBOT_FollowSt("Follow: delivering " .. tostring(v[2] or q) .. " (waiting the reward window)")
+						return true
 					else
 						WBOT_QFalar(agora, e[4], e[5])
 					end
@@ -11400,20 +12904,27 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	for _, q in ipairs(LT.lista) do
 		local fim = uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q)
 		if not WBOT_QAceitaJa(q) and not fim and (FQ.tent[q] or 0) <= agora then
-			local r = WBOT_QROTA and WBOT_QROTA[q]
-			local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
-			local npc = n and {n[2], n[3], n[4], n[1], r[7]}
+			local npc = WBOT_QDadorLoc(q)   -- v2.113: tambem reputacao
 			if npc and npc[1] == c and WBOT_QDist(npc) <= WBOT_FOLLOW_Q_PERTO then
 				FQ.tent[q] = agora + WBOT_FOLLOW_Q_DENOVO
 				WBOT.qProx = {npc = npc, ate = agora + 90, falas = 0, proxFalar = agora, tentou = {}, alvo = q,
 					sync = true, follow = true}
-				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(n[1])) end
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(npc[4])) end
 				WBOT_FollowSt("Follow: taking " .. q .. " like " .. m.nome)
 				return true
 			end
 		end
 	end
 	return false
+end
+
+-- v2.104: loot pendente (o mesmo teste da v2.52 no 40_time)
+function WBOT_FollowLootPendente()
+	if WBOT.loot then return true end
+	if not WBOT_LootLigado() then return false end
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	if tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid] then return true end
+	return WBOT.ultimoAlvo ~= nil and not WBOT.lootados[WBOT.ultimoAlvo] and (tid == nil or tid == 0)
 end
 
 -- painel
@@ -11919,6 +13430,139 @@ function WBOT_DialogoInstalar()
 	end
 end
 end -- ===== fim 42_viagem.lua =====
+do -- ===== modulo 43_guarda.lua =====
+-- WBOT modulo 43_guarda: guarda do time em volta de quem esta encantando (v2.107).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+--
+-- Pedido do usuario: "quando um player do time esta encantando a arma automaticamente, os membros do mesmo time devem
+-- ir a ele e defende-lo; nao atacar, so se defender: se atacarem qualquer um do grupo, matam os mobs e depois voltam as
+-- atividades normais".
+--
+-- Quem encanta (WBOT.enc.rodando, ou parado esperando o encantamento: WBOT.enc.forcar) grava 1 no campo 14 do
+-- wbot_luta_<nome>.txt (WBOT_FollowGravar). Os outros membros do time com o WBOT ligado (WBOT_Guarda, no WBOT_Tick antes
+-- do Follow e do modo Quest), na mesma cena e a ate WBOT_GUARDA_LONGE:
+--   - ninguem apanhando: anda ate ele (fica a ate WBOT_GUARDA_PERTO), solta alvo vivo que nao esta batendo e nao caca;
+--   - alguem do time apanhando (eu, quem encanta ou outro membro: campo 12) ou em luta (campo 2) perto dele: luta ali
+--     (o alvo de luta do colega pelo arbitro; sem alvo, a caca normal da TAB em volta de quem encanta);
+--   - acabou o encantamento (campo 14 = 0): volta ao que fazia.
+-- Nunca em cave nem no cave run (speed/full): la quem manda e a rota (pedido do usuario).
+-- WBotGuarda = "0" desliga (sem caixa na janela).
+WBOT_GUARDA_PERTO = 5          -- fico a ate isto de quem encanta
+WBOT_GUARDA_LONGE = 150        -- mais longe que isto (ou outra cena) nao vou
+WBOT_GUARDA_AJUDA = 30         -- colega em luta a ate isto de quem encanta = luto junto
+WBOT_GUARDA_LUTA = 4           -- s depois da ultima pancada no time ainda lutando
+
+function WBOT_GuardaLigada()
+	return WBOT_GetCfg("WBotGuarda") ~= "0"
+end
+
+-- estou encantando (campo 14 do meu arquivo)
+function WBOT_EncantandoEu()
+	local E = WBOT.enc
+	if E == nil then return false end
+	return E.rodando == true or (E.forcar == true and E.forcarIni ~= nil)
+end
+
+-- membros do time com o WBOT vivo: {{nome, luta, pos, apanhando, encantando}}
+function WBOT_GuardaTime(agora)
+	local r = {}
+	if uiTeamGetMemberInfo == nil then return r end
+	local me = WBOT_CfgNome()
+	for i = 1, 4 do
+		local ok, _, _, _, _, online, _, nome = pcall(uiTeamGetMemberInfo, i)
+		if ok and nome ~= nil and tostring(nome) ~= "" and tostring(nome) ~= me and online then
+			local luta, pos, _, _, _, ap, _, enc = WBOT_FollowLerLuta(agora, tostring(nome))
+			if pos then
+				table.insert(r, {nome = tostring(nome), luta = WBOT_AlvoDeOutro(luta), pos = pos, ap = ap, enc = enc})
+			end
+		end
+	end
+	return r
+end
+
+-- true = a guarda cuidou do tick; "cacar" = luta ali (a caca normal); false = nada a guardar
+function WBOT_Guarda(agora)
+	if not WBOT_GuardaLigada() or WBOT_EncantandoEu() then
+		WBOT.guarda = nil
+		return false
+	end
+	-- v2.114: entregando/concluindo quest = termina antes (log: a guarda parava a entrega do Follow por 2 s)
+	if (WBOT.qEntregando or WBOT.qConcluir or WBOT_FilaOcupada()) and agora >= (WBOT.hpCaiuAte or 0) then
+		WBOT.guarda = nil
+		return false
+	end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return false end
+	if WBOT.caveRun or WBOT_FollowNaCave(c) or agora < (WBOT.rotaCaveAte or 0) then   -- cave / speed run: nada
+		WBOT.guarda = nil
+		return false
+	end
+	local time = WBOT_GuardaTime(agora)
+	local alvo, ad = nil, nil
+	for _, m in ipairs(time) do
+		if m.enc and m.pos[1] == c then
+			local d = math.sqrt((m.pos[2] - x) * (m.pos[2] - x) + (m.pos[3] - y) * (m.pos[3] - y))
+			if d <= WBOT_GUARDA_LONGE and (ad == nil or d < ad) then alvo, ad = m, d end
+		end
+	end
+	if alvo == nil then
+		if WBOT.guarda then
+			if WBOT_Log then pcall(WBOT_Log, "GUARD " .. WBOT.guarda.nome .. " finished enhancing: back to normal") end
+			WBOT.guarda = nil
+			WBOT_PerseguirFim()
+			WBOT_IrFim()
+		end
+		return false
+	end
+	local G = WBOT.guarda
+	if G == nil or G.nome ~= alvo.nome then
+		G = {nome = alvo.nome}
+		WBOT.guarda = G
+		if WBOT_Log then pcall(WBOT_Log, string.format("GUARD %s is enhancing at %d,%d: going to guard (%d away)",
+			alvo.nome, alvo.pos[2], alvo.pos[3], math.floor(ad))) end
+	end
+	WBOT.guardaAte = agora + 1          -- o modo Quest/cave run/Follow esperam
+	-- alguem do time apanhando ou lutando perto dele
+	local luta, perigo = nil, WBOT_Apanhando(agora)
+	for _, m in ipairs(time) do
+		local dm = math.sqrt((m.pos[2] - alvo.pos[2]) * (m.pos[2] - alvo.pos[2]) + (m.pos[3] - alvo.pos[3]) * (m.pos[3] - alvo.pos[3]))
+		if m.pos[1] == c and dm <= WBOT_GUARDA_AJUDA then
+			if m.ap then perigo = true end
+			if m.luta and m.luta ~= 0 and (m.ap or m.enc) then luta = luta or m.luta end
+			if m.luta and m.luta ~= 0 then perigo = true; luta = luta or m.luta end
+		end
+	end
+	if perigo then G.lutaAte = agora + WBOT_GUARDA_LUTA end
+	if agora < (G.lutaAte or 0) then
+		if luta and WBOT_AlvoPedir(agora, "time:guarda", WBOT_PRIO_TIME, luta, 1.5, "guard " .. alvo.nome) then
+			WBOT_Estado("Guard: defending " .. alvo.nome)
+		else
+			WBOT_Estado("Guard: team attacked near " .. alvo.nome)
+		end
+		if not G.logLuta then
+			G.logLuta = true
+			if WBOT_Log then pcall(WBOT_Log, "GUARD team attacked near " .. alvo.nome .. ": fighting") end
+		end
+		WBOT.ini = {c, alvo.pos[2], alvo.pos[3]}
+		WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = false, false, false
+		WBOT.followAte = agora + 1
+		return "cacar"
+	end
+	G.logLuta = nil
+	-- ninguem apanhando: nao ataca (solta o alvo vivo que nao esta batendo) e fica do lado dele
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	if tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid) then pcall(uiUserSetTarget, 0) end
+	WBOT_AlvoLargar("time:guarda")
+	if ad > WBOT_GUARDA_PERTO then
+		WBOT_Perseguir(agora, "guarda", c, alvo.pos[2], alvo.pos[3])
+		WBOT_Estado(string.format("Guard: going to %s (enhancing, %d)", alvo.nome, math.floor(ad)))
+	else
+		WBOT_PerseguirFim()
+		WBOT_Estado("Guard: watching " .. alvo.nome .. " (enhancing)")
+	end
+	return true
+end
+end -- ===== fim 43_guarda.lua =====
 do -- ===== modulo 50_ui.lua =====
 -- WBOT modulo 50_ui: Janela, campos, minimizar, arrastar.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -11941,11 +13585,14 @@ WBOT_PAGINAS = {
 		pcall(WBOT_BossPapelDesenhar)
 	end},
 	{"loot", "wbBloq", "btAbaLoot", "Loot", function() WBOT_Bloq_Carregar() end},
+	{"vende", "wbVende", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Auto sell
+	{"banco", "wbBanco", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Warehouse
 	{"fay", "wbFay", "btAbaFay", "Fay", function() WBOT_FayCarregar() end},
 	{"caves", "wbCaves", "btAbaCaves", "Caves", function() WBOT_CRDesenhar() end},
 	{"trava", "wbTrava", "btAbaTrava", "Target", function() WBOT_TravaDesenha() end},
 	{"enc", "wbEnc", "btAbaEnc", "Enhance", function() WBOT_EncDesenha() end},
 	{"best", "wbBest", "btAbaBest", "Bestiary", function() WBOT_BestDesenhar() end},   -- v2.54
+	{"save", "wbSave", "btAbaSave", "Save", function() WBOT.saveTexto = nil; WBOT_SaveDesenhar() end},   -- v2.103
 }
 
 function WBOT_Filho(nome)
@@ -11982,7 +13629,8 @@ function WBOT_Pagina(chave)
 				p:Hide()
 			end
 		end
-		if bt then bt:SetText(pg == achou and ("> " .. pg[4]) or pg[4]) end
+		-- v2.110: as 3 paginas da aba Loot dividem o mesmo botao
+		if bt and (pg == achou or pg[3] ~= achou[3]) then bt:SetText(pg[3] == achou[3] and ("> " .. pg[4]) or pg[4]) end
 	end
 	if WBOT_CameraDesenha then WBOT_CameraDesenha() end   -- v2.50
 	WBOT.pagina = achou[1]
@@ -12136,8 +13784,8 @@ end
 -- "+"/X; o resto (filhos diretos de frmWBot, lista abaixo = a do frm_wbot.xml) e escondido e volta como estava.
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
-	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest",
-	"wbQuest", "wbTeam", "wbBloq", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest",
+	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest", "btAbaSave",
+	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",
@@ -12822,6 +14470,7 @@ function WBOT_Comando(msg)
 	if msg == "-wcam" then WBOT_CameraLivre(); return true end   -- v2.46
 	if msg == "-wbotr" and WBOT_FORM_OBJ ~= nil then uiSendTestEvent("WBOTR"); return true end   -- v2.55
 	if msg == "-wbotlog" then WBOT_LogComando(); return true end   -- v1.58
+	if msg == "-wbotmail" then WBOT_BolsaTesteMail(); return true end   -- v2.110: abrir o correio longe do NPC (teste)
 	if msg == "-wbotmapa" or msg == "-wbotmap" then WBOT_MapaComando(); return true end   -- v1.134
 	if msg ~= "-wbot" and msg ~= "-bot" then return false end
 	if not WBOT_PodeUsar() then return false end   -- jogador comum: segue como texto normal
@@ -13016,7 +14665,20 @@ function WBOT_Tick()
 		if ok and r then return end
 	end
 	if WBOT_ResetEspera(agora) then return end   -- v2.49: Reset cave
-	if not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
+	local guarda = false                   -- v2.107: membro do time encantando = vou proteger (fora de cave)
+	do
+		local ok, r = pcall(WBOT_Guarda, agora)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "GUARD error: " .. tostring(r)) end
+		if ok and r == true then return end
+		guarda = ok and r == "cacar"
+	end
+	if WBOT.mailJob and agora >= (WBOT.hpCaiuAte or 0) then return end   -- v2.113: indo ao Post Officer (caixa do WBOT)
+	if not guarda then                     -- v2.110: bolsa cheia = vende / guarda / manda por correio
+		local ok, r = pcall(WBOT_Bolsa, agora)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "BAG error: " .. tostring(r)) end
+		if ok and r then return end
+	end
+	if not guarda and not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
 		local ok, r = pcall(WBOT_Follow, agora)
 		if not ok then
 			WBOT_Estado("Error: " .. tostring(r))
@@ -13028,7 +14690,7 @@ function WBOT_Tick()
 	-- v1.59: modo Quest sem alvo vivo e com HP/MP abaixo da % de descanso: descansa ALI antes de qualquer passo da
 	-- quest (andar pela rota da cave, ir falar com NPC, ir ao alvo). Antes, depois de cada briga o modo Quest ja pedia
 	-- o proximo caminho e o descanso nunca entrava (o personagem ia de mob em mob ate morrer).
-	if WBOT.modoQuest or WBOT.caveRun then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
+	if not guarda and (WBOT.modoQuest or WBOT.caveRun) then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
 		local qid, _, _, _, _, _, _, _, qhp = uiUserGetTargetInfo()
 		local qvivo = qid ~= nil and qid ~= 0 and qhp ~= nil and qhp > 0
 		if not qvivo and WBOT_PrecisaDescanso(agora) then
@@ -13315,6 +14977,12 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		self:RegisterScriptEventNotify("event_show_task_dialog")
 		self:RegisterScriptEventNotify("event_update_task")
 	end
+	if not self.WBotEventosBolsa then     -- v2.110: janelas de venda, armazem e correio (bolsa cheia)
+		self.WBotEventosBolsa = true
+		for _, ev in ipairs({"event_open_sale_shop", "CEV_BANK_RECV_DATA", "EVENT_ViewMail", "EVENT_SendMailResult"}) do
+			self:RegisterScriptEventNotify(ev)
+		end
+	end
 	if not self.WBotEventosChat then      -- v1.126: marca propria (com -wbotr a WBotEventos ja estava ligada)
 		self.WBotEventosChat = true
 		self:RegisterScriptEventNotify("event_chat_received")   -- ordens do time pelo chat (v1.123)
@@ -13337,6 +15005,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	pcall(WBOT_TimeTick, WBOT.relogio)   -- v1.157: papel no time e vocacao (WBOT.time)
 	pcall(WBOT_ResetTick, WBOT.relogio)   -- v2.49
 	pcall(WBOT_BestTick, WBOT.relogio)   -- v2.54 Bestiary
+	pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
 	pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
 	-- v2.55: oficial: avisa o WBOT.bat (contador P do patch) que o Lua esta carregado; ele tira o desvio nativo do
 	-- chat (o client 6403 derrubava a conexao a cada mensagem com o chat desviado)
@@ -13345,6 +15014,12 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		pcall(uiSendTestEvent, "WBOTP")
 	end
 	pcall(WBOT_FollowGravar, WBOT.relogio)   -- v1.162: meu alvo de luta (arquivo), para quem me segue
+	if WBOT.mailTeste then pcall(WBOT_BolsaTesteTick, WBOT.relogio) end   -- v2.111: -wbotmail (bot ligado ou parado)
+	if WBOT.mailDireto then pcall(WBOT_MailDiretoTick, WBOT.relogio) end   -- v2.112: caixa de correio do WBOT
+	if WBOT.mailJob then   -- v2.113: caixa do WBOT indo ao Post Officer (bot ligado ou parado)
+		local ok, r = pcall(WBOT_MailJobTick, WBOT.relogio)
+		if not ok then WBOT.mailJob = nil; if WBOT_Log then pcall(WBOT_Log, "BAG mail box error: " .. tostring(r)) end end
+	end
 	if WBOT.ligado then
 		WBOT_FilaTick()
 		WBOT_Tick()
@@ -18198,6 +19873,795 @@ WBOT_BEST_MOBAREA_N["[Minister] Mage"]={"Jia Tribe","Jade City"}
 WBOT_BEST_MOBAREA_N["[Top Detective] Ganye"]={"Jia Tribe"}
 -- ===== fim WBOT_BEST =====
 end -- ===== fim dados/WBOT_BEST.lua =====
+do -- ===== modulo dados/WBOT_BOLSA.lua =====
+-- ===== WBOT_BOLSA (gerado por ferramentas/evtool/wbot_bolsa_dados.py; nao editar) =====
+-- WBOT_VENDE_*[id] = vendavel ao NPC; WBOT_SEMBANCO_*[id] = nao vai ao armazem;
+-- WBOT_NPC_FUNC_* = {{tipo, nome, cena, x, y, shop|bank|mail}}; _O = client oficial, _N = Nimbus 003
+WBOT_VENDE_O = {
+  [1]=1, [2]=1, [3]=1, [4]=1, [5]=1, [6]=1, [7]=1, [8]=1, [9]=1, [10]=1, [11]=1, [12]=1, [13]=1, [14]=1, [15]=1, [16]=1,
+  [17]=1, [18]=1, [19]=1, [20]=1, [21]=1, [22]=1, [23]=1, [24]=1, [25]=1, [26]=1, [27]=1, [28]=1, [29]=1, [30]=1, [31]=1, [32]=1,
+  [33]=1, [34]=1, [35]=1, [36]=1, [37]=1, [38]=1, [39]=1, [40]=1, [41]=1, [42]=1, [43]=1, [44]=1, [45]=1, [46]=1, [47]=1, [48]=1,
+  [49]=1, [50]=1, [51]=1, [52]=1, [53]=1, [54]=1, [55]=1, [56]=1, [57]=1, [58]=1, [59]=1, [60]=1, [61]=1, [62]=1, [63]=1, [76]=1,
+  [77]=1, [78]=1, [79]=1, [80]=1, [81]=1, [82]=1, [83]=1, [84]=1, [85]=1, [86]=1, [87]=1, [88]=1, [89]=1, [90]=1, [91]=1, [92]=1,
+  [93]=1, [94]=1, [95]=1, [96]=1, [97]=1, [98]=1, [99]=1, [100]=1, [101]=1, [102]=1, [103]=1, [104]=1, [105]=1, [106]=1, [107]=1, [108]=1,
+  [109]=1, [110]=1, [111]=1, [112]=1, [113]=1, [114]=1, [115]=1, [116]=1, [117]=1, [118]=1, [119]=1, [120]=1, [121]=1, [122]=1, [123]=1, [124]=1,
+  [125]=1, [126]=1, [127]=1, [128]=1, [129]=1, [130]=1, [131]=1, [132]=1, [133]=1, [134]=1, [135]=1, [136]=1, [137]=1, [138]=1, [139]=1, [140]=1,
+  [141]=1, [142]=1, [143]=1, [144]=1, [145]=1, [146]=1, [147]=1, [148]=1, [149]=1, [150]=1, [151]=1, [152]=1, [153]=1, [154]=1, [155]=1, [156]=1,
+  [157]=1, [158]=1, [159]=1, [160]=1, [161]=1, [162]=1, [163]=1, [164]=1, [165]=1, [166]=1, [167]=1, [168]=1, [169]=1, [170]=1, [171]=1, [172]=1,
+  [173]=1, [174]=1, [175]=1, [176]=1, [177]=1, [178]=1, [179]=1, [180]=1, [181]=1, [182]=1, [183]=1, [184]=1, [185]=1, [186]=1, [201]=1, [203]=1,
+  [238]=1, [239]=1, [240]=1, [241]=1, [242]=1, [243]=1, [244]=1, [245]=1, [246]=1, [247]=1, [248]=1, [249]=1, [250]=1, [251]=1, [252]=1, [253]=1,
+  [254]=1, [255]=1, [256]=1, [257]=1, [258]=1, [259]=1, [260]=1, [261]=1, [262]=1, [263]=1, [264]=1, [265]=1, [266]=1, [267]=1, [268]=1, [269]=1,
+  [270]=1, [271]=1, [272]=1, [273]=1, [274]=1, [275]=1, [276]=1, [277]=1, [278]=1, [279]=1, [280]=1, [281]=1, [282]=1, [283]=1, [284]=1, [285]=1,
+  [286]=1, [287]=1, [288]=1, [289]=1, [290]=1, [291]=1, [292]=1, [293]=1, [294]=1, [295]=1, [296]=1, [297]=1, [298]=1, [299]=1, [300]=1, [301]=1,
+  [302]=1, [303]=1, [304]=1, [305]=1, [306]=1, [307]=1, [308]=1, [309]=1, [310]=1, [311]=1, [312]=1, [313]=1, [314]=1, [315]=1, [316]=1, [317]=1,
+  [318]=1, [319]=1, [320]=1, [321]=1, [322]=1, [323]=1, [324]=1, [325]=1, [326]=1, [327]=1, [328]=1, [329]=1, [330]=1, [331]=1, [332]=1, [333]=1,
+  [334]=1, [335]=1, [336]=1, [337]=1, [338]=1, [353]=1, [367]=1, [368]=1, [369]=1, [370]=1, [371]=1, [372]=1, [373]=1, [374]=1, [375]=1, [376]=1,
+  [550]=1, [551]=1, [552]=1, [553]=1, [554]=1, [555]=1, [556]=1, [557]=1, [558]=1, [559]=1, [560]=1, [561]=1, [562]=1, [563]=1, [564]=1, [565]=1,
+  [566]=1, [567]=1, [568]=1, [569]=1, [574]=1, [575]=1, [576]=1, [577]=1, [578]=1, [579]=1, [580]=1, [581]=1, [582]=1, [583]=1, [584]=1, [585]=1,
+  [586]=1, [587]=1, [588]=1, [589]=1, [590]=1, [591]=1, [592]=1, [593]=1, [594]=1, [595]=1, [596]=1, [597]=1, [598]=1, [599]=1, [600]=1, [601]=1,
+  [602]=1, [603]=1, [604]=1, [605]=1, [606]=1, [607]=1, [608]=1, [609]=1, [610]=1, [611]=1, [612]=1, [613]=1, [614]=1, [615]=1, [616]=1, [617]=1,
+  [618]=1, [619]=1, [620]=1, [621]=1, [622]=1, [623]=1, [624]=1, [625]=1, [626]=1, [627]=1, [628]=1, [629]=1, [630]=1, [631]=1, [632]=1, [633]=1,
+  [634]=1, [635]=1, [636]=1, [637]=1, [638]=1, [639]=1, [640]=1, [641]=1, [642]=1, [643]=1, [644]=1, [645]=1, [646]=1, [647]=1, [652]=1, [653]=1,
+  [654]=1, [655]=1, [656]=1, [657]=1, [658]=1, [659]=1, [660]=1, [661]=1, [662]=1, [663]=1, [664]=1, [665]=1, [666]=1, [667]=1, [668]=1, [669]=1,
+  [670]=1, [671]=1, [672]=1, [673]=1, [674]=1, [675]=1, [676]=1, [677]=1, [678]=1, [679]=1, [680]=1, [681]=1, [682]=1, [683]=1, [684]=1, [685]=1,
+  [686]=1, [687]=1, [688]=1, [689]=1, [690]=1, [691]=1, [692]=1, [693]=1, [694]=1, [695]=1, [696]=1, [697]=1, [698]=1, [699]=1, [700]=1, [701]=1,
+  [702]=1, [703]=1, [704]=1, [705]=1, [810]=1, [811]=1, [812]=1, [813]=1, [814]=1, [815]=1, [816]=1, [817]=1, [818]=1, [819]=1, [820]=1, [821]=1,
+  [822]=1, [823]=1, [824]=1, [825]=1, [826]=1, [827]=1, [828]=1, [829]=1, [830]=1, [831]=1, [832]=1, [833]=1, [834]=1, [835]=1, [836]=1, [837]=1,
+  [838]=1, [839]=1, [840]=1, [841]=1, [842]=1, [843]=1, [844]=1, [845]=1, [846]=1, [847]=1, [848]=1, [849]=1, [850]=1, [851]=1, [852]=1, [853]=1,
+  [854]=1, [855]=1, [856]=1, [857]=1, [858]=1, [859]=1, [860]=1, [861]=1, [862]=1, [863]=1, [864]=1, [865]=1, [866]=1, [867]=1, [868]=1, [869]=1,
+  [870]=1, [871]=1, [872]=1, [873]=1, [874]=1, [875]=1, [876]=1, [877]=1, [878]=1, [879]=1, [880]=1, [881]=1, [882]=1, [883]=1, [884]=1, [885]=1,
+  [886]=1, [887]=1, [888]=1, [889]=1, [890]=1, [891]=1, [892]=1, [893]=1, [894]=1, [895]=1, [896]=1, [897]=1, [898]=1, [899]=1, [984]=1, [985]=1,
+  [986]=1, [987]=1, [988]=1, [989]=1, [990]=1, [991]=1, [992]=1, [993]=1, [994]=1, [995]=1, [996]=1, [997]=1, [998]=1, [999]=1, [1000]=1, [1161]=1,
+  [1162]=1, [1163]=1, [1164]=1, [1165]=1, [1166]=1, [1167]=1, [1168]=1, [1169]=1, [1173]=1, [1174]=1, [1175]=1, [1176]=1, [1177]=1, [1178]=1, [1179]=1, [1181]=1,
+  [1182]=1, [1183]=1, [1184]=1, [1185]=1, [1186]=1, [1187]=1, [1188]=1, [1189]=1, [1190]=1, [1191]=1, [1192]=1, [1201]=1, [1203]=1, [1206]=1, [2000]=1, [2001]=1,
+  [2002]=1, [2003]=1, [2004]=1, [2005]=1, [2006]=1, [2007]=1, [2008]=1, [2009]=1, [2010]=1, [2011]=1, [2012]=1, [2013]=1, [2014]=1, [2015]=1, [2016]=1, [2017]=1,
+  [2018]=1, [2019]=1, [2020]=1, [2021]=1, [2022]=1, [2063]=1, [2064]=1, [2090]=1, [2091]=1, [2092]=1, [2093]=1, [2094]=1, [2095]=1, [2096]=1, [2097]=1, [2098]=1,
+  [2099]=1, [2100]=1, [2101]=1, [2102]=1, [2103]=1, [2104]=1, [2105]=1, [2106]=1, [2107]=1, [2108]=1, [2109]=1, [2110]=1, [2111]=1, [2112]=1, [2113]=1, [2114]=1,
+  [2115]=1, [2116]=1, [2117]=1, [2118]=1, [2119]=1, [2186]=1, [2217]=1, [2218]=1, [2219]=1, [2220]=1, [2221]=1, [2222]=1, [2223]=1, [2224]=1, [2225]=1, [2226]=1,
+  [2227]=1, [2228]=1, [2229]=1, [2230]=1, [2231]=1, [2232]=1, [2233]=1, [2234]=1, [2235]=1, [2236]=1, [2237]=1, [2238]=1, [2239]=1, [2240]=1, [2241]=1, [2242]=1,
+  [2243]=1, [2244]=1, [2245]=1, [2246]=1, [2326]=1, [2327]=1, [2328]=1, [2329]=1, [2330]=1, [2331]=1, [2332]=1, [2333]=1, [2334]=1, [2335]=1, [2336]=1, [2337]=1,
+  [2338]=1, [2339]=1, [2340]=1, [2341]=1, [2342]=1, [2343]=1, [2344]=1, [2345]=1, [2346]=1, [2347]=1, [2348]=1, [2349]=1, [2350]=1, [2351]=1, [2352]=1, [2353]=1,
+  [2354]=1, [2355]=1, [2359]=1, [2360]=1, [2361]=1, [2362]=1, [2363]=1, [2364]=1, [2365]=1, [2366]=1, [2367]=1, [2368]=1, [2369]=1, [2370]=1, [2371]=1, [2372]=1,
+  [2373]=1, [2374]=1, [2375]=1, [2376]=1, [2377]=1, [2378]=1, [2379]=1, [2380]=1, [2381]=1, [2382]=1, [2383]=1, [2384]=1, [2385]=1, [2386]=1, [2387]=1, [2388]=1,
+  [3437]=1, [3438]=1, [3439]=1, [3440]=1, [3441]=1, [3468]=1, [3470]=1, [3471]=1, [3472]=1, [3473]=1, [3474]=1, [3475]=1, [3476]=1, [3477]=1, [3490]=1, [3491]=1,
+  [3498]=1, [3499]=1, [3500]=1, [3501]=1, [3502]=1, [3503]=1, [3504]=1, [3505]=1, [3515]=1, [3516]=1, [3517]=1, [3518]=1, [3519]=1, [3525]=1, [3526]=1, [3527]=1,
+  [3528]=1, [3529]=1, [3535]=1, [3536]=1, [3537]=1, [3538]=1, [3539]=1, [3545]=1, [3546]=1, [3547]=1, [3548]=1, [3549]=1, [3550]=1, [3551]=1, [3552]=1, [3553]=1,
+  [3554]=1, [3713]=1, [3714]=1, [3715]=1, [3716]=1, [3719]=1, [3720]=1, [3721]=1, [3722]=1, [3723]=1, [3724]=1, [3725]=1, [3726]=1, [3727]=1, [3728]=1, [3729]=1,
+  [3730]=1, [3731]=1, [3732]=1, [3733]=1, [3734]=1, [3737]=1, [3738]=1, [3740]=1, [3741]=1, [3742]=1, [3746]=1, [3747]=1, [3748]=1, [3749]=1, [3750]=1, [3751]=1,
+  [3752]=1, [3753]=1, [3754]=1, [3755]=1, [3759]=1, [3760]=1, [3761]=1, [3762]=1, [3763]=1, [3764]=1, [3765]=1, [3767]=1, [3768]=1, [3769]=1, [3800]=1, [3801]=1,
+  [3802]=1, [3803]=1, [3804]=1, [3805]=1, [3806]=1, [3807]=1, [3808]=1, [3809]=1, [3810]=1, [3811]=1, [3812]=1, [3813]=1, [3814]=1, [3815]=1, [3816]=1, [3817]=1,
+  [3818]=1, [3819]=1, [3820]=1, [3824]=1, [3854]=1, [3866]=1, [3867]=1, [3868]=1, [3869]=1, [3883]=1, [3884]=1, [3885]=1, [3886]=1, [3887]=1, [3888]=1, [3889]=1,
+  [3890]=1, [3891]=1, [3897]=1, [3900]=1, [3901]=1, [3902]=1, [3903]=1, [3904]=1, [3905]=1, [3906]=1, [3907]=1, [3908]=1, [3909]=1, [3910]=1, [3911]=1, [3912]=1,
+  [3913]=1, [3914]=1, [3915]=1, [3916]=1, [3917]=1, [3918]=1, [3919]=1, [3920]=1, [3954]=1, [3955]=1, [3956]=1, [3973]=1, [3974]=1, [3975]=1, [3976]=1, [3977]=1,
+  [3978]=1, [3979]=1, [3980]=1, [3981]=1, [3982]=1, [3983]=1, [3984]=1, [4035]=1, [4036]=1, [4037]=1, [4038]=1, [4039]=1, [4042]=1, [4043]=1, [4056]=1, [4057]=1,
+  [4058]=1, [4059]=1, [4060]=1, [4061]=1, [4062]=1, [4063]=1, [4064]=1, [4065]=1, [4066]=1, [4067]=1, [4068]=1, [4069]=1, [4070]=1, [4071]=1, [4072]=1, [4073]=1,
+  [4074]=1, [4075]=1, [4076]=1, [4077]=1, [4078]=1, [4079]=1, [4080]=1, [4081]=1, [4082]=1, [4083]=1, [4084]=1, [4085]=1, [4086]=1, [4087]=1, [4088]=1, [4089]=1,
+  [4090]=1, [4091]=1, [4092]=1, [4093]=1, [4094]=1, [4095]=1, [4096]=1, [4097]=1, [4098]=1, [4099]=1, [4100]=1, [4101]=1, [4102]=1, [4107]=1, [4168]=1, [4171]=1,
+  [4172]=1, [4173]=1, [4174]=1, [4175]=1, [4206]=1, [4207]=1, [4208]=1, [4209]=1, [4210]=1, [4211]=1, [4213]=1, [4235]=1, [4268]=1, [4287]=1, [4288]=1, [4289]=1,
+  [4290]=1, [4291]=1, [4292]=1, [4293]=1, [4294]=1, [4295]=1, [4296]=1, [4304]=1, [4307]=1, [4308]=1, [4309]=1, [4310]=1, [4311]=1, [4324]=1, [4325]=1, [4326]=1,
+  [4336]=1, [4337]=1, [4338]=1, [4339]=1, [4340]=1, [4341]=1, [4342]=1, [4343]=1, [4344]=1, [4345]=1, [4346]=1, [4421]=1, [4427]=1, [4428]=1, [4443]=1, [4454]=1,
+  [4455]=1, [4456]=1, [4457]=1, [4458]=1, [4459]=1, [4460]=1, [4461]=1, [4462]=1, [4499]=1, [4500]=1, [4501]=1, [4502]=1, [4503]=1, [4505]=1, [4506]=1, [4508]=1,
+  [4509]=1, [4511]=1, [4512]=1, [4522]=1, [4547]=1, [4548]=1, [4549]=1, [4550]=1, [4551]=1, [4552]=1, [4553]=1, [4682]=1, [4683]=1, [4684]=1, [4685]=1, [4686]=1,
+  [4687]=1, [4688]=1, [4689]=1, [4690]=1, [4691]=1, [4787]=1, [4788]=1, [4789]=1, [4790]=1, [4834]=1, [4857]=1, [4858]=1, [4859]=1, [4860]=1, [4861]=1, [4862]=1,
+  [4863]=1, [4864]=1, [4865]=1, [4866]=1, [4867]=1, [4868]=1, [4869]=1, [4870]=1, [4871]=1, [4872]=1, [4873]=1, [4874]=1, [4875]=1, [4876]=1, [4877]=1, [4878]=1,
+  [4879]=1, [4880]=1, [4881]=1, [4882]=1, [4883]=1, [4884]=1, [4885]=1, [4886]=1, [4957]=1, [4958]=1, [4959]=1, [4960]=1, [4961]=1, [4963]=1, [4964]=1, [4965]=1,
+  [4966]=1, [4967]=1, [4968]=1, [4973]=1, [4975]=1, [4976]=1, [4977]=1, [4987]=1, [4988]=1, [4990]=1, [5003]=1, [5106]=1, [5133]=1, [5134]=1, [5135]=1, [5136]=1,
+  [5503]=1, [5522]=1, [5523]=1, [5536]=1, [5596]=1, [5597]=1, [5598]=1, [5602]=1, [5603]=1, [5604]=1, [5605]=1, [5606]=1, [5607]=1, [5608]=1, [5609]=1, [5620]=1,
+  [5625]=1, [5628]=1, [5629]=1, [5630]=1, [5631]=1, [5632]=1, [5671]=1, [5716]=1, [5723]=1, [5733]=1, [5734]=1, [5735]=1, [5736]=1, [5737]=1, [5738]=1, [5739]=1,
+  [5740]=1, [5742]=1, [5743]=1, [5744]=1, [5745]=1, [5746]=1, [5747]=1, [5748]=1, [5749]=1, [5750]=1, [5751]=1, [5752]=1, [5753]=1, [5754]=1, [5755]=1, [5756]=1,
+  [5757]=1, [5758]=1, [5759]=1, [5760]=1, [5761]=1, [5762]=1, [5763]=1, [5764]=1, [5765]=1, [5766]=1, [5767]=1, [5768]=1, [5769]=1, [5770]=1, [5771]=1, [5772]=1,
+  [5773]=1, [5774]=1, [5775]=1, [5776]=1, [5777]=1, [5778]=1, [5793]=1, [5794]=1, [5795]=1, [5796]=1, [5797]=1, [5798]=1, [5799]=1, [5800]=1, [5801]=1, [5802]=1,
+  [5803]=1, [5804]=1, [5805]=1, [5806]=1, [5807]=1, [5808]=1, [5809]=1, [5810]=1, [5826]=1, [5827]=1, [5830]=1, [5831]=1, [5833]=1, [5844]=1, [5845]=1, [5874]=1,
+  [5912]=1, [5913]=1, [5914]=1, [5918]=1, [5930]=1, [5931]=1, [5932]=1, [5933]=1, [5934]=1, [5935]=1, [5936]=1, [5937]=1, [5951]=1, [5954]=1, [5958]=1, [5993]=1,
+  [5994]=1, [5995]=1, [5996]=1, [5997]=1, [5998]=1, [6005]=1, [6006]=1, [6020]=1, [6026]=1, [6127]=1, [6128]=1, [6146]=1, [6147]=1, [6148]=1, [6151]=1, [6152]=1,
+  [6153]=1, [6154]=1, [6155]=1, [6167]=1, [6174]=1, [6261]=1, [6284]=1, [6285]=1, [6287]=1, [6294]=1, [6300]=1, [6301]=1, [6307]=1, [6383]=1, [6458]=1, [6459]=1,
+  [6460]=1, [6461]=1, [6462]=1, [6463]=1, [6470]=1, [8067]=1, [8076]=1, [8195]=1, [8196]=1, [8197]=1, [8198]=1, [8277]=1, [8278]=1, [8279]=1, [8280]=1, [8281]=1,
+  [8282]=1, [8283]=1, [8284]=1, [8285]=1, [8286]=1, [8287]=1, [8455]=1, [8463]=1, [8464]=1, [8465]=1, [8466]=1, [8588]=1, [8949]=1, [8950]=1, [8952]=1, [8953]=1,
+  [9000]=1, [9009]=1, [9010]=1, [9011]=1, [9012]=1, [9013]=1, [9014]=1, [9015]=1, [9016]=1, [9017]=1, [9018]=1, [9019]=1, [9020]=1, [9021]=1, [9022]=1, [9030]=1,
+  [9031]=1, [9032]=1, [9033]=1, [9034]=1, [9035]=1, [9036]=1, [9037]=1, [9038]=1, [9039]=1, [9040]=1, [9041]=1, [9042]=1, [9043]=1, [9044]=1, [9045]=1, [9046]=1,
+  [9047]=1, [9048]=1, [9049]=1, [9050]=1, [9051]=1, [9052]=1, [9053]=1, [9077]=1, [9078]=1, [9079]=1, [9080]=1, [9081]=1, [9082]=1, [9083]=1, [9084]=1, [9085]=1,
+  [9086]=1, [9087]=1, [9088]=1, [9089]=1, [9090]=1, [9091]=1, [9092]=1, [9093]=1, [9094]=1, [9095]=1, [9096]=1, [9097]=1, [9098]=1, [9099]=1, [9100]=1, [9150]=1,
+  [9151]=1, [9152]=1, [9153]=1, [9170]=1, [9200]=1, [9201]=1, [9202]=1, [9203]=1, [9204]=1, [9205]=1, [9206]=1, [9207]=1, [9208]=1, [9209]=1, [9210]=1, [9211]=1,
+  [9212]=1, [9213]=1, [9214]=1, [9215]=1, [9216]=1, [9217]=1, [9218]=1, [9219]=1, [9220]=1, [9250]=1, [9251]=1, [9252]=1, [9253]=1, [9254]=1, [9255]=1, [9256]=1,
+  [9257]=1, [9258]=1, [9259]=1, [9260]=1, [9261]=1, [9262]=1, [9263]=1, [9264]=1, [9265]=1, [9266]=1, [9267]=1, [9268]=1, [9269]=1, [9270]=1, [9297]=1, [9298]=1,
+  [9299]=1, [9300]=1, [9301]=1, [9302]=1, [9303]=1, [9304]=1, [9305]=1, [9306]=1, [9307]=1, [9308]=1, [9309]=1, [9310]=1, [9311]=1, [9312]=1, [9313]=1, [9314]=1,
+  [9315]=1, [9316]=1, [9317]=1, [9318]=1, [9319]=1, [9320]=1, [9347]=1, [9348]=1, [9349]=1, [9350]=1, [9351]=1, [9352]=1, [9353]=1, [9354]=1, [9355]=1, [9356]=1,
+  [9357]=1, [9358]=1, [9359]=1, [9360]=1, [9361]=1, [9362]=1, [9363]=1, [9364]=1, [9365]=1, [9366]=1, [9367]=1, [9368]=1, [9369]=1, [9370]=1, [9517]=1, [9518]=1,
+  [9519]=1, [9520]=1, [9521]=1, [9522]=1, [9523]=1, [9524]=1, [9525]=1, [9526]=1, [9527]=1, [9528]=1, [9529]=1, [9530]=1, [9531]=1, [9532]=1, [9533]=1, [9534]=1,
+  [9535]=1, [9536]=1, [9604]=1, [9605]=1, [9606]=1, [9607]=1, [9608]=1, [9609]=1, [9610]=1, [9611]=1, [9612]=1, [9613]=1, [9614]=1, [9615]=1, [9616]=1, [9617]=1,
+  [9618]=1, [9619]=1, [9620]=1, [9621]=1, [9622]=1, [9623]=1, [9624]=1, [9625]=1, [9626]=1, [9627]=1, [9628]=1, [9629]=1, [9630]=1, [9631]=1, [9632]=1, [9633]=1,
+  [9634]=1, [9635]=1, [9636]=1, [9637]=1, [9638]=1, [9639]=1, [9640]=1, [9641]=1, [9642]=1, [9643]=1, [9894]=1, [9895]=1, [9896]=1, [9897]=1, [9898]=1, [9899]=1,
+  [9905]=1, [9958]=1, [9963]=1, [9964]=1, [9965]=1, [9966]=1, [9967]=1, [9968]=1, [9969]=1, [9970]=1, [9971]=1, [9972]=1, [9973]=1, [9974]=1, [9975]=1, [9976]=1,
+  [9977]=1, [9978]=1, [9979]=1, [9980]=1, [9981]=1, [9982]=1, [9983]=1, [9984]=1, [9985]=1, [9986]=1, [9987]=1, [9988]=1, [9989]=1, [9990]=1, [9991]=1, [9992]=1,
+  [9993]=1, [9994]=1, [9995]=1, [9996]=1, [9997]=1, [10000]=1, [10001]=1, [10002]=1, [10003]=1, [10004]=1, [10005]=1, [10006]=1, [10007]=1, [10056]=1, [10057]=1, [10058]=1,
+  [10059]=1, [10060]=1, [10061]=1, [10062]=1, [10063]=1, [10064]=1, [10065]=1, [10066]=1, [10067]=1, [10068]=1, [10069]=1, [10070]=1, [10071]=1, [10072]=1, [10073]=1, [10074]=1,
+  [10075]=1, [10076]=1, [10077]=1, [10078]=1, [10079]=1, [10080]=1, [10081]=1, [10082]=1, [10083]=1, [10084]=1, [10085]=1, [10086]=1, [10087]=1, [10088]=1, [10089]=1, [10090]=1,
+  [10091]=1, [10092]=1, [10093]=1, [10094]=1, [10095]=1, [10096]=1, [10097]=1, [10098]=1, [10099]=1, [10100]=1, [10101]=1, [10102]=1, [10103]=1, [10104]=1, [10105]=1, [10106]=1,
+  [10109]=1, [10110]=1, [10111]=1, [10112]=1, [10113]=1, [10114]=1, [10115]=1, [10116]=1, [10117]=1, [10118]=1, [10119]=1, [10120]=1, [10121]=1, [10122]=1, [10123]=1, [10124]=1,
+  [10125]=1, [10126]=1, [10127]=1, [10128]=1, [10129]=1, [10130]=1, [10131]=1, [10132]=1, [10137]=1, [10138]=1, [10139]=1, [10140]=1, [10141]=1, [10142]=1, [10143]=1, [10144]=1,
+  [10145]=1, [10147]=1, [10160]=1, [10161]=1, [10162]=1, [10164]=1, [10166]=1, [10167]=1, [10168]=1, [10169]=1, [10170]=1, [10172]=1, [10174]=1, [10176]=1, [10178]=1, [10180]=1,
+  [10182]=1, [10184]=1, [10186]=1, [10188]=1, [10190]=1, [10192]=1, [10194]=1, [10196]=1, [10197]=1, [10198]=1, [10199]=1, [10213]=1, [10214]=1, [10215]=1, [10217]=1, [10218]=1,
+  [10219]=1, [10220]=1, [10221]=1, [10222]=1, [10223]=1, [10224]=1, [10225]=1, [10226]=1, [10227]=1, [10228]=1, [10229]=1, [10230]=1, [10231]=1, [10232]=1, [10233]=1, [10234]=1,
+  [10235]=1, [10236]=1, [10237]=1, [10238]=1, [10239]=1, [10240]=1, [10241]=1, [10242]=1, [10243]=1, [10244]=1, [10245]=1, [10246]=1, [10247]=1, [10248]=1, [10249]=1, [10250]=1,
+  [10251]=1, [10252]=1, [10253]=1, [10254]=1, [10255]=1, [10256]=1, [10257]=1, [10258]=1, [10259]=1, [10260]=1, [10261]=1, [10262]=1, [10263]=1, [10264]=1, [10265]=1, [10266]=1,
+  [10267]=1, [10268]=1, [10269]=1, [10270]=1, [10271]=1, [10272]=1, [10273]=1, [10274]=1, [10275]=1, [10276]=1, [10277]=1, [10278]=1, [10279]=1, [10280]=1, [10281]=1, [10282]=1,
+  [10283]=1, [10284]=1, [10287]=1, [10288]=1, [10289]=1, [10290]=1, [10293]=1, [10294]=1, [10296]=1, [10317]=1, [10318]=1, [10319]=1, [10320]=1, [10321]=1, [10322]=1, [10323]=1,
+  [10324]=1, [10325]=1, [10326]=1, [10327]=1, [10328]=1, [10329]=1, [10330]=1, [10331]=1, [10332]=1, [10333]=1, [10334]=1, [10335]=1, [10336]=1, [10337]=1, [10338]=1, [10339]=1,
+  [10340]=1, [10341]=1, [10342]=1, [10343]=1, [10344]=1, [10345]=1, [10346]=1, [10347]=1, [10348]=1, [10349]=1, [10350]=1, [10351]=1, [10352]=1, [10353]=1, [10354]=1, [10355]=1,
+  [10356]=1, [10357]=1, [10358]=1, [10359]=1, [10360]=1, [10361]=1, [10362]=1, [10363]=1, [10364]=1, [10365]=1, [10366]=1, [10367]=1, [10368]=1, [10369]=1, [10370]=1, [10371]=1,
+  [10372]=1, [10373]=1, [10374]=1, [10375]=1, [10376]=1, [10381]=1, [10594]=1, [10595]=1, [10857]=1, [10858]=1, [10861]=1, [10862]=1, [10863]=1, [10864]=1, [10865]=1, [10866]=1,
+  [10867]=1, [10868]=1, [10869]=1, [10870]=1, [10871]=1, [10872]=1, [10873]=1, [10874]=1, [10875]=1, [10876]=1, [10877]=1, [10878]=1, [10879]=1, [10880]=1, [11024]=1, [11025]=1,
+  [11026]=1, [11027]=1, [11053]=1, [11054]=1, [11066]=1, [11071]=1, [11081]=1, [11082]=1, [11083]=1, [11084]=1, [11085]=1, [11086]=1, [11087]=1, [11088]=1, [11101]=1, [11102]=1,
+  [11103]=1, [11200]=1, [11201]=1, [11202]=1, [11203]=1, [11204]=1, [11205]=1, [11206]=1, [11207]=1, [11208]=1, [11209]=1, [11210]=1, [11211]=1, [11212]=1, [11213]=1, [11214]=1,
+  [11215]=1, [11216]=1, [11217]=1, [11218]=1, [11219]=1, [11220]=1, [11221]=1, [11222]=1, [11223]=1, [11224]=1, [11225]=1, [11226]=1, [11227]=1, [11228]=1, [11229]=1, [11230]=1,
+  [11231]=1, [11232]=1, [11233]=1, [11234]=1, [11235]=1, [11236]=1, [11237]=1, [11238]=1, [11239]=1, [11240]=1, [11241]=1, [11242]=1, [11243]=1, [11244]=1, [11245]=1, [11246]=1,
+  [11247]=1, [11248]=1, [11249]=1, [11250]=1, [11251]=1, [11252]=1, [11253]=1, [11254]=1, [11255]=1, [11256]=1, [11257]=1, [11258]=1, [11259]=1, [11279]=1, [11280]=1, [11282]=1,
+  [11286]=1, [11287]=1, [11288]=1, [11289]=1, [11290]=1, [11291]=1, [11292]=1, [11293]=1, [11294]=1, [11295]=1, [11296]=1, [11297]=1, [11298]=1, [11299]=1, [11300]=1, [11301]=1,
+  [11302]=1, [11303]=1, [11304]=1, [11305]=1, [11306]=1, [11307]=1, [11308]=1, [11309]=1, [11310]=1, [11311]=1, [11312]=1, [11313]=1, [11314]=1, [11315]=1, [11316]=1, [11317]=1,
+  [11318]=1, [11319]=1, [11320]=1, [11321]=1, [11322]=1, [11323]=1, [11324]=1, [11325]=1, [11326]=1, [11327]=1, [11328]=1, [11329]=1, [11330]=1, [11331]=1, [11332]=1, [11333]=1,
+  [11334]=1, [11335]=1, [11336]=1, [11337]=1, [11338]=1, [11339]=1, [11340]=1, [11341]=1, [12027]=1, [12028]=1, [12029]=1, [12030]=1, [12031]=1, [12032]=1, [12033]=1, [12034]=1,
+  [12035]=1, [12036]=1, [12037]=1, [12038]=1, [12039]=1, [12040]=1, [12041]=1, [12042]=1, [12043]=1, [12044]=1, [12045]=1, [12046]=1, [12047]=1, [12048]=1, [12049]=1, [12050]=1,
+  [12051]=1, [12052]=1, [12053]=1, [12054]=1, [12055]=1, [12056]=1, [12057]=1, [12058]=1, [12065]=1, [12070]=1, [12077]=1, [12078]=1, [12079]=1, [12080]=1, [12081]=1, [12082]=1,
+  [12094]=1, [12095]=1, [12096]=1, [12097]=1, [12098]=1, [12099]=1, [12100]=1, [12101]=1, [12213]=1, [12214]=1, [12224]=1, [12231]=1, [12232]=1, [12233]=1, [12234]=1, [12235]=1,
+  [12236]=1, [12238]=1, [12256]=1, [12267]=1, [12268]=1, [12269]=1, [12270]=1, [12271]=1, [12272]=1, [12273]=1, [12274]=1, [12275]=1, [12276]=1, [12284]=1, [12285]=1, [12289]=1,
+  [12293]=1, [12297]=1, [12300]=1, [12302]=1, [12303]=1, [12370]=1, [12372]=1, [12374]=1, [12379]=1, [12388]=1, [12411]=1, [12412]=1, [12413]=1, [12414]=1, [12415]=1, [12416]=1,
+  [12417]=1, [12418]=1, [12419]=1, [12420]=1, [12421]=1, [12422]=1, [12423]=1, [12424]=1, [12425]=1, [12426]=1, [12427]=1, [12428]=1, [12429]=1, [12430]=1, [12431]=1, [12432]=1,
+  [12433]=1, [12434]=1, [12435]=1, [12436]=1, [12437]=1, [12438]=1, [12439]=1, [12440]=1, [12441]=1, [12442]=1, [12443]=1, [12444]=1, [12445]=1, [12446]=1, [12447]=1, [12448]=1,
+  [12449]=1, [12450]=1, [12451]=1, [12452]=1, [12453]=1, [12454]=1, [12455]=1, [12456]=1, [12457]=1, [12458]=1, [12459]=1, [12460]=1, [12469]=1, [12470]=1, [12472]=1, [12474]=1,
+  [12484]=1, [12492]=1, [12493]=1, [12494]=1, [12495]=1, [12496]=1, [12497]=1, [12498]=1, [12499]=1, [12506]=1, [12507]=1, [12508]=1, [12519]=1, [12520]=1, [12521]=1, [12522]=1,
+  [12558]=1, [12559]=1, [12562]=1, [12564]=1, [12677]=1, [12724]=1, [12725]=1, [12726]=1, [12727]=1, [12728]=1, [12729]=1, [12730]=1, [12731]=1, [12732]=1, [12733]=1, [12734]=1,
+  [12735]=1, [12739]=1, [12742]=1, [12743]=1, [12745]=1, [12759]=1, [12763]=1, [12764]=1, [12765]=1, [12766]=1, [12767]=1, [12781]=1, [12782]=1, [12783]=1, [12784]=1, [12785]=1,
+  [12786]=1, [12787]=1, [12788]=1, [12789]=1, [12790]=1, [12792]=1, [12793]=1, [12794]=1, [12795]=1, [12796]=1, [12827]=1, [12828]=1, [12829]=1, [12830]=1, [12831]=1, [12832]=1,
+  [12833]=1, [12834]=1, [12837]=1, [12838]=1, [12845]=1, [12846]=1, [12849]=1, [12850]=1, [12851]=1, [12852]=1, [12858]=1, [12859]=1, [12860]=1, [12861]=1, [12862]=1, [12864]=1,
+  [12865]=1, [12866]=1, [12867]=1, [12868]=1, [12916]=1, [12917]=1, [12918]=1, [12919]=1, [12926]=1, [12927]=1, [12930]=1, [12936]=1, [12937]=1, [12938]=1, [12939]=1, [12940]=1,
+  [12941]=1, [12942]=1, [12943]=1, [12946]=1, [12947]=1, [12960]=1, [12961]=1, [12962]=1, [12963]=1, [12973]=1, [12974]=1, [12975]=1, [12976]=1, [12986]=1, [12987]=1, [12988]=1,
+  [12989]=1, [12990]=1, [12991]=1, [12992]=1, [12993]=1, [12994]=1, [12995]=1, [12996]=1, [12997]=1, [13003]=1, [13004]=1, [13005]=1, [13006]=1, [13007]=1, [13008]=1, [13009]=1,
+  [13010]=1, [13011]=1, [13012]=1, [13013]=1, [13014]=1, [13015]=1, [13016]=1, [13017]=1, [13018]=1, [13019]=1, [13020]=1, [13021]=1, [13022]=1, [13023]=1, [13024]=1, [13025]=1,
+  [13026]=1, [13028]=1, [13029]=1, [13030]=1, [13031]=1, [13032]=1, [13033]=1, [13034]=1, [13035]=1, [13036]=1, [13037]=1, [13038]=1, [13039]=1, [13040]=1, [13041]=1, [13042]=1,
+  [13043]=1, [13070]=1, [13071]=1, [13092]=1, [13093]=1, [13094]=1, [13116]=1, [13117]=1, [13131]=1, [13132]=1, [13134]=1, [13135]=1, [13136]=1, [13137]=1, [13138]=1, [13139]=1,
+  [13140]=1, [13141]=1, [13142]=1, [13143]=1, [13144]=1, [14002]=1, [14211]=1, [14233]=1, [14257]=1, [14262]=1, [14278]=1, [14280]=1, [15069]=1, [15070]=1, [15071]=1, [15072]=1,
+  [15073]=1, [15074]=1, [15075]=1, [15076]=1, [15077]=1, [15078]=1, [15079]=1, [15080]=1, [15081]=1, [15082]=1, [15083]=1, [15084]=1, [15085]=1, [15086]=1, [15087]=1, [15088]=1,
+  [15089]=1, [15090]=1, [15091]=1, [15092]=1, [15093]=1, [15094]=1, [15095]=1, [15096]=1, [15097]=1, [15098]=1, [15099]=1, [15100]=1, [15107]=1, [15108]=1, [15173]=1, [15174]=1,
+  [15175]=1, [15176]=1, [15177]=1, [15178]=1, [15179]=1, [15180]=1, [15181]=1, [15182]=1, [15183]=1, [15184]=1, [15185]=1, [15186]=1, [15187]=1, [15188]=1, [15189]=1, [15190]=1,
+  [15191]=1, [15192]=1, [15193]=1, [15194]=1, [15195]=1, [15196]=1, [15197]=1, [15198]=1, [15199]=1, [15200]=1, [15201]=1, [15202]=1, [15245]=1, [15246]=1, [15247]=1, [15248]=1,
+  [15249]=1, [15250]=1, [15251]=1, [15252]=1, [15253]=1, [15254]=1, [15255]=1, [15256]=1, [15257]=1, [15258]=1, [15259]=1, [15260]=1, [15261]=1, [15262]=1, [15263]=1, [15264]=1,
+  [15265]=1, [15266]=1, [15267]=1, [15268]=1, [15269]=1, [15270]=1, [15271]=1, [15272]=1, [15273]=1, [15274]=1, [15275]=1, [15276]=1, [15277]=1, [15278]=1, [15279]=1, [15280]=1,
+  [15281]=1, [15282]=1, [15283]=1, [15284]=1, [15285]=1, [15286]=1, [15287]=1, [15288]=1, [15289]=1, [15290]=1, [15291]=1, [15292]=1, [15293]=1, [15294]=1, [15295]=1, [15296]=1,
+  [15297]=1, [15298]=1, [15299]=1, [15300]=1, [15301]=1, [15302]=1, [15303]=1, [15304]=1, [15305]=1, [15306]=1, [15307]=1, [15308]=1, [15309]=1, [15310]=1, [15311]=1, [15312]=1,
+  [15313]=1, [15314]=1, [15315]=1, [15316]=1, [15317]=1, [15318]=1, [15319]=1, [15320]=1, [15321]=1, [15322]=1, [15323]=1, [15324]=1, [15325]=1, [15326]=1, [15327]=1, [15328]=1,
+  [15329]=1, [15330]=1, [15331]=1, [15332]=1, [15333]=1, [15334]=1, [15335]=1, [15336]=1, [15337]=1, [15338]=1, [15339]=1, [15340]=1, [15341]=1, [15342]=1, [15343]=1, [15344]=1,
+  [15345]=1, [15346]=1, [15347]=1, [15348]=1, [15349]=1, [15350]=1, [15351]=1, [15352]=1, [15353]=1, [15354]=1, [15355]=1, [15356]=1, [15357]=1, [15358]=1, [15359]=1, [15360]=1,
+  [15361]=1, [15362]=1, [15363]=1, [15364]=1, [15565]=1, [15566]=1, [15570]=1, [15571]=1, [15574]=1, [15626]=1, [15627]=1, [15628]=1, [15630]=1, [15631]=1, [15684]=1, [15685]=1,
+  [15686]=1, [15687]=1, [15688]=1, [15689]=1, [15690]=1, [15691]=1, [15692]=1, [15693]=1, [15694]=1, [15695]=1, [15696]=1, [15697]=1, [15698]=1, [15699]=1, [15700]=1, [15701]=1,
+  [15702]=1, [15703]=1, [15704]=1, [15705]=1, [15706]=1, [15707]=1, [15708]=1, [15709]=1, [15710]=1, [15711]=1, [15712]=1, [15713]=1, [16002]=1, [16003]=1, [16004]=1, [16036]=1,
+  [16037]=1, [16038]=1, [16039]=1, [16040]=1, [16041]=1, [16042]=1, [16043]=1, [16044]=1, [16045]=1, [16046]=1, [16047]=1, [16048]=1, [16049]=1, [16050]=1, [16051]=1, [16052]=1,
+  [16053]=1, [16054]=1, [16055]=1, [16056]=1, [16057]=1, [16058]=1, [16059]=1, [16060]=1, [16061]=1, [16062]=1, [16063]=1, [16064]=1, [16065]=1, [16066]=1, [16067]=1, [16068]=1,
+  [16069]=1, [16070]=1, [16161]=1, [16162]=1, [16163]=1, [16164]=1, [16165]=1, [16166]=1, [16167]=1, [16168]=1, [16169]=1, [16170]=1, [16171]=1, [16172]=1, [16173]=1, [16174]=1,
+  [16175]=1, [16176]=1, [16177]=1, [16178]=1, [16179]=1, [16180]=1, [16181]=1, [16182]=1, [16183]=1, [16184]=1, [16185]=1, [16186]=1, [16187]=1, [16188]=1, [16189]=1, [16190]=1,
+  [16191]=1, [16192]=1, [16193]=1, [16194]=1, [16195]=1, [16196]=1, [16197]=1, [16198]=1, [16199]=1, [16200]=1, [16201]=1, [16202]=1, [16203]=1, [16204]=1, [16205]=1, [16206]=1,
+  [16207]=1, [16208]=1, [16209]=1, [16210]=1, [16211]=1, [16212]=1, [16213]=1, [16214]=1, [16215]=1, [16216]=1, [16217]=1, [16218]=1, [16219]=1, [16220]=1, [16221]=1, [16222]=1,
+  [16223]=1, [16224]=1, [16225]=1, [16226]=1, [16227]=1, [16228]=1, [16229]=1, [16230]=1, [16231]=1, [16232]=1, [16233]=1, [16234]=1, [16235]=1, [16236]=1, [16237]=1, [16238]=1,
+  [16239]=1, [16240]=1, [16241]=1, [16242]=1, [16243]=1, [16244]=1, [16245]=1, [16246]=1, [16247]=1, [16248]=1, [16249]=1, [16250]=1, [16253]=1, [16256]=1, [16257]=1, [16258]=1,
+  [16259]=1, [16261]=1, [16262]=1, [16263]=1, [16264]=1, [16265]=1, [16266]=1, [16267]=1, [16268]=1, [16269]=1, [16270]=1, [16271]=1, [16272]=1, [16299]=1, [16300]=1, [16301]=1,
+}
+WBOT_VENDE_N = {
+  [1]=1, [2]=1, [3]=1, [4]=1, [5]=1, [6]=1, [7]=1, [8]=1, [9]=1, [10]=1, [11]=1, [12]=1, [13]=1, [14]=1, [15]=1, [16]=1,
+  [17]=1, [18]=1, [19]=1, [20]=1, [21]=1, [22]=1, [23]=1, [24]=1, [25]=1, [26]=1, [27]=1, [28]=1, [29]=1, [30]=1, [31]=1, [32]=1,
+  [33]=1, [34]=1, [35]=1, [36]=1, [37]=1, [38]=1, [39]=1, [40]=1, [41]=1, [42]=1, [43]=1, [44]=1, [45]=1, [46]=1, [47]=1, [48]=1,
+  [49]=1, [50]=1, [51]=1, [52]=1, [53]=1, [54]=1, [55]=1, [56]=1, [57]=1, [58]=1, [59]=1, [60]=1, [61]=1, [62]=1, [63]=1, [64]=1,
+  [65]=1, [66]=1, [67]=1, [68]=1, [69]=1, [70]=1, [71]=1, [72]=1, [73]=1, [74]=1, [75]=1, [76]=1, [77]=1, [78]=1, [79]=1, [80]=1,
+  [81]=1, [82]=1, [83]=1, [84]=1, [85]=1, [86]=1, [87]=1, [88]=1, [89]=1, [90]=1, [91]=1, [92]=1, [93]=1, [94]=1, [95]=1, [96]=1,
+  [97]=1, [98]=1, [99]=1, [100]=1, [101]=1, [102]=1, [103]=1, [104]=1, [105]=1, [106]=1, [107]=1, [108]=1, [109]=1, [110]=1, [111]=1, [112]=1,
+  [113]=1, [114]=1, [115]=1, [116]=1, [117]=1, [118]=1, [119]=1, [120]=1, [121]=1, [122]=1, [123]=1, [124]=1, [125]=1, [126]=1, [127]=1, [128]=1,
+  [129]=1, [130]=1, [131]=1, [132]=1, [133]=1, [134]=1, [135]=1, [136]=1, [137]=1, [138]=1, [139]=1, [140]=1, [141]=1, [142]=1, [143]=1, [144]=1,
+  [145]=1, [146]=1, [147]=1, [148]=1, [149]=1, [150]=1, [151]=1, [152]=1, [153]=1, [154]=1, [155]=1, [156]=1, [157]=1, [158]=1, [159]=1, [160]=1,
+  [161]=1, [162]=1, [163]=1, [164]=1, [165]=1, [166]=1, [167]=1, [168]=1, [169]=1, [170]=1, [171]=1, [172]=1, [173]=1, [174]=1, [175]=1, [176]=1,
+  [177]=1, [178]=1, [179]=1, [180]=1, [181]=1, [182]=1, [183]=1, [184]=1, [185]=1, [186]=1, [200]=1, [201]=1, [202]=1, [203]=1, [238]=1, [239]=1,
+  [240]=1, [241]=1, [242]=1, [243]=1, [244]=1, [245]=1, [246]=1, [247]=1, [248]=1, [249]=1, [250]=1, [251]=1, [252]=1, [253]=1, [254]=1, [255]=1,
+  [256]=1, [257]=1, [258]=1, [259]=1, [260]=1, [261]=1, [262]=1, [263]=1, [264]=1, [265]=1, [266]=1, [267]=1, [268]=1, [269]=1, [270]=1, [271]=1,
+  [272]=1, [273]=1, [274]=1, [275]=1, [276]=1, [277]=1, [278]=1, [279]=1, [280]=1, [281]=1, [282]=1, [283]=1, [284]=1, [285]=1, [286]=1, [287]=1,
+  [288]=1, [289]=1, [290]=1, [291]=1, [292]=1, [293]=1, [294]=1, [295]=1, [296]=1, [297]=1, [298]=1, [299]=1, [300]=1, [301]=1, [302]=1, [303]=1,
+  [304]=1, [305]=1, [306]=1, [307]=1, [308]=1, [309]=1, [310]=1, [311]=1, [312]=1, [313]=1, [314]=1, [315]=1, [316]=1, [317]=1, [318]=1, [319]=1,
+  [320]=1, [321]=1, [322]=1, [323]=1, [324]=1, [325]=1, [326]=1, [327]=1, [328]=1, [329]=1, [330]=1, [331]=1, [332]=1, [333]=1, [334]=1, [335]=1,
+  [336]=1, [337]=1, [338]=1, [353]=1, [357]=1, [358]=1, [359]=1, [360]=1, [361]=1, [362]=1, [363]=1, [364]=1, [365]=1, [366]=1, [367]=1, [368]=1,
+  [369]=1, [370]=1, [371]=1, [372]=1, [373]=1, [374]=1, [375]=1, [376]=1, [550]=1, [551]=1, [552]=1, [553]=1, [554]=1, [555]=1, [556]=1, [557]=1,
+  [558]=1, [559]=1, [560]=1, [561]=1, [562]=1, [563]=1, [564]=1, [565]=1, [566]=1, [567]=1, [568]=1, [569]=1, [572]=1, [573]=1, [574]=1, [575]=1,
+  [576]=1, [577]=1, [578]=1, [579]=1, [580]=1, [581]=1, [582]=1, [583]=1, [584]=1, [585]=1, [586]=1, [587]=1, [588]=1, [589]=1, [590]=1, [591]=1,
+  [592]=1, [593]=1, [594]=1, [595]=1, [596]=1, [597]=1, [598]=1, [599]=1, [600]=1, [601]=1, [602]=1, [603]=1, [604]=1, [605]=1, [606]=1, [607]=1,
+  [608]=1, [609]=1, [610]=1, [611]=1, [612]=1, [613]=1, [614]=1, [615]=1, [616]=1, [617]=1, [618]=1, [619]=1, [620]=1, [621]=1, [622]=1, [623]=1,
+  [624]=1, [625]=1, [626]=1, [627]=1, [628]=1, [629]=1, [630]=1, [631]=1, [632]=1, [633]=1, [634]=1, [635]=1, [636]=1, [637]=1, [638]=1, [639]=1,
+  [640]=1, [641]=1, [642]=1, [643]=1, [644]=1, [645]=1, [646]=1, [647]=1, [650]=1, [651]=1, [652]=1, [653]=1, [654]=1, [655]=1, [656]=1, [657]=1,
+  [658]=1, [659]=1, [660]=1, [661]=1, [662]=1, [663]=1, [664]=1, [665]=1, [666]=1, [667]=1, [668]=1, [669]=1, [670]=1, [671]=1, [672]=1, [673]=1,
+  [674]=1, [675]=1, [676]=1, [677]=1, [678]=1, [679]=1, [680]=1, [681]=1, [682]=1, [683]=1, [684]=1, [685]=1, [686]=1, [687]=1, [688]=1, [689]=1,
+  [690]=1, [691]=1, [692]=1, [693]=1, [694]=1, [695]=1, [696]=1, [697]=1, [698]=1, [699]=1, [700]=1, [701]=1, [702]=1, [703]=1, [704]=1, [705]=1,
+  [810]=1, [811]=1, [812]=1, [813]=1, [814]=1, [815]=1, [816]=1, [817]=1, [818]=1, [819]=1, [820]=1, [821]=1, [822]=1, [823]=1, [824]=1, [825]=1,
+  [826]=1, [827]=1, [828]=1, [829]=1, [830]=1, [831]=1, [832]=1, [833]=1, [834]=1, [835]=1, [836]=1, [837]=1, [838]=1, [839]=1, [840]=1, [841]=1,
+  [842]=1, [843]=1, [844]=1, [845]=1, [846]=1, [847]=1, [848]=1, [849]=1, [850]=1, [851]=1, [852]=1, [853]=1, [854]=1, [855]=1, [856]=1, [857]=1,
+  [858]=1, [859]=1, [860]=1, [861]=1, [862]=1, [863]=1, [864]=1, [865]=1, [866]=1, [867]=1, [868]=1, [869]=1, [870]=1, [871]=1, [872]=1, [873]=1,
+  [874]=1, [875]=1, [876]=1, [877]=1, [878]=1, [879]=1, [880]=1, [881]=1, [882]=1, [883]=1, [884]=1, [885]=1, [886]=1, [887]=1, [888]=1, [889]=1,
+  [890]=1, [891]=1, [892]=1, [893]=1, [894]=1, [895]=1, [896]=1, [897]=1, [898]=1, [899]=1, [1082]=1, [1083]=1, [1084]=1, [1085]=1, [1201]=1, [1203]=1,
+  [1400]=1, [1401]=1, [1402]=1, [1403]=1, [1404]=1, [1405]=1, [2000]=1, [2001]=1, [2002]=1, [2003]=1, [2004]=1, [2005]=1, [2006]=1, [2007]=1, [2008]=1, [2009]=1,
+  [2010]=1, [2011]=1, [2012]=1, [2013]=1, [2014]=1, [2015]=1, [2016]=1, [2017]=1, [2018]=1, [2019]=1, [2020]=1, [2021]=1, [2022]=1, [2063]=1, [2064]=1, [2217]=1,
+  [2218]=1, [2219]=1, [2220]=1, [2221]=1, [2222]=1, [2223]=1, [2224]=1, [2225]=1, [2226]=1, [2227]=1, [2228]=1, [2229]=1, [2230]=1, [2231]=1, [2232]=1, [2233]=1,
+  [2234]=1, [2235]=1, [2236]=1, [2237]=1, [2238]=1, [2239]=1, [2240]=1, [2241]=1, [2242]=1, [2243]=1, [2244]=1, [2245]=1, [2246]=1, [2326]=1, [2327]=1, [2328]=1,
+  [2329]=1, [2330]=1, [2331]=1, [2332]=1, [2333]=1, [2334]=1, [2335]=1, [2336]=1, [2337]=1, [2338]=1, [2339]=1, [2340]=1, [2341]=1, [2342]=1, [2343]=1, [2344]=1,
+  [2345]=1, [2346]=1, [2347]=1, [2348]=1, [2349]=1, [2350]=1, [2351]=1, [2352]=1, [2353]=1, [2354]=1, [2355]=1, [2359]=1, [2360]=1, [2361]=1, [2362]=1, [2363]=1,
+  [2364]=1, [2365]=1, [2366]=1, [2367]=1, [2368]=1, [2369]=1, [2370]=1, [2371]=1, [2372]=1, [2373]=1, [2374]=1, [2375]=1, [2376]=1, [2377]=1, [2378]=1, [2379]=1,
+  [2380]=1, [2381]=1, [2382]=1, [2383]=1, [2384]=1, [2385]=1, [2386]=1, [2387]=1, [2388]=1, [3455]=1, [3456]=1, [3457]=1, [3468]=1, [3470]=1, [3471]=1, [3472]=1,
+  [3473]=1, [3474]=1, [3475]=1, [3476]=1, [3477]=1, [3490]=1, [3491]=1, [3498]=1, [3499]=1, [3500]=1, [3501]=1, [3502]=1, [3503]=1, [3504]=1, [3505]=1, [3515]=1,
+  [3516]=1, [3517]=1, [3518]=1, [3519]=1, [3525]=1, [3526]=1, [3527]=1, [3528]=1, [3529]=1, [3535]=1, [3536]=1, [3537]=1, [3538]=1, [3539]=1, [3545]=1, [3546]=1,
+  [3547]=1, [3548]=1, [3549]=1, [3550]=1, [3551]=1, [3552]=1, [3553]=1, [3554]=1, [3713]=1, [3714]=1, [3715]=1, [3716]=1, [3719]=1, [3720]=1, [3721]=1, [3722]=1,
+  [3723]=1, [3724]=1, [3725]=1, [3726]=1, [3727]=1, [3728]=1, [3729]=1, [3730]=1, [3731]=1, [3732]=1, [3733]=1, [3734]=1, [3737]=1, [3738]=1, [3740]=1, [3741]=1,
+  [3742]=1, [3746]=1, [3747]=1, [3748]=1, [3749]=1, [3750]=1, [3751]=1, [3752]=1, [3753]=1, [3754]=1, [3755]=1, [3759]=1, [3760]=1, [3761]=1, [3762]=1, [3763]=1,
+  [3764]=1, [3765]=1, [3767]=1, [3768]=1, [3769]=1, [3800]=1, [3801]=1, [3802]=1, [3803]=1, [3804]=1, [3805]=1, [3806]=1, [3807]=1, [3808]=1, [3809]=1, [3810]=1,
+  [3811]=1, [3812]=1, [3813]=1, [3814]=1, [3815]=1, [3816]=1, [3817]=1, [3818]=1, [3819]=1, [3820]=1, [3824]=1, [3854]=1, [3866]=1, [3867]=1, [3868]=1, [3869]=1,
+  [3883]=1, [3884]=1, [3885]=1, [3886]=1, [3887]=1, [3888]=1, [3889]=1, [3890]=1, [3891]=1, [3897]=1, [3900]=1, [3901]=1, [3902]=1, [3903]=1, [3904]=1, [3905]=1,
+  [3906]=1, [3907]=1, [3908]=1, [3909]=1, [3910]=1, [3911]=1, [3912]=1, [3913]=1, [3914]=1, [3915]=1, [3916]=1, [3917]=1, [3918]=1, [3919]=1, [3920]=1, [3954]=1,
+  [3955]=1, [3956]=1, [3973]=1, [3974]=1, [3975]=1, [3976]=1, [3977]=1, [3978]=1, [3979]=1, [3980]=1, [3981]=1, [3982]=1, [3983]=1, [3984]=1, [4035]=1, [4036]=1,
+  [4037]=1, [4038]=1, [4039]=1, [4042]=1, [4043]=1, [4056]=1, [4057]=1, [4058]=1, [4059]=1, [4060]=1, [4061]=1, [4062]=1, [4063]=1, [4064]=1, [4065]=1, [4066]=1,
+  [4067]=1, [4068]=1, [4069]=1, [4070]=1, [4071]=1, [4072]=1, [4073]=1, [4074]=1, [4075]=1, [4076]=1, [4077]=1, [4078]=1, [4079]=1, [4080]=1, [4081]=1, [4082]=1,
+  [4083]=1, [4084]=1, [4085]=1, [4086]=1, [4087]=1, [4088]=1, [4089]=1, [4090]=1, [4091]=1, [4092]=1, [4093]=1, [4094]=1, [4095]=1, [4096]=1, [4097]=1, [4098]=1,
+  [4099]=1, [4100]=1, [4101]=1, [4102]=1, [4107]=1, [4168]=1, [4171]=1, [4172]=1, [4173]=1, [4174]=1, [4175]=1, [4206]=1, [4207]=1, [4208]=1, [4209]=1, [4210]=1,
+  [4211]=1, [4213]=1, [4235]=1, [4268]=1, [4287]=1, [4288]=1, [4289]=1, [4290]=1, [4291]=1, [4292]=1, [4293]=1, [4294]=1, [4295]=1, [4296]=1, [4304]=1, [4307]=1,
+  [4308]=1, [4309]=1, [4310]=1, [4311]=1, [4324]=1, [4325]=1, [4326]=1, [4336]=1, [4337]=1, [4338]=1, [4339]=1, [4340]=1, [4341]=1, [4342]=1, [4343]=1, [4344]=1,
+  [4345]=1, [4346]=1, [4421]=1, [4427]=1, [4428]=1, [4443]=1, [4454]=1, [4455]=1, [4456]=1, [4457]=1, [4458]=1, [4459]=1, [4460]=1, [4461]=1, [4462]=1, [4499]=1,
+  [4500]=1, [4501]=1, [4502]=1, [4503]=1, [4505]=1, [4506]=1, [4508]=1, [4509]=1, [4511]=1, [4512]=1, [4522]=1, [4547]=1, [4548]=1, [4549]=1, [4550]=1, [4551]=1,
+  [4552]=1, [4553]=1, [4682]=1, [4683]=1, [4684]=1, [4685]=1, [4686]=1, [4687]=1, [4688]=1, [4689]=1, [4690]=1, [4691]=1, [4787]=1, [4788]=1, [4789]=1, [4790]=1,
+  [4834]=1, [4857]=1, [4858]=1, [4859]=1, [4860]=1, [4861]=1, [4862]=1, [4863]=1, [4864]=1, [4865]=1, [4866]=1, [4867]=1, [4868]=1, [4869]=1, [4870]=1, [4871]=1,
+  [4872]=1, [4873]=1, [4874]=1, [4875]=1, [4876]=1, [4877]=1, [4878]=1, [4879]=1, [4880]=1, [4881]=1, [4882]=1, [4883]=1, [4884]=1, [4885]=1, [4886]=1, [4957]=1,
+  [4958]=1, [4959]=1, [4960]=1, [4961]=1, [4963]=1, [4964]=1, [4965]=1, [4966]=1, [4967]=1, [4968]=1, [4973]=1, [4975]=1, [4976]=1, [4977]=1, [4987]=1, [4988]=1,
+  [4990]=1, [5000]=1, [5001]=1, [5002]=1, [5003]=1, [5004]=1, [5005]=1, [5006]=1, [5007]=1, [5008]=1, [5009]=1, [5010]=1, [5011]=1, [5012]=1, [5013]=1, [5014]=1,
+  [5015]=1, [5016]=1, [5017]=1, [5018]=1, [5019]=1, [5020]=1, [5021]=1, [5022]=1, [5023]=1, [5024]=1, [5025]=1, [5100]=1, [5101]=1, [5102]=1, [5103]=1, [5104]=1,
+  [5105]=1, [5106]=1, [5107]=1, [5108]=1, [5109]=1, [5110]=1, [5111]=1, [5112]=1, [5113]=1, [5114]=1, [5115]=1, [5116]=1, [5117]=1, [5118]=1, [5119]=1, [5120]=1,
+  [5121]=1, [5122]=1, [5123]=1, [5124]=1, [5125]=1, [5126]=1, [5127]=1, [5128]=1, [5129]=1, [5130]=1, [5131]=1, [5132]=1, [5133]=1, [5134]=1, [5135]=1, [5136]=1,
+  [5137]=1, [5138]=1, [5139]=1, [5503]=1, [5522]=1, [5523]=1, [5536]=1, [5596]=1, [5597]=1, [5598]=1, [5602]=1, [5603]=1, [5604]=1, [5605]=1, [5606]=1, [5607]=1,
+  [5608]=1, [5609]=1, [5620]=1, [5625]=1, [5628]=1, [5629]=1, [5630]=1, [5631]=1, [5632]=1, [5671]=1, [5716]=1, [5723]=1, [5733]=1, [5734]=1, [5735]=1, [5736]=1,
+  [5737]=1, [5738]=1, [5739]=1, [5740]=1, [5741]=1, [5742]=1, [5743]=1, [5744]=1, [5745]=1, [5746]=1, [5747]=1, [5748]=1, [5749]=1, [5750]=1, [5751]=1, [5752]=1,
+  [5753]=1, [5754]=1, [5755]=1, [5756]=1, [5757]=1, [5758]=1, [5759]=1, [5760]=1, [5761]=1, [5762]=1, [5763]=1, [5764]=1, [5765]=1, [5766]=1, [5767]=1, [5768]=1,
+  [5769]=1, [5770]=1, [5771]=1, [5772]=1, [5773]=1, [5774]=1, [5775]=1, [5776]=1, [5777]=1, [5778]=1, [5793]=1, [5794]=1, [5795]=1, [5796]=1, [5797]=1, [5798]=1,
+  [5799]=1, [5800]=1, [5801]=1, [5802]=1, [5803]=1, [5804]=1, [5805]=1, [5806]=1, [5807]=1, [5808]=1, [5809]=1, [5810]=1, [5826]=1, [5827]=1, [5830]=1, [5831]=1,
+  [5833]=1, [5844]=1, [5845]=1, [5874]=1, [5912]=1, [5913]=1, [5914]=1, [5918]=1, [5930]=1, [5931]=1, [5932]=1, [5933]=1, [5934]=1, [5935]=1, [5936]=1, [5937]=1,
+  [5951]=1, [5954]=1, [5958]=1, [5993]=1, [5994]=1, [5995]=1, [5996]=1, [5997]=1, [5998]=1, [6005]=1, [6006]=1, [6020]=1, [6026]=1, [6127]=1, [6128]=1, [6145]=1,
+  [6146]=1, [6147]=1, [6148]=1, [6151]=1, [6152]=1, [6153]=1, [6154]=1, [6155]=1, [6167]=1, [6174]=1, [6284]=1, [6285]=1, [6287]=1, [6294]=1, [6300]=1, [6301]=1,
+  [6307]=1, [6383]=1, [8588]=1, [9000]=1, [9010]=1, [9011]=1, [9012]=1, [9013]=1, [9014]=1, [9015]=1, [9016]=1, [9017]=1, [9018]=1, [9019]=1, [9020]=1, [9021]=1,
+  [9022]=1, [9030]=1, [9031]=1, [9032]=1, [9033]=1, [9034]=1, [9035]=1, [9036]=1, [9037]=1, [9038]=1, [9039]=1, [9040]=1, [9041]=1, [9042]=1, [9043]=1, [9044]=1,
+  [9045]=1, [9046]=1, [9047]=1, [9048]=1, [9049]=1, [9050]=1, [9051]=1, [9052]=1, [9053]=1, [9077]=1, [9078]=1, [9079]=1, [9080]=1, [9081]=1, [9082]=1, [9083]=1,
+  [9084]=1, [9085]=1, [9086]=1, [9087]=1, [9088]=1, [9089]=1, [9090]=1, [9091]=1, [9092]=1, [9093]=1, [9094]=1, [9095]=1, [9096]=1, [9097]=1, [9098]=1, [9099]=1,
+  [9100]=1, [9150]=1, [9151]=1, [9153]=1, [9170]=1, [9200]=1, [9201]=1, [9202]=1, [9203]=1, [9204]=1, [9205]=1, [9206]=1, [9207]=1, [9208]=1, [9209]=1, [9210]=1,
+  [9211]=1, [9212]=1, [9213]=1, [9214]=1, [9215]=1, [9216]=1, [9217]=1, [9218]=1, [9219]=1, [9220]=1, [9250]=1, [9251]=1, [9252]=1, [9253]=1, [9254]=1, [9255]=1,
+  [9256]=1, [9257]=1, [9258]=1, [9259]=1, [9260]=1, [9261]=1, [9262]=1, [9263]=1, [9264]=1, [9265]=1, [9266]=1, [9267]=1, [9268]=1, [9269]=1, [9270]=1, [9297]=1,
+  [9298]=1, [9299]=1, [9300]=1, [9301]=1, [9302]=1, [9303]=1, [9304]=1, [9305]=1, [9306]=1, [9307]=1, [9308]=1, [9309]=1, [9310]=1, [9311]=1, [9312]=1, [9313]=1,
+  [9314]=1, [9315]=1, [9316]=1, [9317]=1, [9318]=1, [9319]=1, [9320]=1, [9347]=1, [9348]=1, [9349]=1, [9350]=1, [9351]=1, [9352]=1, [9353]=1, [9354]=1, [9355]=1,
+  [9356]=1, [9357]=1, [9358]=1, [9359]=1, [9360]=1, [9361]=1, [9362]=1, [9363]=1, [9364]=1, [9365]=1, [9366]=1, [9367]=1, [9368]=1, [9369]=1, [9370]=1, [9517]=1,
+  [9518]=1, [9519]=1, [9520]=1, [9521]=1, [9522]=1, [9523]=1, [9524]=1, [9525]=1, [9526]=1, [9527]=1, [9528]=1, [9529]=1, [9530]=1, [9531]=1, [9532]=1, [9533]=1,
+  [9534]=1, [9535]=1, [9536]=1, [9604]=1, [9605]=1, [9606]=1, [9607]=1, [9608]=1, [9609]=1, [9610]=1, [9611]=1, [9612]=1, [9613]=1, [9614]=1, [9615]=1, [9616]=1,
+  [9617]=1, [9618]=1, [9619]=1, [9620]=1, [9621]=1, [9622]=1, [9623]=1, [9624]=1, [9625]=1, [9626]=1, [9627]=1, [9628]=1, [9629]=1, [9630]=1, [9631]=1, [9632]=1,
+  [9633]=1, [9634]=1, [9635]=1, [9636]=1, [9637]=1, [9638]=1, [9639]=1, [9640]=1, [9641]=1, [9642]=1, [9643]=1, [10000]=1, [10001]=1, [10002]=1, [10003]=1, [10004]=1,
+  [10005]=1, [10006]=1, [10007]=1, [10102]=1, [10317]=1, [10318]=1, [10319]=1, [10320]=1, [10321]=1, [10322]=1, [10323]=1, [10324]=1, [10325]=1, [10326]=1, [10327]=1, [10328]=1,
+  [10329]=1, [10330]=1, [10331]=1, [10332]=1, [10333]=1, [10334]=1, [10335]=1, [10336]=1, [10337]=1, [10338]=1, [10339]=1, [10340]=1, [10341]=1, [10342]=1, [10343]=1, [10344]=1,
+  [10345]=1, [10346]=1, [10347]=1, [10348]=1, [10349]=1, [10350]=1, [10351]=1, [10352]=1, [10353]=1, [10354]=1, [10355]=1, [10356]=1, [10357]=1, [10358]=1, [10359]=1, [10360]=1,
+  [10361]=1, [10362]=1, [10363]=1, [10364]=1, [10365]=1, [10366]=1, [10367]=1, [10368]=1, [10369]=1, [10370]=1, [10371]=1, [10372]=1, [10373]=1, [10374]=1, [10375]=1, [10376]=1,
+  [10381]=1, [12558]=1, [12559]=1, [13030]=1, [14002]=1, [15245]=1, [15246]=1, [15247]=1, [15248]=1, [15249]=1, [15250]=1, [15251]=1, [15252]=1, [15253]=1, [15254]=1, [15255]=1,
+  [15256]=1, [15257]=1, [15258]=1, [15259]=1, [15260]=1, [15261]=1, [15262]=1, [15263]=1, [15264]=1, [15265]=1, [15266]=1, [15267]=1, [15268]=1, [15269]=1, [15270]=1, [15271]=1,
+  [15272]=1, [15273]=1, [15274]=1, [15275]=1, [15276]=1, [15277]=1, [15278]=1, [15279]=1, [15280]=1, [15281]=1, [15282]=1, [15283]=1, [15284]=1, [15285]=1, [15286]=1, [15287]=1,
+  [15288]=1, [15289]=1, [15290]=1, [15291]=1, [15292]=1, [15293]=1, [15294]=1, [15295]=1, [15296]=1, [15297]=1, [15298]=1, [15299]=1, [15300]=1, [15301]=1, [15302]=1, [15303]=1,
+  [15304]=1, [15305]=1, [15306]=1, [15307]=1, [15308]=1, [15309]=1, [15310]=1, [15311]=1, [15312]=1, [15313]=1, [15314]=1, [15315]=1, [15316]=1, [15317]=1, [15318]=1, [15319]=1,
+  [15320]=1, [15321]=1, [15322]=1, [15323]=1, [15324]=1, [15325]=1, [15326]=1, [15327]=1, [15328]=1, [15329]=1, [15330]=1, [15331]=1, [15332]=1, [15333]=1, [15334]=1, [15335]=1,
+  [15336]=1, [15337]=1, [15338]=1, [15339]=1, [15340]=1, [15341]=1, [15342]=1, [15343]=1, [15344]=1, [15345]=1, [15346]=1, [15347]=1, [15348]=1, [15349]=1, [15350]=1, [15351]=1,
+  [15352]=1, [15353]=1, [15354]=1, [15355]=1, [15356]=1, [15357]=1, [15358]=1, [15359]=1, [15360]=1, [15361]=1, [15362]=1, [15363]=1, [15364]=1, [16036]=1, [16037]=1, [16038]=1,
+  [16039]=1, [16040]=1, [16041]=1, [16042]=1, [16043]=1, [16044]=1, [16045]=1, [16046]=1, [16047]=1, [16048]=1, [16049]=1, [16050]=1, [16051]=1, [16052]=1, [16053]=1, [16054]=1,
+  [16055]=1, [16056]=1, [16057]=1, [16058]=1, [16059]=1, [16060]=1, [16061]=1, [16062]=1, [16063]=1, [16064]=1, [16065]=1, [16066]=1, [16067]=1, [16068]=1, [16069]=1, [16070]=1,
+  [25000]=1, [25001]=1, [25002]=1, [25003]=1, [25004]=1, [25005]=1, [25006]=1, [25007]=1, [25008]=1, [25009]=1, [25010]=1, [25011]=1, [25012]=1, [25013]=1, [25014]=1, [25015]=1,
+  [25016]=1, [25017]=1, [25018]=1, [25019]=1, [25020]=1, [25021]=1, [25022]=1, [25023]=1, [25024]=1, [25025]=1, [25026]=1, [25027]=1, [25028]=1, [25029]=1, [25060]=1, [25061]=1,
+  [25062]=1, [25063]=1, [25064]=1, [25065]=1, [25066]=1, [25067]=1, [25068]=1, [25069]=1, [25070]=1, [25071]=1, [25072]=1, [25073]=1, [25074]=1, [25075]=1, [25076]=1, [25077]=1,
+  [25078]=1, [25079]=1, [25080]=1, [25081]=1, [25082]=1, [25083]=1, [25084]=1, [25085]=1, [25086]=1, [25087]=1, [25088]=1, [25089]=1, [26000]=1, [26001]=1, [26002]=1, [26003]=1,
+  [26004]=1, [26005]=1, [26006]=1, [26007]=1, [26008]=1, [26009]=1, [26010]=1, [26011]=1, [26012]=1, [26013]=1, [26014]=1, [26015]=1, [26016]=1, [26017]=1, [26018]=1, [26019]=1,
+  [26020]=1, [26021]=1, [26022]=1, [26023]=1, [26024]=1, [26025]=1, [26026]=1, [26027]=1, [26028]=1, [26029]=1, [26060]=1, [26061]=1, [26062]=1, [26063]=1, [26064]=1, [26065]=1,
+  [26066]=1, [26067]=1, [26068]=1, [26069]=1, [26070]=1, [26071]=1, [26072]=1, [26073]=1, [26074]=1, [26075]=1, [26076]=1, [26077]=1, [26078]=1, [26079]=1, [26080]=1, [26081]=1,
+  [26082]=1, [26083]=1, [26084]=1, [26085]=1, [26086]=1, [26087]=1, [26088]=1, [26089]=1,
+}
+WBOT_SEMBANCO_O = {
+  [204]=1, [205]=1, [206]=1, [207]=1, [208]=1, [209]=1, [210]=1, [211]=1, [212]=1, [213]=1, [214]=1, [215]=1, [216]=1, [217]=1, [218]=1, [219]=1,
+  [220]=1, [221]=1, [222]=1, [223]=1, [224]=1, [225]=1, [226]=1, [227]=1, [228]=1, [229]=1, [230]=1, [231]=1, [232]=1, [233]=1, [234]=1, [235]=1,
+  [236]=1, [237]=1, [339]=1, [340]=1, [341]=1, [345]=1, [346]=1, [349]=1, [350]=1, [351]=1, [352]=1, [354]=1, [377]=1, [378]=1, [379]=1, [390]=1,
+  [391]=1, [392]=1, [393]=1, [394]=1, [395]=1, [396]=1, [397]=1, [398]=1, [399]=1, [400]=1, [407]=1, [408]=1, [409]=1, [410]=1, [411]=1, [412]=1,
+  [413]=1, [414]=1, [415]=1, [416]=1, [417]=1, [418]=1, [419]=1, [420]=1, [421]=1, [422]=1, [423]=1, [424]=1, [425]=1, [426]=1, [427]=1, [428]=1,
+  [802]=1, [903]=1, [960]=1, [961]=1, [962]=1, [963]=1, [964]=1, [965]=1, [1203]=1, [1293]=1, [1294]=1, [1295]=1, [1296]=1, [1297]=1, [1298]=1, [1299]=1,
+  [1313]=1, [1314]=1, [1315]=1, [1316]=1, [2358]=1, [2395]=1, [3001]=1, [3002]=1, [3003]=1, [3004]=1, [3005]=1, [3006]=1, [3007]=1, [3008]=1, [3009]=1, [3010]=1,
+  [3401]=1, [3402]=1, [3403]=1, [3404]=1, [3405]=1, [3406]=1, [3407]=1, [3408]=1, [3409]=1, [3410]=1, [3411]=1, [3412]=1, [3413]=1, [3414]=1, [3415]=1, [3416]=1,
+  [3417]=1, [3418]=1, [3419]=1, [3420]=1, [3421]=1, [3422]=1, [3423]=1, [3424]=1, [3425]=1, [3426]=1, [3427]=1, [3428]=1, [3429]=1, [3430]=1, [3431]=1, [3432]=1,
+  [3433]=1, [3434]=1, [3435]=1, [3436]=1, [3442]=1, [3443]=1, [3452]=1, [3453]=1, [3468]=1, [3480]=1, [3481]=1, [3490]=1, [3491]=1, [3492]=1, [3741]=1, [3742]=1,
+  [3751]=1, [3753]=1, [3754]=1, [3765]=1, [3767]=1, [3768]=1, [3769]=1, [3772]=1, [3773]=1, [3774]=1, [3777]=1, [3778]=1, [3779]=1, [3780]=1, [3781]=1, [3782]=1,
+  [3783]=1, [3784]=1, [3785]=1, [3786]=1, [3787]=1, [3788]=1, [3791]=1, [3792]=1, [3854]=1, [3897]=1, [3898]=1, [3899]=1, [3928]=1, [3932]=1, [3933]=1, [3934]=1,
+  [3937]=1, [3939]=1, [3948]=1, [4033]=1, [4034]=1, [4040]=1, [4041]=1, [4044]=1, [4051]=1, [4131]=1, [4161]=1, [4162]=1, [4163]=1, [4164]=1, [4178]=1, [4179]=1,
+  [4183]=1, [4184]=1, [4185]=1, [4186]=1, [4187]=1, [4188]=1, [4189]=1, [4192]=1, [4193]=1, [4221]=1, [4222]=1, [4236]=1, [4239]=1, [4246]=1, [4300]=1, [4328]=1,
+  [4329]=1, [4330]=1, [4352]=1, [4353]=1, [4361]=1, [4362]=1, [4363]=1, [4364]=1, [4365]=1, [4366]=1, [4367]=1, [4368]=1, [4369]=1, [4370]=1, [4371]=1, [4372]=1,
+  [4373]=1, [4374]=1, [4375]=1, [4376]=1, [4377]=1, [4378]=1, [4379]=1, [4380]=1, [4381]=1, [4382]=1, [4383]=1, [4384]=1, [4385]=1, [4386]=1, [4387]=1, [4388]=1,
+  [4389]=1, [4390]=1, [4391]=1, [4392]=1, [4393]=1, [4394]=1, [4395]=1, [4396]=1, [4397]=1, [4398]=1, [4399]=1, [4400]=1, [4401]=1, [4402]=1, [4403]=1, [4404]=1,
+  [4405]=1, [4406]=1, [4407]=1, [4408]=1, [4409]=1, [4410]=1, [4411]=1, [4412]=1, [4413]=1, [4414]=1, [4417]=1, [4420]=1, [4422]=1, [4423]=1, [4424]=1, [4425]=1,
+  [4429]=1, [4430]=1, [4431]=1, [4518]=1, [4519]=1, [4520]=1, [4521]=1, [4538]=1, [4539]=1, [4540]=1, [4541]=1, [4542]=1, [4581]=1, [4582]=1, [4583]=1, [4584]=1,
+  [4585]=1, [4586]=1, [4587]=1, [4588]=1, [4589]=1, [4590]=1, [4591]=1, [4592]=1, [4593]=1, [4594]=1, [4595]=1, [4596]=1, [4597]=1, [4598]=1, [4599]=1, [4600]=1,
+  [4601]=1, [4602]=1, [4603]=1, [4604]=1, [4605]=1, [4606]=1, [4607]=1, [4608]=1, [4609]=1, [4610]=1, [4611]=1, [4612]=1, [4613]=1, [4614]=1, [4615]=1, [4616]=1,
+  [4617]=1, [4618]=1, [4619]=1, [4620]=1, [4621]=1, [4622]=1, [4623]=1, [4624]=1, [4625]=1, [4626]=1, [4627]=1, [4628]=1, [4629]=1, [4630]=1, [4631]=1, [4632]=1,
+  [4633]=1, [4634]=1, [4635]=1, [4636]=1, [4637]=1, [4638]=1, [4639]=1, [4640]=1, [4641]=1, [4642]=1, [4643]=1, [4644]=1, [4645]=1, [4646]=1, [4647]=1, [4648]=1,
+  [4655]=1, [4656]=1, [4657]=1, [4658]=1, [4659]=1, [4660]=1, [4661]=1, [4662]=1, [4663]=1, [4664]=1, [4665]=1, [4666]=1, [4667]=1, [4668]=1, [4669]=1, [4670]=1,
+  [4671]=1, [4672]=1, [4673]=1, [4674]=1, [4675]=1, [4676]=1, [4677]=1, [4678]=1, [4679]=1, [4680]=1, [4681]=1, [4692]=1, [4693]=1, [4698]=1, [4699]=1, [4700]=1,
+  [4701]=1, [4702]=1, [4703]=1, [4759]=1, [4760]=1, [4761]=1, [4762]=1, [4764]=1, [4773]=1, [4837]=1, [4911]=1, [4978]=1, [4989]=1, [4995]=1, [5000]=1, [5001]=1,
+  [5002]=1, [5003]=1, [5004]=1, [5005]=1, [5006]=1, [5007]=1, [5008]=1, [5009]=1, [5010]=1, [5011]=1, [5012]=1, [5013]=1, [5014]=1, [5015]=1, [5016]=1, [5017]=1,
+  [5018]=1, [5019]=1, [5020]=1, [5021]=1, [5022]=1, [5023]=1, [5024]=1, [5025]=1, [5100]=1, [5101]=1, [5102]=1, [5103]=1, [5104]=1, [5105]=1, [5107]=1, [5108]=1,
+  [5109]=1, [5110]=1, [5111]=1, [5112]=1, [5113]=1, [5114]=1, [5115]=1, [5116]=1, [5117]=1, [5118]=1, [5119]=1, [5120]=1, [5121]=1, [5122]=1, [5123]=1, [5124]=1,
+  [5125]=1, [5126]=1, [5127]=1, [5128]=1, [5129]=1, [5130]=1, [5131]=1, [5132]=1, [5137]=1, [5138]=1, [5139]=1, [5401]=1, [5610]=1, [5617]=1, [5621]=1, [5671]=1,
+  [5676]=1, [5854]=1, [5915]=1, [5926]=1, [5992]=1, [6111]=1, [6112]=1, [6113]=1, [6207]=1, [6222]=1, [6223]=1, [6224]=1, [6225]=1, [6226]=1, [6227]=1, [6228]=1,
+  [6229]=1, [6230]=1, [6264]=1, [6271]=1, [6279]=1, [6284]=1, [6285]=1, [6300]=1, [6301]=1, [6302]=1, [6303]=1, [6495]=1, [6496]=1, [8001]=1, [8002]=1, [8003]=1,
+  [8050]=1, [8051]=1, [8053]=1, [8055]=1, [8056]=1, [8058]=1, [8059]=1, [8060]=1, [8061]=1, [8062]=1, [8063]=1, [8064]=1, [8065]=1, [8068]=1, [8070]=1, [8072]=1,
+  [8073]=1, [8074]=1, [8075]=1, [8077]=1, [8078]=1, [8079]=1, [8080]=1, [8081]=1, [8082]=1, [8083]=1, [8084]=1, [8085]=1, [8086]=1, [8087]=1, [8088]=1, [8089]=1,
+  [8090]=1, [8091]=1, [8092]=1, [8093]=1, [8094]=1, [8095]=1, [8096]=1, [8097]=1, [8098]=1, [8099]=1, [8100]=1, [8101]=1, [8102]=1, [8103]=1, [8104]=1, [8105]=1,
+  [8106]=1, [8107]=1, [8108]=1, [8109]=1, [8110]=1, [8111]=1, [8112]=1, [8113]=1, [8114]=1, [8115]=1, [8116]=1, [8117]=1, [8118]=1, [8119]=1, [8120]=1, [8121]=1,
+  [8122]=1, [8123]=1, [8124]=1, [8125]=1, [8127]=1, [8128]=1, [8129]=1, [8130]=1, [8131]=1, [8132]=1, [8133]=1, [8134]=1, [8135]=1, [8136]=1, [8137]=1, [8138]=1,
+  [8139]=1, [8140]=1, [8141]=1, [8142]=1, [8143]=1, [8144]=1, [8145]=1, [8146]=1, [8147]=1, [8148]=1, [8149]=1, [8150]=1, [8151]=1, [8152]=1, [8153]=1, [8154]=1,
+  [8155]=1, [8156]=1, [8157]=1, [8158]=1, [8159]=1, [8160]=1, [8161]=1, [8162]=1, [8163]=1, [8164]=1, [8165]=1, [8166]=1, [8167]=1, [8168]=1, [8169]=1, [8170]=1,
+  [8171]=1, [8172]=1, [8173]=1, [8174]=1, [8175]=1, [8176]=1, [8177]=1, [8178]=1, [8179]=1, [8180]=1, [8181]=1, [8182]=1, [8183]=1, [8184]=1, [8185]=1, [8186]=1,
+  [8187]=1, [8188]=1, [8189]=1, [8190]=1, [8191]=1, [8192]=1, [8193]=1, [8194]=1, [8199]=1, [8200]=1, [8201]=1, [8202]=1, [8203]=1, [8204]=1, [8205]=1, [8206]=1,
+  [8207]=1, [8208]=1, [8209]=1, [8210]=1, [8211]=1, [8212]=1, [8213]=1, [8214]=1, [8215]=1, [8216]=1, [8217]=1, [8218]=1, [8219]=1, [8220]=1, [8221]=1, [8222]=1,
+  [8223]=1, [8224]=1, [8225]=1, [8226]=1, [8420]=1, [8421]=1, [8422]=1, [8423]=1, [8424]=1, [8425]=1, [8426]=1, [8427]=1, [8428]=1, [8429]=1, [8430]=1, [8431]=1,
+  [8432]=1, [8433]=1, [8434]=1, [8435]=1, [8436]=1, [8437]=1, [8438]=1, [8439]=1, [8440]=1, [8441]=1, [8442]=1, [8443]=1, [8444]=1, [8445]=1, [8446]=1, [8447]=1,
+  [8448]=1, [8449]=1, [8450]=1, [8451]=1, [8452]=1, [8453]=1, [8454]=1, [8455]=1, [8456]=1, [8457]=1, [8458]=1, [8459]=1, [8460]=1, [8461]=1, [8462]=1, [8467]=1,
+  [8468]=1, [8469]=1, [8470]=1, [8557]=1, [8558]=1, [8559]=1, [8560]=1, [8566]=1, [8567]=1, [8568]=1, [8569]=1, [8570]=1, [8571]=1, [8572]=1, [8573]=1, [8574]=1,
+  [8575]=1, [8576]=1, [8577]=1, [8578]=1, [8579]=1, [8580]=1, [8581]=1, [8582]=1, [8583]=1, [8584]=1, [8585]=1, [8586]=1, [8587]=1, [8588]=1, [8589]=1, [8592]=1,
+  [8593]=1, [8594]=1, [8595]=1, [8596]=1, [8597]=1, [8598]=1, [8599]=1, [8700]=1, [8702]=1, [8703]=1, [8705]=1, [8707]=1, [8708]=1, [8709]=1, [8710]=1, [8712]=1,
+  [8713]=1, [8715]=1, [8716]=1, [8717]=1, [8718]=1, [8719]=1, [8720]=1, [8722]=1, [8724]=1, [8728]=1, [8734]=1, [8745]=1, [8747]=1, [8748]=1, [8752]=1, [8753]=1,
+  [8754]=1, [8757]=1, [8758]=1, [8759]=1, [8760]=1, [8761]=1, [8762]=1, [8763]=1, [8764]=1, [8765]=1, [8766]=1, [8767]=1, [8768]=1, [8769]=1, [8770]=1, [8771]=1,
+  [8772]=1, [8773]=1, [8774]=1, [8775]=1, [8776]=1, [8778]=1, [8779]=1, [8780]=1, [8781]=1, [8782]=1, [8795]=1, [8806]=1, [8807]=1, [8903]=1, [8904]=1, [8905]=1,
+  [8906]=1, [8907]=1, [8908]=1, [8909]=1, [8910]=1, [8911]=1, [8912]=1, [8913]=1, [8914]=1, [8915]=1, [8918]=1, [8919]=1, [8920]=1, [8921]=1, [8922]=1, [8923]=1,
+  [8924]=1, [8925]=1, [8926]=1, [8927]=1, [8928]=1, [8929]=1, [8930]=1, [8931]=1, [8932]=1, [8933]=1, [8934]=1, [8935]=1, [8936]=1, [8937]=1, [8938]=1, [8939]=1,
+  [8940]=1, [8941]=1, [8942]=1, [8943]=1, [8944]=1, [8945]=1, [8946]=1, [8947]=1, [8948]=1, [8951]=1, [8954]=1, [8955]=1, [8956]=1, [8957]=1, [8958]=1, [8959]=1,
+  [8960]=1, [8961]=1, [8962]=1, [8963]=1, [8964]=1, [8965]=1, [8966]=1, [8967]=1, [8968]=1, [8969]=1, [8970]=1, [8972]=1, [8973]=1, [8974]=1, [8975]=1, [8976]=1,
+  [8977]=1, [8978]=1, [8988]=1, [8993]=1, [8994]=1, [9597]=1, [9675]=1, [9730]=1, [9784]=1, [9785]=1, [9786]=1, [9787]=1, [10561]=1, [10593]=1, [12083]=1, [12209]=1,
+  [12259]=1, [12365]=1, [12490]=1, [12565]=1, [12566]=1, [12567]=1, [12928]=1, [12929]=1, [12931]=1, [12932]=1, [12933]=1, [12934]=1, [12935]=1, [12944]=1, [12945]=1, [13224]=1,
+  [13225]=1, [15500]=1, [15501]=1, [15502]=1, [15503]=1, [15504]=1, [15505]=1, [15787]=1, [15788]=1, [15789]=1,
+}
+WBOT_SEMBANCO_N = {
+  [204]=1, [205]=1, [206]=1, [207]=1, [208]=1, [209]=1, [210]=1, [211]=1, [212]=1, [213]=1, [214]=1, [215]=1, [216]=1, [217]=1, [218]=1, [219]=1,
+  [220]=1, [221]=1, [222]=1, [223]=1, [224]=1, [225]=1, [226]=1, [227]=1, [228]=1, [229]=1, [230]=1, [231]=1, [232]=1, [233]=1, [234]=1, [235]=1,
+  [236]=1, [237]=1, [339]=1, [340]=1, [341]=1, [345]=1, [346]=1, [349]=1, [350]=1, [351]=1, [352]=1, [354]=1, [356]=1, [377]=1, [378]=1, [379]=1,
+  [390]=1, [391]=1, [392]=1, [393]=1, [394]=1, [395]=1, [396]=1, [397]=1, [398]=1, [399]=1, [400]=1, [407]=1, [408]=1, [409]=1, [410]=1, [411]=1,
+  [412]=1, [413]=1, [414]=1, [415]=1, [416]=1, [417]=1, [418]=1, [419]=1, [420]=1, [421]=1, [422]=1, [423]=1, [424]=1, [425]=1, [426]=1, [427]=1,
+  [428]=1, [530]=1, [531]=1, [532]=1, [533]=1, [802]=1, [903]=1, [1203]=1, [2358]=1, [3001]=1, [3002]=1, [3003]=1, [3004]=1, [3005]=1, [3006]=1, [3007]=1,
+  [3008]=1, [3009]=1, [3010]=1, [3401]=1, [3402]=1, [3403]=1, [3404]=1, [3405]=1, [3406]=1, [3407]=1, [3408]=1, [3409]=1, [3410]=1, [3411]=1, [3412]=1, [3413]=1,
+  [3414]=1, [3415]=1, [3416]=1, [3417]=1, [3418]=1, [3419]=1, [3420]=1, [3421]=1, [3422]=1, [3423]=1, [3424]=1, [3425]=1, [3426]=1, [3427]=1, [3428]=1, [3429]=1,
+  [3430]=1, [3431]=1, [3432]=1, [3433]=1, [3434]=1, [3435]=1, [3436]=1, [3442]=1, [3443]=1, [3452]=1, [3453]=1, [3468]=1, [3480]=1, [3481]=1, [3486]=1, [3487]=1,
+  [3488]=1, [3489]=1, [3490]=1, [3491]=1, [3492]=1, [3741]=1, [3742]=1, [3751]=1, [3753]=1, [3754]=1, [3765]=1, [3767]=1, [3768]=1, [3769]=1, [3772]=1, [3773]=1,
+  [3774]=1, [3777]=1, [3778]=1, [3779]=1, [3780]=1, [3781]=1, [3782]=1, [3783]=1, [3784]=1, [3785]=1, [3786]=1, [3787]=1, [3788]=1, [3791]=1, [3792]=1, [3854]=1,
+  [3897]=1, [3898]=1, [3899]=1, [3928]=1, [3932]=1, [3933]=1, [3934]=1, [3937]=1, [3939]=1, [3946]=1, [3948]=1, [3991]=1, [3992]=1, [4033]=1, [4034]=1, [4040]=1,
+  [4041]=1, [4044]=1, [4045]=1, [4046]=1, [4051]=1, [4131]=1, [4161]=1, [4162]=1, [4163]=1, [4164]=1, [4178]=1, [4179]=1, [4183]=1, [4184]=1, [4185]=1, [4186]=1,
+  [4187]=1, [4188]=1, [4189]=1, [4192]=1, [4193]=1, [4198]=1, [4199]=1, [4200]=1, [4201]=1, [4202]=1, [4203]=1, [4204]=1, [4205]=1, [4221]=1, [4222]=1, [4236]=1,
+  [4239]=1, [4246]=1, [4269]=1, [4300]=1, [4328]=1, [4329]=1, [4330]=1, [4352]=1, [4353]=1, [4361]=1, [4362]=1, [4363]=1, [4364]=1, [4365]=1, [4366]=1, [4367]=1,
+  [4368]=1, [4369]=1, [4370]=1, [4371]=1, [4372]=1, [4373]=1, [4374]=1, [4375]=1, [4376]=1, [4377]=1, [4378]=1, [4379]=1, [4380]=1, [4381]=1, [4382]=1, [4383]=1,
+  [4384]=1, [4385]=1, [4386]=1, [4387]=1, [4388]=1, [4389]=1, [4390]=1, [4391]=1, [4392]=1, [4393]=1, [4394]=1, [4395]=1, [4396]=1, [4397]=1, [4398]=1, [4399]=1,
+  [4400]=1, [4401]=1, [4402]=1, [4403]=1, [4404]=1, [4405]=1, [4406]=1, [4407]=1, [4408]=1, [4409]=1, [4410]=1, [4411]=1, [4412]=1, [4413]=1, [4414]=1, [4417]=1,
+  [4420]=1, [4422]=1, [4423]=1, [4424]=1, [4425]=1, [4429]=1, [4430]=1, [4431]=1, [4480]=1, [4481]=1, [4518]=1, [4519]=1, [4520]=1, [4521]=1, [4538]=1, [4539]=1,
+  [4540]=1, [4541]=1, [4542]=1, [4581]=1, [4582]=1, [4583]=1, [4584]=1, [4585]=1, [4586]=1, [4587]=1, [4588]=1, [4589]=1, [4590]=1, [4591]=1, [4592]=1, [4593]=1,
+  [4594]=1, [4595]=1, [4596]=1, [4597]=1, [4598]=1, [4599]=1, [4600]=1, [4601]=1, [4602]=1, [4603]=1, [4604]=1, [4605]=1, [4606]=1, [4607]=1, [4608]=1, [4609]=1,
+  [4610]=1, [4611]=1, [4612]=1, [4613]=1, [4614]=1, [4615]=1, [4616]=1, [4617]=1, [4618]=1, [4619]=1, [4620]=1, [4621]=1, [4622]=1, [4623]=1, [4624]=1, [4625]=1,
+  [4626]=1, [4627]=1, [4628]=1, [4629]=1, [4630]=1, [4631]=1, [4632]=1, [4633]=1, [4634]=1, [4635]=1, [4636]=1, [4637]=1, [4638]=1, [4639]=1, [4640]=1, [4641]=1,
+  [4642]=1, [4643]=1, [4644]=1, [4645]=1, [4646]=1, [4647]=1, [4648]=1, [4655]=1, [4656]=1, [4657]=1, [4658]=1, [4659]=1, [4660]=1, [4661]=1, [4662]=1, [4663]=1,
+  [4664]=1, [4665]=1, [4666]=1, [4667]=1, [4668]=1, [4669]=1, [4670]=1, [4671]=1, [4672]=1, [4673]=1, [4674]=1, [4675]=1, [4676]=1, [4677]=1, [4678]=1, [4679]=1,
+  [4680]=1, [4681]=1, [4692]=1, [4693]=1, [4696]=1, [4697]=1, [4698]=1, [4699]=1, [4700]=1, [4701]=1, [4702]=1, [4703]=1, [4759]=1, [4760]=1, [4761]=1, [4762]=1,
+  [4764]=1, [4773]=1, [4837]=1, [4911]=1, [4978]=1, [4989]=1, [4995]=1, [5000]=1, [5001]=1, [5002]=1, [5004]=1, [5005]=1, [5006]=1, [5007]=1, [5008]=1, [5009]=1,
+  [5010]=1, [5011]=1, [5012]=1, [5013]=1, [5015]=1, [5016]=1, [5017]=1, [5018]=1, [5019]=1, [5020]=1, [5021]=1, [5022]=1, [5023]=1, [5024]=1, [5025]=1, [5100]=1,
+  [5101]=1, [5102]=1, [5103]=1, [5104]=1, [5105]=1, [5107]=1, [5108]=1, [5109]=1, [5110]=1, [5111]=1, [5112]=1, [5113]=1, [5114]=1, [5115]=1, [5116]=1, [5117]=1,
+  [5118]=1, [5119]=1, [5120]=1, [5121]=1, [5122]=1, [5123]=1, [5124]=1, [5125]=1, [5126]=1, [5127]=1, [5128]=1, [5129]=1, [5130]=1, [5131]=1, [5132]=1, [5137]=1,
+  [5138]=1, [5139]=1, [5401]=1, [5530]=1, [5610]=1, [5616]=1, [5617]=1, [5621]=1, [5671]=1, [5676]=1, [5834]=1, [5835]=1, [5854]=1, [5915]=1, [5926]=1, [5992]=1,
+  [6111]=1, [6112]=1, [6113]=1, [6117]=1, [6118]=1, [6264]=1, [6279]=1, [6284]=1, [6285]=1, [6300]=1, [6301]=1, [6302]=1, [6303]=1, [6496]=1, [8070]=1, [8073]=1,
+  [8077]=1, [8099]=1, [8100]=1, [8102]=1, [8134]=1, [8135]=1, [8137]=1, [8138]=1, [8139]=1, [8140]=1, [8141]=1, [8142]=1, [8143]=1, [8144]=1, [8146]=1, [8148]=1,
+  [8149]=1, [8150]=1, [8152]=1, [8154]=1, [8155]=1, [8156]=1, [8157]=1, [8159]=1, [8171]=1, [8172]=1, [8173]=1, [8174]=1, [8175]=1, [8176]=1, [8177]=1, [8178]=1,
+  [8179]=1, [8181]=1, [8184]=1, [8185]=1, [8188]=1, [8190]=1, [8191]=1, [8192]=1, [8199]=1, [8212]=1, [8219]=1, [8220]=1, [8221]=1, [8222]=1, [8223]=1, [8224]=1,
+  [8226]=1, [8423]=1, [8424]=1, [8425]=1, [8426]=1, [8427]=1, [8428]=1, [8429]=1, [8430]=1, [8436]=1, [8437]=1, [8438]=1, [8441]=1, [8442]=1, [8443]=1, [8444]=1,
+  [8446]=1, [8454]=1, [8458]=1, [8459]=1, [8460]=1, [8461]=1, [8467]=1, [8468]=1, [8469]=1, [8470]=1, [8567]=1, [8568]=1, [8569]=1, [8570]=1, [8571]=1, [8572]=1,
+  [8573]=1, [8574]=1, [8575]=1, [8576]=1, [8577]=1, [8578]=1, [8579]=1, [8580]=1, [8581]=1, [8582]=1, [8583]=1, [8584]=1, [8585]=1, [8586]=1, [8587]=1, [8588]=1,
+  [8589]=1, [8592]=1, [8594]=1, [8703]=1, [8705]=1, [8710]=1, [8712]=1, [8713]=1, [8715]=1, [8717]=1, [8719]=1, [8724]=1, [8728]=1, [8734]=1, [8745]=1, [8747]=1,
+  [8748]=1, [8752]=1, [8753]=1, [8754]=1, [8757]=1, [8758]=1, [8759]=1, [8761]=1, [8762]=1, [8763]=1, [8764]=1, [8767]=1, [8768]=1, [8769]=1, [8771]=1, [8772]=1,
+  [8773]=1, [8774]=1, [8775]=1, [8776]=1, [8778]=1, [8779]=1, [8780]=1, [8781]=1, [8782]=1, [8795]=1, [8807]=1, [8905]=1, [8906]=1, [8907]=1, [8914]=1, [8919]=1,
+  [8920]=1, [8921]=1, [8922]=1, [8923]=1, [8926]=1, [8927]=1, [8928]=1, [8929]=1, [8931]=1, [8932]=1, [8933]=1, [8959]=1, [8960]=1, [8961]=1, [8962]=1, [8963]=1,
+  [8964]=1, [8965]=1, [8966]=1, [8967]=1, [8968]=1, [8969]=1, [8970]=1, [10103]=1, [10104]=1, [10105]=1, [12365]=1, [13224]=1, [13225]=1, [15034]=1, [20000]=1, [20001]=1,
+  [20002]=1, [20003]=1, [20004]=1, [20005]=1, [20006]=1, [20007]=1, [20008]=1, [20009]=1, [20010]=1, [20011]=1, [20012]=1, [20013]=1, [20014]=1, [20015]=1, [20016]=1, [20017]=1,
+  [20018]=1, [20019]=1, [20020]=1, [20021]=1, [20022]=1, [20023]=1, [20024]=1, [20025]=1, [20026]=1, [20027]=1, [20028]=1, [20029]=1, [20030]=1, [20031]=1, [20032]=1, [20033]=1,
+  [20034]=1, [20035]=1, [20036]=1,
+}
+WBOT_NPC_FUNC_O = {
+  {49, "Doctor of the Camp", 1, 280, -147, "shop"},
+  {102, "Rich Man", 1, 153, -493, "shop"},
+  {109, "Blacksmith", 1, 173, 516, "shop"},
+  {128, "Apothecary", 1, 166, 539, "shop"},
+  {199, "Servant Child", 1, 61, -1617, "shop"},
+  {287, "Blacksmith", 1, -1027, -1541, "shop"},
+  {287, "Blacksmith", 1, -838, -1699, "shop"},
+  {287, "Blacksmith", 1, 113, -508, "shop"},
+  {287, "Blacksmith", 1, 266, -502, "shop"},
+  {288, "Apothecary", 1, 119, -508, "shop"},
+  {288, "Apothecary", 1, 261, -535, "shop"},
+  {289, "Warehouse Man", 1, -1214, -1739, "bank"},
+  {289, "Warehouse Man", 1, -1114, -969, "bank"},
+  {289, "Warehouse Man", 1, 21, -951, "bank"},
+  {289, "Warehouse Man", 1, 269, -498, "bank"},
+  {289, "Warehouse Man", 1, 276, -145, "bank"},
+  {289, "Warehouse Man", 1, 311, -339, "bank"},
+  {289, "Warehouse Man", 1, 371, 1092, "bank"},
+  {289, "Warehouse Man", 1, 869, -596, "bank"},
+  {289, "Warehouse Man", 1, 1358, -426, "bank"},
+  {289, "Warehouse Man", 1, 2167, -587, "bank"},
+  {289, "Warehouse Man", 1, 2227, 2475, "bank"},
+  {289, "Warehouse Man", 1, 2570, -532, "bank"},
+  {289, "Warehouse Man", 1, 2705, 2413, "bank"},
+  {289, "Warehouse Man", 1, 2763, -384, "bank"},
+  {319, "Jokul Doctor", 1, -890, -871, "shop"},
+  {325, "Blacksmith", 1, -1145, -949, "shop"},
+  {326, "Apothecary", 1, -1129, -958, "shop"},
+  {333, "Post Officer", 1, -1211, -1738, "mail"},
+  {333, "Post Officer", 1, -1113, -1325, "mail"},
+  {333, "Post Officer", 1, -1032, -1979, "mail"},
+  {333, "Post Officer", 1, -1029, -1541, "mail"},
+  {333, "Post Officer", 1, -839, -1701, "mail"},
+  {333, "Post Officer", 1, -599, -1703, "mail"},
+  {333, "Post Officer", 1, -563, -825, "mail"},
+  {333, "Post Officer", 1, 25, -913, "mail"},
+  {333, "Post Officer", 1, 42, -1623, "mail"},
+  {333, "Post Officer", 1, 111, 518, "mail"},
+  {333, "Post Officer", 1, 127, -2075, "mail"},
+  {333, "Post Officer", 1, 130, 1173, "mail"},
+  {333, "Post Officer", 1, 268, -538, "mail"},
+  {333, "Post Officer", 1, 281, -120, "mail"},
+  {333, "Post Officer", 1, 359, 1095, "mail"},
+  {333, "Post Officer", 1, 863, -602, "mail"},
+  {333, "Post Officer", 1, 1372, -431, "mail"},
+  {333, "Post Officer", 1, 2148, -587, "mail"},
+  {333, "Post Officer", 1, 2570, -550, "mail"},
+  {333, "Post Officer", 1, 2765, -370, "mail"},
+  {363, "Blacksmith", 1, 6, -945, "shop"},
+  {371, "Blacksmith", 1, 87, -1624, "shop"},
+  {372, "Apothecary", 1, 88, -1633, "shop"},
+  {373, "Warehouse Man", 1, 79, -1654, "bank"},
+  {391, "Blacksmith", 1, 278, -140, "shop"},
+  {394, "Apothecary", 1, -263, -481, "shop"},
+  {406, "Reputation Merchant", 1, 279, -134, "shop"},
+  {407, "Reputation Merchant", 1, 25, -968, "shop"},
+  {408, "Apothecary", 1, 31, -953, "shop"},
+  {411, "Apothecary", 1, -567, -827, "shop"},
+  {412, "Warehouse Man", 1, -556, -827, "bank"},
+  {413, "Reputation Merchant", 1, 312, -353, "shop"},
+  {414, "Reputation Merchant", 1, -259, -484, "shop"},
+  {418, "Gem Trader", 1, 247, -523, "shop"},
+  {418, "Gem Trader", 17, 1398, 1370, "shop"},
+  {620, "Arcane Warrior", 1, 267, -548, "shop"},
+  {1136, "Black Marketer", 56, 468, 1806, "shop"},
+  {1182, "Pharmacist  Lu Zu", 56, 112, 2129, "shop"},
+  {1243, "Pharmacopolist", 56, 433, 1865, "shop"},
+  {1244, "Pearl Merchant", 56, 402, 1844, "shop"},
+  {1270, "Warehouse Man", 56, 393, 1867, "bank"},
+  {1272, "Blacksmith", 56, 403, 1868, "shop"},
+  {1273, "Present Man", 56, 392, 1849, "mail"},
+  {1400, "Meteor Watcher", 56, -153, 2868, "shop"},
+  {1401, "Snow", 56, -153, 2851, "shop"},
+  {2065, "Arena Admin", 1, 2703, 2406, "shop"},
+  {2066, "Arena Admin", 1, 2223, 2474, "shop"},
+  {2073, "Arena Admin", 1, 1398, 2344, "shop"},
+  {2244, "Doctor", 56, -439, 2905, "shop"},
+  {2245, "Post Officer", 56, -444, 2935, "mail"},
+  {2246, "Blacksmith", 56, -445, 2887, "shop"},
+  {2247, "Warehouse Man", 56, -461, 2884, "bank"},
+  {3007, "Nun Moon", 1, 150, 1166, "shop"},
+  {3102, "Buddhist Novice Qing", 1, 402, 1150, "shop"},
+  {3305, "Nun Ding Xian", 1, -604, -1703, "shop"},
+  {3407, "Niu Er", 1, 122, -2058, "shop"},
+  {4101, "Reputation Merchant", 1, -401, -890, "shop"},
+  {4201, "Reputation Merchant", 1, -1136, -974, "shop"},
+  {4333, "Apothecary", 1, -1218, -1736, "shop"},
+  {4333, "Apothecary", 1, -1116, -1325, "shop"},
+  {4333, "Apothecary", 1, -1029, -1544, "shop"},
+  {4333, "Apothecary", 1, -1025, -1983, "shop"},
+  {4333, "Apothecary", 1, -839, -1696, "shop"},
+  {4415, "Rube Rich Man", 1, 862, -582, "shop"},
+  {4415, "Rube Rich Man", 1, 1363, -450, "shop"},
+  {4439, "Apothecary", 1, 838, -590, "shop"},
+  {4439, "Apothecary", 1, 1375, -435, "shop"},
+  {4511, "Ascetic Fuhu", 1, 39, -1630, "shop"},
+  {4511, "Ascetic Fuhu", 1, 174, 538, "shop"},
+  {4511, "Ascetic Fuhu", 1, 274, -529, "shop"},
+  {4512, "Reputation Merchant", 1, 140, 519, "shop"},
+  {4646, "Apothecary", 1, 1544, -351, "shop"},
+  {4646, "Apothecary", 1, 2157, -574, "shop"},
+  {4646, "Apothecary", 1, 2466, -623, "shop"},
+  {4646, "Apothecary", 1, 2567, -315, "shop"},
+  {4646, "Apothecary", 1, 2588, -550, "shop"},
+  {4646, "Apothecary", 1, 2771, -380, "shop"},
+  {4647, "Precision Blacksmith", 1, -1118, -1326, "shop"},
+  {4647, "Precision Blacksmith", 1, -552, -831, "shop"},
+  {4648, "Precision Blacksmith", 1, -1221, -1735, "shop"},
+  {4648, "Precision Blacksmith", 1, -1028, -1983, "shop"},
+  {4648, "Precision Blacksmith", 1, 842, -602, "shop"},
+  {4648, "Precision Blacksmith", 1, 1374, -442, "shop"},
+  {4649, "Precision Blacksmith", 1, 1541, -354, "shop"},
+  {4649, "Precision Blacksmith", 1, 2166, -573, "shop"},
+  {4649, "Precision Blacksmith", 1, 2470, -625, "shop"},
+  {4649, "Precision Blacksmith", 1, 2564, -316, "shop"},
+  {4649, "Precision Blacksmith", 1, 2591, -532, "shop"},
+  {4649, "Precision Blacksmith", 1, 2771, -375, "shop"},
+  {4650, "Reputation Merchant", 1, -1211, -1999, "shop"},
+  {4650, "Reputation Merchant", 1, -1110, -1325, "shop"},
+  {4650, "Reputation Merchant", 1, -1036, -1979, "shop"},
+  {4651, "Reputation Merchant", 1, 2173, -573, "shop"},
+  {4651, "Reputation Merchant", 1, 2564, -543, "shop"},
+  {4651, "Reputation Merchant", 1, 2736, -378, "shop"},
+  {4652, "Roaming Apothecary", 1, -169, -199, "shop"},
+  {4652, "Roaming Apothecary", 1, -161, -852, "shop"},
+  {4653, "Roaming Apothecary", 1, -344, -298, "shop"},
+  {4654, "Roaming Apothecary", 1, -1228, -1876, "shop"},
+  {4755, "Immortal Lee", 1, 279, -523, "shop"},
+  {4755, "Immortal Lee", 1, 2733, -343, "shop"},
+  {4864, "Loo's Graves Keeper", 1, 2727, -357, "shop"},
+  {4865, "Reputation Merchant", 1, 854, -582, "shop"},
+  {4865, "Reputation Merchant", 1, 1366, -454, "shop"},
+  {4966, "Apothecary", 17, 1437, 1384, "shop"},
+  {4967, "Blacksmith", 17, 1387, 1411, "shop"},
+  {5032, "Post Officer", 17, 1436, 1341, "mail"},
+  {5040, "Blacksmith", 1, 365, 1093, "shop"},
+  {5216, "Warehouse Man", 17, 1442, 1341, "bank"},
+  {5304, "Chartered Merchant", 17, 1458, 1390, "shop"},
+  {5364, "Apothecary", 21, 60, -194, "shop"},
+  {5364, "Apothecary", 21, 61, -75, "shop"},
+  {5366, "Warehouse Man", 21, 49, -175, "bank"},
+  {5366, "Warehouse Man", 21, 84, -59, "bank"},
+  {5466, "Gem Inlay Admin", 1, 233, -522, "shop"},
+  {5481, "Apothecary Lee", 1, 401, 449, "shop"},
+  {5482, "Outgoing Apothecary", 1, 112, 222, "shop"},
+  {5502, "Elder Dong", 1, -676, -455, "shop"},
+  {5505, "Villager Lisan", 1, -918, -433, "shop"},
+  {5532, "Childe Tangz", 1, -830, -276, "shop"},
+  {5545, "Blacksmith", 1, -720, -450, "shop"},
+  {5546, "Warehouse Man", 1, -695, -452, "bank"},
+  {5547, "Post Officer", 1, -701, -459, "mail"},
+  {5660, "Post Officer", 1, -1178, -37, "mail"},
+  {5661, "Warehouse Man", 1, -1151, -29, "bank"},
+  {5663, "Blacksmith", 1, -1138, -69, "shop"},
+  {5664, "Blacksmith", 1, -1393, -15, "shop"},
+  {5665, "Apothecary", 1, -1142, -41, "shop"},
+  {5666, "Apothecary", 1, -1429, -21, "shop"},
+  {6042, "Warehouse Man", 1, 127, 517, "bank"},
+  {6043, "Gem Inlay Admin", 1, -1095, -998, "shop"},
+  {6044, "Gem Inlay Admin", 1, 876, -609, "shop"},
+  {6045, "Gem Inlay Admin", 17, 1407, 1395, "shop"},
+  {6046, "Gem Inlay Admin", 1, 2753, -390, "shop"},
+  {6103, "Post Officer", 1, -1092, -976, "mail"},
+  {6416, "Peace Island Post Officer", 17, 593, 1227, "mail"},
+  {6417, "Peace Island Warehouse Man", 17, 579, 1209, "bank"},
+  {6418, "Peace Island Blacksmith", 17, 585, 1206, "shop"},
+  {6419, "Apothecary", 17, 592, 1203, "shop"},
+  {6420, "Cloud Island Post Officer", 17, -219, 893, "mail"},
+  {6421, "Cloud Island Warehouse Man", 17, -235, 897, "bank"},
+  {6422, "Cloud Island Blacksmith", 17, -236, 881, "shop"},
+  {6423, "Apothecary", 17, -236, 889, "shop"},
+  {7317, "Wang Chen", 34, -95, 645, "shop"},
+  {7318, "Fa Zheng", 34, -91, 642, "shop"},
+  {7319, "Bai Ling", 34, -103, 635, "shop"},
+  {7320, "Cheng Fen", 34, -89, 635, "shop"},
+  {7321, "Feng Ming", 34, -100, 631, "shop"},
+  {8401, "Kitchener", 1, -1106, -997, "shop"},
+  {8401, "Kitchener", 1, -552, -826, "shop"},
+  {8401, "Kitchener", 1, 122, 538, "shop"},
+  {8401, "Kitchener", 1, 340, -478, "shop"},
+  {8401, "Kitchener", 1, 835, -605, "shop"},
+  {8401, "Kitchener", 1, 2782, -405, "shop"},
+  {8402, "Jiang Hai", 1, -1079, -994, "shop"},
+  {8402, "Jiang Hai", 1, -566, -820, "shop"},
+  {8402, "Jiang Hai", 1, 116, 538, "shop"},
+  {8402, "Jiang Hai", 1, 340, -486, "shop"},
+  {8402, "Jiang Hai", 1, 839, -611, "shop"},
+  {8402, "Jiang Hai", 1, 2776, -417, "shop"},
+  {8455, "Kitchener", 17, 1440, 1384, "shop"},
+  {8456, "Jiang Hai", 17, 1432, 1384, "shop"},
+  {8671, "Ascetic Fuhu", 56, 422, 1823, "shop"},
+  {8686, "Competition Merchant", 1, 311, -525, "shop"},
+  {11139, "Doctor of Torn Land", 31, 590, 610, "shop"},
+  {11140, "Warehouse Man of Torn Land", 31, 570, 632, "bank"},
+  {11141, "Apothecary of Wuhua", 31, 1172, 486, "shop"},
+  {11142, "Warehouse Man of Wuhua", 31, 1181, 499, "bank"},
+  {11143, "Blacksmith of Wuhua", 31, 1168, 505, "shop"},
+}
+WBOT_NPC_FUNC_N = {
+  {49, "Doctor of the Camp", 1, 280, -147, "shop"},
+  {102, "Rich Man", 1, 153, -493, "shop"},
+  {109, "Blacksmith", 1, 173, 516, "shop"},
+  {128, "Apothecary", 1, 166, 539, "shop"},
+  {199, "Servant Child", 1, 61, -1617, "shop"},
+  {287, "Blacksmith", 1, -1027, -1541, "shop"},
+  {287, "Blacksmith", 1, -838, -1699, "shop"},
+  {287, "Blacksmith", 1, 113, -508, "shop"},
+  {287, "Blacksmith", 1, 266, -502, "shop"},
+  {287, "Blacksmith", 1, 2167, -571, "shop"},
+  {287, "Blacksmith", 1, 2469, -626, "shop"},
+  {287, "Blacksmith", 1, 2562, -315, "shop"},
+  {287, "Blacksmith", 1, 2587, -534, "shop"},
+  {287, "Blacksmith", 1, 2771, -375, "shop"},
+  {288, "Apothecary", 1, 119, -508, "shop"},
+  {288, "Apothecary", 1, 261, -535, "shop"},
+  {289, "Warehouse Man", 1, -1214, -1739, "bank"},
+  {289, "Warehouse Man", 1, -1114, -969, "bank"},
+  {289, "Warehouse Man", 1, 21, -951, "bank"},
+  {289, "Warehouse Man", 1, 269, -498, "bank"},
+  {289, "Warehouse Man", 1, 276, -145, "bank"},
+  {289, "Warehouse Man", 1, 311, -339, "bank"},
+  {289, "Warehouse Man", 1, 371, 1092, "bank"},
+  {289, "Warehouse Man", 1, 869, -596, "bank"},
+  {289, "Warehouse Man", 1, 1358, -426, "bank"},
+  {289, "Warehouse Man", 1, 2167, -587, "bank"},
+  {289, "Warehouse Man", 1, 2227, 2475, "bank"},
+  {289, "Warehouse Man", 1, 2570, -532, "bank"},
+  {289, "Warehouse Man", 1, 2705, 2413, "bank"},
+  {289, "Warehouse Man", 1, 2763, -384, "bank"},
+  {319, "Jokul Doctor", 1, -890, -871, "shop"},
+  {325, "Blacksmith", 1, -1145, -949, "shop"},
+  {326, "Apothecary", 1, -1129, -958, "shop"},
+  {333, "Post Officer", 1, -1211, -1738, "mail"},
+  {333, "Post Officer", 1, -1113, -1324, "mail"},
+  {333, "Post Officer", 1, -1092, -976, "mail"},
+  {333, "Post Officer", 1, -1032, -1979, "mail"},
+  {333, "Post Officer", 1, -1029, -1541, "mail"},
+  {333, "Post Officer", 1, -839, -1701, "mail"},
+  {333, "Post Officer", 1, -599, -1703, "mail"},
+  {333, "Post Officer", 1, -563, -825, "mail"},
+  {333, "Post Officer", 1, 25, -913, "mail"},
+  {333, "Post Officer", 1, 42, -1623, "mail"},
+  {333, "Post Officer", 1, 111, 518, "mail"},
+  {333, "Post Officer", 1, 127, -2075, "mail"},
+  {333, "Post Officer", 1, 130, 1173, "mail"},
+  {333, "Post Officer", 1, 268, -538, "mail"},
+  {333, "Post Officer", 1, 281, -120, "mail"},
+  {333, "Post Officer", 1, 359, 1095, "mail"},
+  {333, "Post Officer", 1, 863, -602, "mail"},
+  {333, "Post Officer", 1, 1372, -431, "mail"},
+  {333, "Post Officer", 1, 2148, -587, "mail"},
+  {333, "Post Officer", 1, 2570, -550, "mail"},
+  {333, "Post Officer", 1, 2765, -370, "mail"},
+  {363, "Blacksmith", 1, 6, -945, "shop"},
+  {371, "Blacksmith", 1, 87, -1624, "shop"},
+  {372, "Apothecary", 1, 88, -1633, "shop"},
+  {373, "Warehouse Man", 1, 79, -1654, "bank"},
+  {391, "Blacksmith", 1, 278, -140, "shop"},
+  {394, "Apothecary", 1, -263, -481, "shop"},
+  {406, "Reputation Merchant", 1, 279, -134, "shop"},
+  {407, "Reputation Merchant", 1, 25, -968, "shop"},
+  {408, "Apothecary", 1, 31, -953, "shop"},
+  {411, "Apothecary", 1, -567, -827, "shop"},
+  {412, "Warehouse Man", 1, -556, -827, "bank"},
+  {413, "Reputation Merchant", 1, 312, -353, "shop"},
+  {414, "Reputation Merchant", 1, -259, -484, "shop"},
+  {418, "Gem Trader", 1, 247, -523, "shop"},
+  {418, "Gem Trader", 17, 1398, 1370, "shop"},
+  {1136, "Black Marketer", 56, 468, 1806, "shop"},
+  {1182, "Pharmacist  Lu Zu", 56, 112, 2129, "shop"},
+  {1243, "Pharmacopolist", 56, 433, 1865, "shop"},
+  {1244, "Pearl Merchant", 56, 402, 1844, "shop"},
+  {1270, "Warehouse Man", 56, 393, 1867, "bank"},
+  {1273, "Present Man", 56, 392, 1849, "mail"},
+  {1400, "Meteor Watcher", 56, -153, 2868, "shop"},
+  {1401, "Snow", 56, -153, 2851, "shop"},
+  {2065, "Arena Admin", 1, 2703, 2406, "shop"},
+  {2066, "Arena Admin", 1, 2223, 2474, "shop"},
+  {2073, "Arena Admin", 1, 1398, 2344, "shop"},
+  {2244, "Doctor", 56, -439, 2905, "shop"},
+  {2245, "Post Officer", 56, -444, 2935, "mail"},
+  {2246, "Blacksmith", 56, -445, 2887, "shop"},
+  {2247, "Warehouse Man", 56, -461, 2884, "bank"},
+  {3007, "Nun Moon", 1, 150, 1166, "shop"},
+  {3102, "Buddhist Novice Qing", 1, 402, 1150, "shop"},
+  {3305, "Nun Ding Xian", 1, -604, -1703, "shop"},
+  {3407, "Niu Er", 1, 122, -2058, "shop"},
+  {4101, "Reputation Merchant", 1, -401, -890, "shop"},
+  {4201, "Reputation Merchant", 1, -1136, -974, "shop"},
+  {4333, "Apothecary", 1, -1218, -1736, "shop"},
+  {4333, "Apothecary", 1, -1116, -1325, "shop"},
+  {4333, "Apothecary", 1, -1029, -1544, "shop"},
+  {4333, "Apothecary", 1, -1025, -1983, "shop"},
+  {4333, "Apothecary", 1, -839, -1696, "shop"},
+  {4412, "Villager of White Bear Village", 1, 307, -530, "shop"},
+  {4415, "Rube Rich Man", 1, 862, -582, "shop"},
+  {4415, "Rube Rich Man", 1, 1363, -450, "shop"},
+  {4439, "Apothecary", 1, 838, -590, "shop"},
+  {4439, "Apothecary", 1, 1375, -435, "shop"},
+  {4439, "Apothecary", 1, 2158, -574, "shop"},
+  {4439, "Apothecary", 1, 2466, -624, "shop"},
+  {4439, "Apothecary", 1, 2568, -315, "shop"},
+  {4439, "Apothecary", 1, 2588, -552, "shop"},
+  {4439, "Apothecary", 1, 2771, -379, "shop"},
+  {4511, "Ascetic Fuhu", 1, 39, -1630, "shop"},
+  {4511, "Ascetic Fuhu", 1, 174, 538, "shop"},
+  {4511, "Ascetic Fuhu", 1, 274, -529, "shop"},
+  {4512, "Reputation Merchant", 1, 140, 519, "shop"},
+  {4646, "Apothecary", 1, 1544, -351, "shop"},
+  {4646, "Apothecary", 1, 2157, -574, "shop"},
+  {4646, "Apothecary", 1, 2466, -623, "shop"},
+  {4646, "Apothecary", 1, 2567, -315, "shop"},
+  {4646, "Apothecary", 1, 2588, -550, "shop"},
+  {4646, "Apothecary", 1, 2771, -380, "shop"},
+  {4647, "Precision Blacksmith", 1, -1118, -1326, "shop"},
+  {4647, "Precision Blacksmith", 1, -552, -831, "shop"},
+  {4648, "Precision Blacksmith", 1, -1221, -1735, "shop"},
+  {4648, "Precision Blacksmith", 1, -1028, -1983, "shop"},
+  {4648, "Precision Blacksmith", 1, 842, -602, "shop"},
+  {4648, "Precision Blacksmith", 1, 1374, -442, "shop"},
+  {4649, "Precision Blacksmith", 1, 1541, -354, "shop"},
+  {4649, "Precision Blacksmith", 1, 2166, -573, "shop"},
+  {4649, "Precision Blacksmith", 1, 2470, -625, "shop"},
+  {4649, "Precision Blacksmith", 1, 2564, -316, "shop"},
+  {4649, "Precision Blacksmith", 1, 2591, -532, "shop"},
+  {4649, "Precision Blacksmith", 1, 2771, -375, "shop"},
+  {4650, "Reputation Merchant", 1, -1211, -1999, "shop"},
+  {4650, "Reputation Merchant", 1, -1110, -1325, "shop"},
+  {4650, "Reputation Merchant", 1, -1036, -1979, "shop"},
+  {4651, "Reputation Merchant", 1, 2173, -573, "shop"},
+  {4651, "Reputation Merchant", 1, 2564, -543, "shop"},
+  {4651, "Reputation Merchant", 1, 2736, -378, "shop"},
+  {4652, "Roaming Apothecary", 1, -169, -199, "shop"},
+  {4652, "Roaming Apothecary", 1, -161, -852, "shop"},
+  {4653, "Roaming Apothecary", 1, -344, -298, "shop"},
+  {4654, "Roaming Apothecary", 1, -1228, -1876, "shop"},
+  {4755, "Immortal Lee", 1, 279, -523, "shop"},
+  {4755, "Immortal Lee", 1, 2735, -343, "shop"},
+  {4795, "Arcane Warrior", 1, 271, -548, "shop"},
+  {4863, "Loo's Graves Keeper", 1, 2729, -357, "shop"},
+  {4865, "Reputation Merchant", 1, 854, -582, "shop"},
+  {4865, "Reputation Merchant", 1, 1366, -454, "shop"},
+  {4966, "Apothecary", 17, 1437, 1384, "shop"},
+  {4967, "Blacksmith", 17, 1387, 1411, "shop"},
+  {5032, "Post Officer", 17, 1436, 1341, "mail"},
+  {5040, "Blacksmith", 1, 365, 1093, "shop"},
+  {5216, "Warehouse Man", 17, 1442, 1341, "bank"},
+  {5304, "Chartered Merchant", 17, 1458, 1390, "shop"},
+  {5350, "Young Monk", 1, 290, -536, "shop"},
+  {5364, "Apothecary", 21, 60, -194, "shop"},
+  {5364, "Apothecary", 21, 61, -75, "shop"},
+  {5366, "Warehouse Man", 21, 49, -175, "bank"},
+  {5366, "Warehouse Man", 21, 84, -59, "bank"},
+  {5466, "Gem Inlay Admin", 1, 233, -522, "shop"},
+  {5481, "Apothecary Lee", 1, 401, 449, "shop"},
+  {5482, "Outgoing Apothecary", 1, 112, 222, "shop"},
+  {5502, "Elder Dong", 1, -676, -455, "shop"},
+  {5505, "Villager Lisan", 1, -918, -433, "shop"},
+  {5532, "Childe Tangz", 1, -830, -276, "shop"},
+  {5545, "Blacksmith", 1, -720, -450, "shop"},
+  {5546, "Warehouse Man", 1, -695, -452, "bank"},
+  {5547, "Post Officer", 1, -701, -459, "mail"},
+  {5660, "Post Officer", 1, -1178, -37, "mail"},
+  {5661, "Warehouse Man", 1, -1151, -29, "bank"},
+  {5663, "Blacksmith", 1, -1138, -69, "shop"},
+  {5664, "Blacksmith", 1, -1393, -15, "shop"},
+  {5665, "Apothecary", 1, -1142, -41, "shop"},
+  {5666, "Apothecary", 1, -1429, -21, "shop"},
+  {6042, "Warehouse Man", 1, 127, 517, "bank"},
+  {6043, "Gem Inlay Admin", 1, -1095, -998, "shop"},
+  {6044, "Gem Inlay Admin", 1, 876, -609, "shop"},
+  {6045, "Gem Inlay Admin", 17, 1407, 1395, "shop"},
+  {6046, "Gem Inlay Admin", 1, 2755, -386, "shop"},
+  {6416, "Peace Island Post Officer", 17, 593, 1227, "mail"},
+  {6417, "Peace Island Warehouse Man", 17, 579, 1209, "bank"},
+  {6418, "Peace Island Blacksmith", 17, 585, 1206, "shop"},
+  {6419, "Apothecary", 17, 592, 1203, "shop"},
+  {6420, "Cloud Island Post Officer", 17, -219, 893, "mail"},
+  {6421, "Cloud Island Warehouse Man", 17, -235, 897, "bank"},
+  {6422, "Cloud Island Blacksmith", 17, -236, 881, "shop"},
+  {6423, "Apothecary", 17, -236, 889, "shop"},
+  {7317, "Wang Chen", 34, -95, 645, "shop"},
+  {7318, "Fa Zheng", 34, -91, 642, "shop"},
+  {7319, "Bai Ling", 34, -103, 635, "shop"},
+  {7320, "Cheng Fen", 34, -89, 635, "shop"},
+  {7321, "Feng Ming", 34, -100, 631, "shop"},
+  {8401, "Kitchener", 1, 122, 538, "shop"},
+  {8402, "Jiang Hai", 1, 116, 538, "shop"},
+  {8686, "Competition Merchant", 1, 311, -525, "shop"},
+  {12111, "Doraline", 17, 1455, 1375, "shop"},
+}
+-- ===== fim WBOT_BOLSA =====
+end -- ===== fim dados/WBOT_BOLSA.lua =====
 do -- ===== modulo dados/WBOT_CAVES.lua =====
 -- ===== WBOT_CAVES (gerado por ferramentas/evtool/wbot_caves.py, dados do client oficial; nao editar) =====
 -- WBOT_CAVES[cena da cave] = {{id do link (= cena), tipo do NPC de entrada, nome, mapa, x, y}, ...}
@@ -26455,6 +28919,8 @@ WBOT_QUNICA = {[1]=1,[3]=1,[4]=1,[5]=1,[6]=1,[7]=1,[8]=1,[9]=1,[10]=1,[11]=1,[12
 WBOT_QCADEIA = {[6]=1,[12]=1,[19]=1,[24]=1,[26]=1,[36]=1,[37]=1,[47]=1,[60]=1,[61]=1,[63]=1,[67]=1,[70]=1,[103]=1,[108]=1,[110]=1,[114]=1,[121]=1,[123]=1,[124]=1,[155]=1,[157]=1,[160]=1,[163]=1,[164]=1,[176]=1,[178]=1,[179]=1,[187]=1,[188]=1,[189]=1,[190]=1,[203]=1,[204]=1,[205]=1,[206]=1,[207]=1,[217]=1,[225]=1,[230]=1,[251]=1,[264]=1,[271]=1,[308]=1,[312]=1,[313]=1,[314]=1,[318]=1,[319]=1,[320]=1,[322]=1,[323]=1,[324]=1,[327]=1,[330]=1,[331]=1,[332]=1,[333]=1,[335]=1,[336]=1,[337]=1,[338]=1,[339]=1,[340]=1,[341]=1,[342]=1,[346]=1,[347]=1,[349]=1,[350]=1,[352]=1,[358]=1,[359]=1,[362]=1,[364]=1,[366]=1,[367]=1,[370]=1,[371]=1,[374]=1,[375]=1,[378]=1,[379]=1,[384]=1,[385]=1,[386]=1,[389]=1,[395]=1,[398]=1,[399]=1,[506]=1,[508]=1,[556]=1,[557]=1,[558]=1,[560]=1,[606]=1,[656]=1,[658]=1,[660]=1,[702]=1,[707]=1,[708]=1,[710]=1,[752]=1,[756]=1,[759]=1,[802]=1,[803]=1,[804]=1,[805]=1,[806]=1,[809]=1,[810]=1,[1010]=1,[1011]=1,[1012]=1,[1013]=1,[1053]=1,[1056]=1,[1057]=1,[1059]=1,[1060]=1,[1061]=1,[1063]=1,[1064]=1,[1065]=1,[1066]=1,[1068]=1,[1069]=1,[1070]=1,[1073]=1,[1074]=1,[1075]=1,[1079]=1,[1080]=1,[1082]=1,[1085]=1,[1087]=1,[1088]=1,[1089]=1,[1090]=1,[1092]=1,[1096]=1,[1097]=1,[1098]=1,[1099]=1,[1101]=1,[1103]=1,[1104]=1,[1108]=1,[1111]=1,[1114]=1,[1124]=1,[1127]=1,[1130]=1,[1131]=1,[1152]=1,[1155]=1,[1160]=1,[1165]=1,[1169]=1,[1174]=1,[1181]=1,[1183]=1,[1188]=1,[1202]=1,[1210]=1,[1229]=1,[1231]=1,[1245]=1,[1261]=1,[1277]=1,[1294]=1,[1295]=1,[1298]=1,[1305]=1,[1306]=1,[1352]=1,[1353]=1,[1354]=1,[1355]=1,[1356]=1,[1357]=1,[1358]=1,[1360]=1,[1361]=1,[1362]=1,[1366]=1,[1367]=1,[1371]=1,[1376]=1,[1382]=1,[1386]=1,[1387]=1,[1388]=1,[1389]=1,[1394]=1,[1395]=1,[1396]=1,[1398]=1,[1403]=1,[1415]=1,[1416]=1,[1417]=1,[1420]=1,[1421]=1,[1423]=1,[1441]=1,[1442]=1,[1443]=1,[1444]=1,[1445]=1,[1446]=1,[1450]=1,[1456]=1,[1457]=1,[1458]=1,[1473]=1,[1485]=1,[1489]=1,[1490]=1,[1512]=1,[1515]=1,[1517]=1,[1520]=1,[1523]=1,[1524]=1,[1527]=1,[1529]=1,[1530]=1,[1531]=1,[1532]=1,[1534]=1,[1539]=1,[1541]=1,[1543]=1,[1550]=1,[1554]=1,[1556]=1,[1559]=1,[1560]=1,[1561]=1,[1570]=1,[1572]=1,[1573]=1,[1576]=1,[1578]=1,[1579]=1,[1581]=1,[1582]=1,[1584]=1,[1585]=1,[1586]=1,[1592]=1,[1596]=1,[1597]=1,[1598]=1,[1600]=1,[1601]=1,[1602]=1,[1605]=1,[1606]=1,[1609]=1,[1613]=1,[1615]=1,[1617]=1,[1618]=1,[1700]=1,[1706]=1,[1707]=1,[1709]=1,[1710]=1,[1711]=1,[1712]=1,[1715]=1,[1720]=1,[1730]=1,[1732]=1,[1733]=1,[1735]=1,[1741]=1,[1742]=1,[1744]=1,[1745]=1,[1747]=1,[1748]=1,[1801]=1,[1803]=1,[1806]=1,[1809]=1,[1810]=1,[1813]=1,[1816]=1,[1818]=1,[1820]=1,[1821]=1,[1826]=1,[1835]=1,[1838]=1,[1840]=1,[1843]=1,[1844]=1,[1860]=1,[1863]=1,[1864]=1,[1865]=1,[1869]=1,[1876]=1,[1879]=1,[1880]=1,[1883]=1,[1899]=1,[1920]=1,[1987]=1,[1988]=1,[1989]=1,[1992]=1,[1995]=1,[1997]=1,[1999]=1,[2001]=1,[2002]=1,[2004]=1,[2007]=1,[2008]=1,[2010]=1,[2011]=1,[2012]=1,[2014]=1,[2015]=1,[2016]=1,[2017]=1,[2200]=1,[2201]=1,[2208]=1,[2211]=1,[2213]=1,[2216]=1,[2218]=1,[2219]=1,[2220]=1,[2225]=1,[2227]=1,[2228]=1,[2230]=1,[2233]=1,[2234]=1,[2235]=1,[2236]=1,[2239]=1,[2241]=1,[2243]=1,[2244]=1,[2245]=1,[2247]=1,[2249]=1,[2251]=1,[2253]=1,[2254]=1,[2255]=1,[2256]=1,[2257]=1,[2259]=1,[2261]=1,[2262]=1,[2265]=1,[2267]=1,[2268]=1,[2270]=1,[2272]=1,[2273]=1,[2277]=1,[2278]=1,[2281]=1,[2286]=1,[2288]=1,[2292]=1,[2297]=1,[2300]=1,[2305]=1,[2306]=1,[2308]=1,[2309]=1,[2311]=1,[2313]=1,[2314]=1,[2315]=1,[2317]=1,[2319]=1,[2323]=1,[2325]=1,[2327]=1,[2328]=1,[2332]=1,[2334]=1,[2337]=1,[2338]=1,[2339]=1,[2341]=1,[2342]=1,[2346]=1,[2351]=1,[2356]=1,[2360]=1,[2365]=1,[2368]=1,[2370]=1,[2374]=1,[2375]=1,[2376]=1,[2380]=1,[2388]=1,[2403]=1,[2408]=1,[2411]=1,[2412]=1,[2413]=1,[2415]=1,[2418]=1,[2425]=1,[2427]=1,[2428]=1,[2429]=1,[2430]=1,[2432]=1,[2434]=1,[2439]=1,[2440]=1,[2450]=1,[2678]=1,[2692]=1,[2748]=1,[2924]=1,[2977]=1,[2978]=1,[2980]=1,[2981]=1,[2984]=1,[2985]=1,[2986]=1,[2989]=1,[2990]=1,[2992]=1,[2994]=1,[2997]=1,[2999]=1,[3088]=1,[3090]=1,[3092]=1,[3094]=1,[3097]=1,[3098]=1,[3100]=1,[3101]=1,[3102]=1,[3108]=1,[3109]=1,[3112]=1,[3114]=1,[3116]=1,[3117]=1,[3118]=1,[3120]=1,[3129]=1,[3130]=1,[3132]=1,[3134]=1,[3137]=1,[3143]=1,[4088]=1,[4090]=1,[4093]=1,[4094]=1,[4096]=1,[4128]=1,[4133]=1,[4134]=1,[4135]=1,[4137]=1,[4139]=1,[4140]=1}
 -- v1.128: WBOT_NPC_FALTA[tipo] = 1: NPC de quest que nao existe no mundo oficial (sem spawn)
 WBOT_NPC_FALTA = {[44]=1,[104]=1,[143]=1,[183]=1,[259]=1,[390]=1,[410]=1,[422]=1,[424]=1,[425]=1,[426]=1,[427]=1,[433]=1,[447]=1,[448]=1,[449]=1,[450]=1,[451]=1,[452]=1,[453]=1,[454]=1,[455]=1,[476]=1,[477]=1,[478]=1,[479]=1,[504]=1,[505]=1,[506]=1,[507]=1,[508]=1,[509]=1,[511]=1,[512]=1,[513]=1,[533]=1,[534]=1,[535]=1,[536]=1,[537]=1,[538]=1,[543]=1,[544]=1,[550]=1,[554]=1,[555]=1,[556]=1,[558]=1,[559]=1,[560]=1,[561]=1,[563]=1,[564]=1,[565]=1,[566]=1,[567]=1,[568]=1,[569]=1,[570]=1,[571]=1,[572]=1,[573]=1,[575]=1,[576]=1,[578]=1,[579]=1,[580]=1,[582]=1,[583]=1,[584]=1,[585]=1,[586]=1,[587]=1,[588]=1,[589]=1,[591]=1,[592]=1,[593]=1,[594]=1,[595]=1,[605]=1,[606]=1,[608]=1,[609]=1,[610]=1,[611]=1,[612]=1,[613]=1,[614]=1,[615]=1,[616]=1,[617]=1,[618]=1,[619]=1,[621]=1,[622]=1,[624]=1,[625]=1,[626]=1,[627]=1,[632]=1,[633]=1,[634]=1,[636]=1,[641]=1,[642]=1,[643]=1,[644]=1,[645]=1,[655]=1,[656]=1,[657]=1,[659]=1,[660]=1,[661]=1,[664]=1,[665]=1,[666]=1,[674]=1,[675]=1,[676]=1,[678]=1,[679]=1,[680]=1,[681]=1,[683]=1,[686]=1,[689]=1,[690]=1,[691]=1,[692]=1,[698]=1,[701]=1,[702]=1,[703]=1,[705]=1,[714]=1,[717]=1,[718]=1,[719]=1,[720]=1,[721]=1,[722]=1,[723]=1,[724]=1,[725]=1,[726]=1,[733]=1,[736]=1,[737]=1,[1000]=1,[1056]=1,[1271]=1,[1927]=1,[2082]=1,[2083]=1,[2084]=1,[2085]=1,[2086]=1,[2248]=1,[2292]=1,[2296]=1,[2372]=1,[2383]=1,[2393]=1,[2400]=1,[2464]=1,[2493]=1,[2528]=1,[2733]=1,[2734]=1,[2740]=1,[2743]=1,[2745]=1,[2746]=1,[2747]=1,[2748]=1,[2749]=1,[2916]=1,[3201]=1,[3202]=1,[3203]=1,[4420]=1,[4513]=1,[4514]=1,[4515]=1,[4516]=1,[4517]=1,[4520]=1,[4521]=1,[4522]=1,[4550]=1,[4560]=1,[4561]=1,[4562]=1,[4645]=1,[4680]=1,[4792]=1,[4795]=1,[4796]=1,[4863]=1,[4889]=1,[4890]=1,[4891]=1,[4892]=1,[4893]=1,[4905]=1,[4907]=1,[4922]=1,[5019]=1,[5020]=1,[5021]=1,[5022]=1,[5023]=1,[5039]=1,[5041]=1,[5061]=1,[5215]=1,[5242]=1,[5244]=1,[5245]=1,[5289]=1,[5302]=1,[5303]=1,[5348]=1,[5349]=1,[5367]=1,[5378]=1,[5418]=1,[5424]=1,[5431]=1,[5435]=1,[5436]=1,[5443]=1,[5453]=1,[5455]=1,[5457]=1,[5459]=1,[5467]=1,[5468]=1,[5469]=1,[5477]=1,[5483]=1,[5492]=1,[6001]=1,[6002]=1,[6003]=1,[6004]=1,[6005]=1,[6006]=1,[6007]=1,[6008]=1,[6011]=1,[6012]=1,[6013]=1,[6014]=1,[6015]=1,[6016]=1,[6017]=1,[6018]=1,[6019]=1,[6020]=1,[6033]=1,[6036]=1,[6048]=1,[6049]=1,[6050]=1,[6051]=1,[6052]=1,[6053]=1,[6055]=1,[6092]=1,[6102]=1,[6104]=1,[6105]=1,[6245]=1,[6457]=1,[6665]=1,[6679]=1,[6817]=1,[6818]=1,[7015]=1,[7016]=1,[7322]=1,[7546]=1,[7801]=1,[8409]=1,[8446]=1,[8448]=1,[8450]=1,[8452]=1,[8454]=1,[8533]=1,[8534]=1,[8535]=1,[8536]=1,[8537]=1,[8552]=1,[8553]=1,[8554]=1,[8555]=1,[8556]=1,[8557]=1,[8558]=1,[8573]=1,[8574]=1,[8575]=1,[8576]=1,[8577]=1,[8588]=1,[8589]=1,[8590]=1,[8591]=1,[8592]=1,[8593]=1,[8594]=1,[8595]=1,[8596]=1,[8597]=1,[8598]=1,[8599]=1,[8600]=1,[8601]=1,[8625]=1,[8628]=1,[8629]=1,[8644]=1,[8645]=1,[8647]=1,[8648]=1,[8649]=1,[8650]=1,[8652]=1,[8653]=1,[8656]=1,[8657]=1,[8666]=1,[8667]=1,[8668]=1,[8669]=1,[8670]=1,[8673]=1,[8674]=1,[8675]=1,[8676]=1,[8689]=1,[8690]=1,[8691]=1,[8692]=1,[8693]=1,[8871]=1,[8872]=1,[8873]=1,[8874]=1,[8875]=1,[8876]=1,[8877]=1,[8878]=1,[8886]=1,[8887]=1,[8888]=1,[8893]=1,[8894]=1,[8896]=1,[11109]=1,[16001]=1,[16002]=1,[16003]=1,[16004]=1,[16006]=1,[16007]=1,[16023]=1,[16024]=1,[16025]=1,[16028]=1,[16029]=1,[16030]=1,[16031]=1,[16032]=1,[16044]=1,[16045]=1,[16047]=1,[16048]=1,[16050]=1,[16051]=1,[16052]=1,[16053]=1,[16054]=1,[16056]=1,[16057]=1,[16058]=1,[16059]=1,[16060]=1,[16061]=1,[16062]=1,[16063]=1,[16064]=1,[16066]=1,[16070]=1,[16071]=1,[16072]=1,[16073]=1,[16075]=1,[16133]=1,[16134]=1,[16135]=1,[16136]=1,[16137]=1,[16171]=1,[16173]=1,[16192]=1,[16195]=1,[16196]=1,[16205]=1,[16211]=1,[16213]=1,[16271]=1,[16279]=1,[16291]=1,[16292]=1,[16296]=1,[16297]=1,[16342]=1,[16373]=1,[16398]=1,[16399]=1,[16419]=1,[16432]=1,[16437]=1,[30004]=1,[30005]=1,[30006]=1,[30007]=1,[30008]=1,[30009]=1,[30012]=1,[30013]=1,[30020]=1,[30021]=1,[30022]=1,[30023]=1,[30025]=1,[31001]=1,[31076]=1,[31078]=1,[31079]=1,[31083]=1,[31085]=1}
+-- v2.113: WBOT_QDADOR[quest] = {tipo, nome, cena, x, y, repetivel}: quem da cada quest (todas)
+WBOT_QDADOR = {[4]={212,"Sad Villager",1,115,220,0},[5]={212,"Sad Villager",1,115,220,0},[6]={5478,"Hunter Zhang",1,-70,507,0},[11]={127,"Villager",1,111,539,0},[12]={127,"Villager",1,111,539,0},[15]={212,"Sad Villager",1,115,220,0},[25]={5478,"Hunter Zhang",1,-70,507,0},[26]={225,"Hunter",1,189,536,0},[28]={5480,"Hunter Hun",1,407,452,0},[29]={5481,"Apothecary Lee",1,401,449,0},[30]={212,"Sad Villager",1,115,220,0},[32]={5480,"Hunter Hun",1,407,452,0},[33]={212,"Sad Villager",1,115,220,0},[34]={5480,"Hunter Hun",1,407,452,0},[35]={5480,"Hunter Hun",1,407,452,0},[36]={5481,"Apothecary Lee",1,401,449,0},[37]={5482,"Outgoing Apothecary",1,112,222,0},[46]={392,"Aborigine Hunter",1,163,-901,1},[47]={367,"Little Tao Zhang",1,11,-911,0},[59]={58,"Yan Nan Fei",1,44,-1616,0},[60]={334,"Sand Village Head",1,57,-1651,0},[61]={335,"Villager to Scout",1,88,-1574,0},[62]={337,"Planted Agent for Mounted Brigand",1,44,-1502,0},[63]={338,"Bulletin Board",1,64,-1652,0},[64]={337,"Planted Agent for Mounted Brigand",1,44,-1502,0},[65]={337,"Planted Agent for Mounted Brigand",1,44,-1502,0},[66]={337,"Planted Agent for Mounted Brigand",1,44,-1502,0},[67]={338,"Bulletin Board",1,64,-1652,0},[68]={334,"Sand Village Head",1,57,-1651,0},[69]={334,"Sand Village Head",1,57,-1651,0},[70]={334,"Sand Village Head",1,57,-1651,0},[71]={343,"Celestial Tao",1,43,-1498,0},[72]={343,"Celestial Tao",1,43,-1498,0},[73]={343,"Celestial Tao",1,43,-1498,0},[74]={343,"Celestial Tao",1,43,-1498,0},[75]={343,"Celestial Tao",1,43,-1498,0},[76]={343,"Celestial Tao",1,43,-1498,0},[77]={132,"Junior Zhou Yuncong",1,-29,-1307,0},[78]={132,"Junior Zhou Yuncong",1,-29,-1307,0},[79]={362,"Shang Fengzi",1,189,-1160,0},[80]={362,"Shang Fengzi",1,189,-1160,0},[81]={114,"Aborigine Guard",1,30,-967,0},[82]={116,"Aborigine Officer",1,-1,-953,0},[83]={116,"Aborigine Officer",1,-1,-953,0},[84]={115,"Coward Aborigine",1,5,-969,0},[85]={363,"Blacksmith",1,6,-945,0},[86]={115,"Coward Aborigine",1,5,-969,0},[87]={364,"Xiao San-er",1,-10,-961,0},[88]={364,"Xiao San-er",1,-10,-961,0},[89]={365,"Aborigine Woman",1,161,-921,0},[90]={116,"Aborigine Officer",1,-1,-953,0},[91]={366,"Merchant",1,161,-914,0},[92]={116,"Aborigine Officer",1,-1,-953,0},[93]={116,"Aborigine Officer",1,-1,-953,0},[94]={116,"Aborigine Officer",1,-1,-953,0},[95]={367,"Little Tao Zhang",1,11,-911,0},[96]={89,"Golden Macaque",1,-152,-863,0},[97]={367,"Little Tao Zhang",1,11,-911,0},[98]={89,"Golden Macaque",1,-152,-863,0},[99]={367,"Little Tao Zhang",1,11,-911,0},[100]={114,"Aborigine Guard",1,30,-967,1},[101]={40,"Wounded Panda",1,332,157,0},[102]={40,"Wounded Panda",1,332,157,0},[103]={40,"Wounded Panda",1,332,157,0},[104]={41,"White Cloud Master",1,397,185,0},[105]={49,"Doctor of the Camp",1,280,-147,0},[106]={49,"Doctor of the Camp",1,280,-147,0},[107]={49,"Doctor of the Camp",1,280,-147,0},[108]={41,"White Cloud Master",1,397,185,0},[109]={49,"Doctor of the Camp",1,280,-147,0},[110]={45,"Follower of Master CanXia",1,385,47,0},[111]={177,"Polluted Mushroom",1,-172,-208,0},[112]={6034,"Apprentice of White Cloud Master",1,357,-95,0},[113]={177,"Polluted Mushroom",1,-172,-208,0},[114]={50,"Solitary Ghost",1,-49,-138,0},[115]={180,"Snake Head Witch",1,-172,-208,0},[116]={50,"Solitary Ghost",1,-49,-138,0},[117]={50,"Solitary Ghost",1,-49,-138,0},[118]={50,"Solitary Ghost",1,-49,-138,0},[119]={50,"Solitary Ghost",1,-49,-138,0},[120]={50,"Solitary Ghost",1,-49,-138,0},[121]={50,"Solitary Ghost",1,-49,-138,0},[122]={49,"Doctor of the Camp",1,280,-147,0},[123]={6034,"Apprentice of White Cloud Master",1,357,-95,0},[124]={49,"Doctor of the Camp",1,280,-147,0},[125]={391,"Blacksmith",1,278,-140,0},[126]={391,"Blacksmith",1,278,-140,0},[127]={393,"Tie Yan",1,312,-350,0},[128]={102,"Rich Man",1,153,-493,1},[129]={394,"Apothecary",1,-263,-481,0},[130]={113,"Fellow Liao Yi",1,-443,-456,1},[131]={385,"Ruo Lan",1,-573,-842,1},[132]={321,"Snow Village Head",1,-1087,-984,1},[133]={4512,"Reputation Merchant",1,140,519,1},[151]={130,"Zhang Qi",1,312,-346,0},[152]={130,"Zhang Qi",1,312,-346,0},[153]={130,"Zhang Qi",1,312,-346,0},[155]={130,"Zhang Qi",1,312,-346,0},[157]={102,"Rich Man",1,153,-493,0},[158]={111,"Zhou Chun",1,339,-724,0},[159]={111,"Zhou Chun",1,339,-724,0},[160]={111,"Zhou Chun",1,339,-724,0},[161]={131,"Tao Novice",1,123,-699,0},[162]={111,"Zhou Chun",1,339,-724,0},[163]={97,"Examinee Song",1,81,-393,0},[164]={51,"Chase Geezer",1,50,-389,0},[165]={96,"Zhang Si",1,-108,-378,0},[166]={98,"Examinee Zhou",1,-112,-378,0},[167]={99,"Sun Nan",1,-268,-483,0},[168]={99,"Sun Nan",1,-268,-483,0},[169]={99,"Sun Nan",1,-268,-483,0},[170]={99,"Sun Nan",1,-268,-483,0},[171]={99,"Sun Nan",1,-268,-483,0},[174]={54,"Muscle-man Wei ",1,-258,-479,0},[175]={54,"Muscle-man Wei ",1,-258,-479,0},[176]={113,"Fellow Liao Yi",1,-443,-456,0},[177]={113,"Fellow Liao Yi",1,-443,-456,0},[178]={113,"Fellow Liao Yi",1,-443,-456,0},[179]={113,"Fellow Liao Yi",1,-443,-456,0},[180]={278,"Elite Axe Monk Soldier ",1,-344,-285,0},[181]={113,"Fellow Liao Yi",1,-443,-456,0},[182]={278,"Elite Axe Monk Soldier ",1,-344,-285,0},[183]={113,"Fellow Liao Yi",1,-443,-456,0},[184]={113,"Fellow Liao Yi",1,-443,-456,0},[185]={113,"Fellow Liao Yi",1,-443,-456,0},[186]={278,"Elite Axe Monk Soldier ",1,-344,-285,0},[187]={99,"Sun Nan",1,-268,-483,0},[188]={111,"Zhou Chun",1,339,-724,0},[189]={54,"Muscle-man Wei ",1,-258,-479,0},[190]={96,"Zhang Si",1,-108,-378,0},[201]={317,"Eighth Auntie ",1,-924,-1216,0},[202]={317,"Eighth Auntie ",1,-924,-1216,0},[203]={317,"Eighth Auntie ",1,-924,-1216,0},[204]={315,"Corpse",1,-902,-1130,0},[205]={317,"Eighth Auntie ",1,-924,-1216,0},[206]={317,"Eighth Auntie ",1,-924,-1216,0},[207]={324,"Counterjumper ",1,-918,-1070,0},[208]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[209]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[210]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[211]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[213]={319,"Jokul Doctor",1,-890,-871,0},[214]={319,"Jokul Doctor",1,-890,-871,0},[215]={320,"Fur Chapman",1,-894,-874,0},[216]={318,"Jokul Hunter",1,-959,-910,0},[217]={318,"Jokul Hunter",1,-959,-910,0},[218]={322,"Uncle Liu",1,-1141,-981,0},[219]={325,"Blacksmith",1,-1145,-949,0},[220]={325,"Blacksmith",1,-1145,-949,0},[221]={326,"Apothecary",1,-1129,-958,0},[222]={326,"Apothecary",1,-1129,-958,0},[223]={321,"Snow Village Head",1,-1087,-984,0},[224]={321,"Snow Village Head",1,-1087,-984,0},[225]={321,"Snow Village Head",1,-1087,-984,0},[226]={327,"Soul of Eighth Auntie",1,-1149,-1056,0},[227]={327,"Soul of Eighth Auntie",1,-1149,-1056,0},[228]={327,"Soul of Eighth Auntie",1,-1149,-1056,0},[229]={327,"Soul of Eighth Auntie",1,-1149,-1056,0},[230]={327,"Soul of Eighth Auntie",1,-1149,-1056,0},[250]={384,"Zhu Wen",1,-438,-854,0},[251]={384,"Zhu Wen",1,-438,-854,0},[252]={385,"Ruo Lan",1,-573,-842,0},[253]={385,"Ruo Lan",1,-573,-842,0},[254]={385,"Ruo Lan",1,-573,-842,0},[255]={386,"Strange Machine Man",1,-615,-1013,0},[256]={386,"Strange Machine Man",1,-615,-1013,0},[257]={387,"Peach Headstream Villager",1,-615,-1026,0},[258]={387,"Peach Headstream Villager",1,-615,-1026,0},[259]={386,"Strange Machine Man",1,-615,-1013,0},[260]={388,"Peach Headstream Village officer",1,-399,-892,0},[261]={388,"Peach Headstream Village officer",1,-399,-892,0},[262]={388,"Peach Headstream Village officer",1,-399,-892,0},[263]={388,"Peach Headstream Village officer",1,-399,-892,0},[264]={385,"Ruo Lan",1,-573,-842,0},[265]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[266]={385,"Ruo Lan",1,-573,-842,0},[267]={385,"Ruo Lan",1,-573,-842,0},[268]={385,"Ruo Lan",1,-573,-842,0},[269]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[270]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[271]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[272]={395,"Assistant Apothecary",1,-612,-1011,0},[273]={321,"Snow Village Head",1,-1087,-984,0},[274]={384,"Zhu Wen",1,-438,-854,1},[275]={99,"Sun Nan",1,-268,-483,1},[288]={9848,"",56,-281,2214,0},[289]={9848,"",56,-281,2214,0},[290]={9848,"",56,-281,2214,0},[291]={7323,"Immortal Yellow Dragon",34,-99,649,1},[292]={7323,"Immortal Yellow Dragon",34,-99,649,1},[299]={40,"Wounded Panda",1,332,157,0},[300]={4755,"Immortal Lee",1,2733,-343,0},[301]={436,"Pink Bee",1,-957,-910,0},[306]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[307]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[308]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[309]={1134,"Senior General - Er Lu",56,456,1890,0},[311]={1134,"Senior General - Er Lu",56,456,1890,0},[312]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[313]={1135,"Antique Dealer  Duo Ke",56,473,1866,0},[314]={1136,"Black Marketer",56,468,1806,0},[315]={1300,"Mage's Guard",56,199,1888,0},[316]={1300,"Mage's Guard",56,199,1888,0},[317]={1300,"Mage's Guard",56,199,1888,0},[318]={1136,"Black Marketer",56,468,1806,0},[319]={1130,"River Tamer - Ling Yun",56,219,1908,0},[320]={1101,"Jia Tribe Merchant  Wu Gan",56,158,1948,0},[321]={1102,"Lu Tribe Merchant Lu Ge",56,81,1932,0},[322]={1102,"Lu Tribe Merchant Lu Ge",56,81,1932,0},[323]={1101,"Jia Tribe Merchant  Wu Gan",56,158,1948,0},[324]={1107,"Recruitment Officer Niu Men",56,-109,1993,0},[325]={1108,"Jia Tribe Instructor",56,-128,1987,0},[326]={1108,"Jia Tribe Instructor",56,-128,1987,0},[327]={1108,"Jia Tribe Instructor",56,-128,1987,0},[329]={1112,"Jia Zhu's Son Jia Tu",56,-235,2009,0},[330]={1102,"Lu Tribe Merchant Lu Ge",56,81,1932,0},[331]={1150,"Coast Caravan Header",56,114,1890,0},[332]={1151,"Elephant Archer Commander - Ge Song",56,-28,1817,0},[333]={1153,"Inferior Soldier   Du Ge",56,-88,1992,0},[334]={1108,"Jia Tribe Instructor",56,-128,1987,0},[335]={1108,"Jia Tribe Instructor",56,-128,1987,0},[336]={1151,"Elephant Archer Commander - Ge Song",56,-28,1817,0},[337]={1108,"Jia Tribe Instructor",56,-128,1987,0},[338]={1154,"Veteran Soldier Ge Luo",56,-144,1886,0},[339]={1108,"Jia Tribe Instructor",56,-128,1987,0},[340]={1112,"Jia Zhu's Son Jia Tu",56,-235,2009,0},[341]={1108,"Jia Tribe Instructor",56,-128,1987,0},[342]={1309,"Lu Ge",56,160,2047,0},[344]={1137,"Hermit Sorcerer - Cha Ka",56,148,2208,0},[345]={1137,"Hermit Sorcerer - Cha Ka",56,148,2208,0},[346]={1137,"Hermit Sorcerer - Cha Ka",56,148,2208,0},[347]={1179,"Wizard Sa Ha",56,12,2227,0},[348]={1180,"Gong Zi",56,-27,2226,0},[349]={1180,"Gong Zi",56,-27,2226,0},[350]={1177,"Sa Mu",56,113,2212,0},[351]={1181,"Quack Wu Lun",56,-11,2158,0},[352]={1181,"Quack Wu Lun",56,-11,2158,0},[353]={1177,"Sa Mu",56,113,2212,0},[354]={1182,"Pharmacist  Lu Zu",56,112,2129,0},[355]={1182,"Pharmacist  Lu Zu",56,112,2129,0},[356]={1183,"Lu Zu's Granddaughter Lu Yuan",56,111,2147,0},[357]={1202,"Hammer General - Pi Yeza",56,-232,1865,0},[358]={1112,"Jia Zhu's Son Jia Tu",56,-235,2009,0},[359]={1134,"Senior General - Er Lu",56,456,1890,0},[360]={1203,"Wintersweet Fairy - Lynn Su",56,-247,1853,0},[361]={1237,"Ghost Fox",55,-588,2027,0},[362]={1237,"Ghost Fox",55,-588,2027,0},[363]={1244,"Pearl Merchant",56,402,1844,0},[364]={1244,"Pearl Merchant",56,402,1844,0},[365]={1233,"Family Ma's Servant",56,459,1840,0},[366]={1243,"Pharmacopolist",56,433,1865,0},[367]={1137,"Hermit Sorcerer - Cha Ka",56,148,2208,0},[368]={1235,"Maya",56,99,2201,0},[369]={1235,"Maya",56,99,2201,0},[370]={1228,"Mine Pickax",55,-595,2017,0},[371]={1222,"Mine BOSS Li Chun",55,-570,2111,0},[372]={1223,"Li Tribe Miner",55,-608,2081,0},[373]={1223,"Li Tribe Miner",55,-608,2081,0},[374]={1223,"Li Tribe Miner",55,-608,2081,0},[375]={1222,"Mine BOSS Li Chun",55,-570,2111,0},[376]={1244,"Pearl Merchant",56,402,1844,0},[377]={1244,"Pearl Merchant",56,402,1844,0},[378]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[379]={1132,"Cloud Palace Fairy - Er Feng",56,254,1764,0},[381]={1132,"Cloud Palace Fairy - Er Feng",56,254,1764,0},[384]={1132,"Cloud Palace Fairy - Er Feng",56,254,1764,0},[385]={1247,"Cloud Palace Fairy - Chu Feng",56,115,1761,0},[386]={1255,"Ba Ge",56,230,1879,0},[387]={1254,"Rich Man - Meng Le",56,338,1814,0},[388]={1254,"Rich Man - Meng Le",56,338,1814,0},[389]={1142,"Elephant King - Lun Wa",56,225,1847,0},[390]={1130,"River Tamer - Ling Yun",56,219,1908,0},[391]={1134,"Senior General - Er Lu",56,456,1890,0},[392]={1296,"Lost Clansman",56,411,1945,0},[393]={1297,"Bulletin Board",56,325,1969,0},[394]={1298,"Mage's Soldier",56,495,1972,0},[395]={1130,"River Tamer - Ling Yun",56,219,1908,0},[396]={1130,"River Tamer - Ling Yun",56,219,1908,0},[397]={1135,"Antique Dealer  Duo Ke",56,473,1866,0},[398]={1101,"Jia Tribe Merchant  Wu Gan",56,158,1948,0},[399]={1300,"Mage's Guard",56,199,1888,0},[400]={3103,"Buddhist Novice Ming",1,389,1114,0},[401]={3103,"Buddhist Novice Ming",1,389,1114,0},[402]={3324,"Fairy Prentice",1,393,1157,0},[403]={3324,"Fairy Prentice",1,393,1157,0},[404]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[405]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[406]={1022,"Desert Roarer - Zhao Zhang",56,586,1898,0},[429]={1130,"River Tamer - Ling Yun",56,219,1908,0},[430]={1130,"River Tamer - Ling Yun",56,219,1908,0},[431]={1130,"River Tamer - Ling Yun",56,219,1908,0},[432]={1130,"River Tamer - Ling Yun",56,219,1908,0},[433]={1300,"Mage's Guard",56,199,1888,0},[434]={1134,"Senior General - Er Lu",56,456,1890,0},[435]={1134,"Senior General - Er Lu",56,456,1890,0},[436]={1108,"Jia Tribe Instructor",56,-128,1987,0},[437]={1108,"Jia Tribe Instructor",56,-128,1987,0},[439]={446,"Tie Dan",1,296,-135,0},[454]={1154,"Veteran Soldier Ge Luo",56,-144,1886,0},[455]={406,"Reputation Merchant",1,279,-134,1},[456]={406,"Reputation Merchant",1,279,-134,1},[457]={413,"Reputation Merchant",1,312,-353,1},[458]={414,"Reputation Merchant",1,-259,-484,1},[459]={414,"Reputation Merchant",1,-259,-484,1},[460]={4101,"Reputation Merchant",1,-401,-890,1},[461]={4201,"Reputation Merchant",1,-1136,-974,1},[462]={4415,"Rube Rich Man",1,1363,-450,1},[463]={4415,"Rube Rich Man",1,1363,-450,1},[474]={4101,"Reputation Merchant",1,-401,-890,1},[490]={4834,"Madam Golden Whisk",1,1363,-436,0},[491]={4755,"Immortal Lee",1,2733,-343,1},[493]={4864,"Loo's Graves Keeper",1,2727,-357,0},[498]={1247,"Cloud Palace Fairy - Chu Feng",56,115,1761,0},[499]={1132,"Cloud Palace Fairy - Er Feng",56,254,1764,0},[501]={3006,"Nun Wind",1,137,1173,0},[502]={3006,"Nun Wind",1,137,1173,0},[503]={3004,"Lee Yingqiong",1,145,1173,0},[504]={3004,"Lee Yingqiong",1,145,1173,0},[505]={3001,"Golden Cicada",1,133,1166,0},[506]={3001,"Golden Cicada",1,133,1166,0},[507]={3002,"Qi Lingyun",1,93,1153,0},[508]={3002,"Qi Lingyun",1,93,1153,0},[522]={8672,"Auctioneer",56,380,1857,0},[523]={8672,"Auctioneer",56,380,1857,0},[524]={8672,"Auctioneer",56,380,1857,0},[543]={1112,"Jia Zhu's Son Jia Tu",56,-235,2009,0},[544]={1112,"Jia Zhu's Son Jia Tu",56,-235,2009,0},[545]={1112,"Jia Zhu's Son Jia Tu",56,-235,2009,0},[546]={1247,"Cloud Palace Fairy - Chu Feng",56,115,1761,0},[547]={1132,"Cloud Palace Fairy - Er Feng",56,254,1764,0},[550]={8679,"Red Dream Master",17,314,1430,0},[551]={3107,"Buddha Slave (right-click me)",1,380,1130,0},[553]={3101,"Buddhist Novice Shan",1,370,1115,0},[555]={3101,"Buddhist Novice Shan",1,370,1115,0},[556]={3105,"Millenary Nanmu Guard",1,360,1171,0},[557]={6035,"Guard of Secret Cave",1,501,1171,0},[558]={3103,"Buddhist Novice Ming",1,389,1114,0},[559]={3109,"Iron Arms Lee",1,404,1100,0},[560]={3109,"Iron Arms Lee",1,404,1100,0},[561]={3107,"Buddha Slave (right-click me)",1,380,1130,0},[582]={5493,"Mount Admin",1,239,-522,1},[609]={8679,"Red Dream Master",17,314,1430,0},[610]={8679,"Red Dream Master",17,314,1430,0},[611]={8679,"Red Dream Master",17,314,1430,0},[612]={8679,"Red Dream Master",17,314,1430,0},[613]={8679,"Red Dream Master",17,314,1430,0},[614]={8679,"Red Dream Master",17,314,1430,0},[615]={8679,"Red Dream Master",17,314,1430,0},[616]={8679,"Red Dream Master",17,314,1430,0},[617]={7315,"Courage Merchant",1,229,-517,1},[651]={3306,"Nun Ding Hui",1,-614,-1709,0},[652]={3306,"Nun Ding Hui",1,-614,-1709,0},[653]={3303,"Zhu Wen",1,-602,-1740,0},[654]={3304,"Wu Wenqi",1,-592,-1740,0},[655]={3304,"Wu Wenqi",1,-592,-1740,0},[656]={3304,"Wu Wenqi",1,-592,-1740,0},[657]={3302,"Nun Su Yin",1,-690,-1719,0},[658]={3302,"Nun Su Yin",1,-690,-1719,0},[660]={54,"Muscle-man Wei ",1,-258,-479,0},[661]={99,"Sun Nan",1,-268,-483,0},[662]={113,"Fellow Liao Yi",1,-443,-456,0},[663]={113,"Fellow Liao Yi",1,-443,-456,0},[664]={113,"Fellow Liao Yi",1,-443,-456,0},[665]={99,"Sun Nan",1,-268,-483,0},[675]={446,"Tie Dan",1,296,-135,0},[701]={3403,"Lu Xiao",1,101,-2058,0},[702]={3403,"Lu Xiao",1,101,-2058,0},[703]={3406,"Lu Jin",1,389,-1938,0},[704]={3406,"Lu Jin",1,389,-1938,0},[705]={3405,"Tiger Head Man",1,112,-2070,0},[706]={3402,"White Parrot",1,-65,-1949,0},[707]={3402,"White Parrot",1,-65,-1949,0},[708]={3405,"Tiger Head Man",1,112,-2070,0},[709]={3402,"White Parrot",1,-65,-1949,0},[710]={3402,"White Parrot",1,-65,-1949,0},[742]={5493,"Mount Admin",1,239,-522,1},[743]={5493,"Mount Admin",1,239,-522,1},[748]={1819,"Wen Gu",56,-725,2856,0},[749]={1819,"Wen Gu",56,-725,2856,0},[750]={1819,"Wen Gu",56,-725,2856,0},[751]={2233,"Mu Jin",56,-501,2985,0},[752]={2233,"Mu Jin",56,-501,2985,0},[753]={1854,"Sharp Wood",56,-240,3255,0},[754]={1854,"Sharp Wood",56,-240,3255,0},[755]={2208,"Mao Tan",56,-227,3258,0},[756]={1854,"Sharp Wood",56,-240,3255,0},[757]={2208,"Mao Tan",56,-227,3258,0},[758]={1855,"Scaled Fist",56,-92,3095,0},[759]={1855,"Scaled Fist",56,-92,3095,0},[765]={1836,"Mo Heshu",56,-552,2907,0},[766]={1401,"Snow",56,-153,2851,0},[767]={1401,"Snow",56,-153,2851,0},[768]={1400,"Meteor Watcher",56,-153,2868,0},[769]={1400,"Meteor Watcher",56,-153,2868,0},[770]={1400,"Meteor Watcher",56,-153,2868,0},[772]={11039,"Gu Wanli",31,863,682,0},[773]={11039,"Gu Wanli",31,863,682,0},[774]={11040,"Mo Yutian",31,986,773,0},[775]={11040,"Mo Yutian",31,986,773,0},[776]={11039,"Gu Wanli",31,863,682,0},[777]={11039,"Gu Wanli",31,863,682,0},[778]={11039,"Gu Wanli",31,863,682,0},[800]={3109,"Iron Arms Lee",1,404,1100,0},[801]={4511,"Ascetic Fuhu",1,274,-529,0},[802]={3324,"Fairy Prentice",1,393,1157,0},[803]={3302,"Nun Su Yin",1,-690,-1719,0},[804]={50,"Solitary Ghost",1,-49,-138,0},[805]={4695,"Golden Cicada",1,178,539,0},[806]={3003,"Madam Miao Yi",1,142,1118,0},[807]={4696,"Lady Fei",1,58,-384,0},[808]={4696,"Lady Fei",1,58,-384,0},[809]={3109,"Iron Arms Lee",1,404,1100,0},[810]={4511,"Ascetic Fuhu",1,274,-529,0},[822]={5038,"Talisman Fairy (right-click me)",1,385,1122,0},[829]={4755,"Immortal Lee",1,2733,-343,0},[840]={4651,"Reputation Merchant",1,2564,-543,1},[850]={4650,"Reputation Merchant",1,-1036,-1979,1},[860]={620,"Arcane Warrior",1,267,-548,1},[861]={620,"Arcane Warrior",1,267,-548,1},[863]={620,"Arcane Warrior",1,267,-548,1},[869]={4755,"Immortal Lee",1,2733,-343,0},[870]={4755,"Immortal Lee",1,2733,-343,0},[871]={4755,"Immortal Lee",1,2733,-343,0},[874]={5306,"Lady Cristina",1,473,-517,0},[875]={5306,"Lady Cristina",1,473,-517,0},[876]={5305,"Sir Adam",1,469,-517,0},[900]={4885,"Little Monk",1,131,539,1},[901]={4887,"White Eagle",1,138,492,0},[902]={4888,"White Eagle",1,180,-512,0},[941]={1006,"Quest Commitment Man",1,353,-525,0},[963]={5478,"Hunter Zhang",1,-70,507,0},[964]={5479,"Hunter's Wife",1,-61,507,0},[969]={1007,"Mutual Quest Woman",1,-358,-288,0},[975]={1006,"Quest Commitment Man",1,353,-525,0},[988]={1400,"Meteor Watcher",56,-153,2868,0},[989]={1400,"Meteor Watcher",56,-153,2868,0},[990]={1401,"Snow",56,-153,2851,1},[991]={1401,"Snow",56,-153,2851,1},[993]={7316,"Gem Dealer",1,244,-523,0},[1004]={5431,"Santa Claus",1,138,542,0},[1010]={1322,"Pigeon",56,394,1953,0},[1011]={2711,"Forward Ears and Eyes - Jan Bato",56,456,1822,0},[1012]={2708,"Minister Ma Lo",56,396,1962,0},[1013]={2725,"Elephant King - Lun Wa",56,-219,2004,0},[1014]={2708,"Minister Ma Lo",56,396,1962,0},[1031]={542,"Wonder Child",17,1412,1328,0},[1032]={542,"Wonder Child",17,1412,1328,0},[1033]={542,"Wonder Child",17,1412,1328,0},[1034]={542,"Wonder Child",17,1412,1328,0},[1035]={542,"Wonder Child",17,1412,1328,0},[1036]={542,"Wonder Child",17,1412,1328,0},[1037]={542,"Wonder Child",17,1412,1328,0},[1038]={542,"Wonder Child",17,1412,1328,0},[1039]={542,"Wonder Child",17,1412,1328,0},[1040]={542,"Wonder Child",17,1412,1328,0},[1041]={542,"Wonder Child",17,1412,1328,0},[1042]={542,"Wonder Child",17,1412,1328,0},[1043]={542,"Wonder Child",17,1412,1328,0},[1044]={542,"Wonder Child",17,1412,1328,0},[1045]={731,"Immortal Meteor",56,-156,2853,1},[1046]={731,"Immortal Meteor",56,-156,2853,1},[1047]={731,"Immortal Meteor",56,-156,2853,1},[1048]={731,"Immortal Meteor",56,-156,2853,1},[1049]={731,"Immortal Meteor",56,-156,2853,1},[1050]={731,"Immortal Meteor",56,-156,2853,1},[1051]={2708,"Minister Ma Lo",56,396,1962,0},[1052]={699,"Ring Master",1,287,-465,1},[1053]={1129,"Desert Roarer - Zhao Zhang",56,297,1996,0},[1054]={699,"Ring Master",1,287,-465,1},[1055]={699,"Ring Master",1,287,-465,1},[1056]={1808,"Prince",56,-366,2595,0},[1057]={1810,"Mo Tate",56,-338,2628,0},[1058]={1807,"Si Yun",56,-295,2610,0},[1059]={1807,"Si Yun",56,-295,2610,0},[1060]={1810,"Mo Tate",56,-338,2628,0},[1061]={1814,"Stiff Corpse",56,-234,2613,0},[1062]={1815,"Mao Ku",56,-183,2752,0},[1063]={1816,"Purple Flame Plate",56,-178,2757,0},[1064]={1815,"Mao Ku",56,-183,2752,0},[1065]={1810,"Mo Tate",56,-338,2628,0},[1066]={1808,"Prince",56,-366,2595,0},[1067]={1809,"Sa Ha",56,-329,2633,0},[1068]={1809,"Sa Ha",56,-329,2633,0},[1069]={1813,"Lan Jia",56,-331,2635,0},[1070]={1808,"Prince",56,-366,2595,0},[1071]={1810,"Mo Tate",56,-338,2628,0},[1072]={1807,"Si Yun",56,-295,2610,0},[1073]={1810,"Mo Tate",56,-338,2628,0},[1074]={1813,"Lan Jia",56,-331,2635,0},[1075]={1813,"Lan Jia",56,-331,2635,0},[1076]={1818,"Bo Lu",56,-602,2777,0},[1077]={1819,"Wen Gu",56,-725,2856,0},[1078]={1819,"Wen Gu",56,-725,2856,0},[1079]={1819,"Wen Gu",56,-725,2856,0},[1080]={2197,"Towering Rock",56,-829,2893,0},[1081]={1789,"Swelling Cave",56,-819,3026,0},[1082]={1789,"Swelling Cave",56,-819,3026,0},[1083]={1865,"Crystal Rock Puppet",56,-876,3125,0},[1084]={1865,"Crystal Rock Puppet",56,-876,3125,0},[1085]={1865,"Crystal Rock Puppet",56,-876,3125,0},[1087]={1799,"Swelling Ridge",56,-769,3221,0},[1088]={1819,"Wen Gu",56,-725,2856,0},[1089]={1865,"Crystal Rock Puppet",56,-876,3125,0},[1090]={1819,"Wen Gu",56,-725,2856,0},[1091]={1810,"Mo Tate",56,-338,2628,0},[1092]={1810,"Mo Tate",56,-338,2628,0},[1093]={2160,"Drought Devil",56,-497,3163,0},[1094]={2160,"Drought Devil",56,-497,3163,0},[1095]={2160,"Drought Devil",56,-497,3163,0},[1096]={2160,"Drought Devil",56,-497,3163,0},[1097]={1829,"Mao Wu",56,-320,3154,0},[1098]={2164,"Heresy Box",56,-344,3132,0},[1099]={2160,"Drought Devil",56,-497,3163,0},[1100]={1835,"Yao Qi",56,-204,2858,0},[1101]={1835,"Yao Qi",56,-204,2858,0},[1102]={1866,"Mo Heshu",56,-481,3080,0},[1103]={1866,"Mo Heshu",56,-481,3080,0},[1104]={1867,"Ton Huajia",56,-404,2891,0},[1105]={1836,"Mo Heshu",56,-552,2907,0},[1106]={1836,"Mo Heshu",56,-552,2907,0},[1107]={699,"Ring Master",1,287,-465,1},[1108]={1836,"Mo Heshu",56,-552,2907,0},[1109]={1403,"Immortal Purple Cloud",17,-719,698,0},[1110]={1403,"Immortal Purple Cloud",17,-719,698,1},[1111]={1837,"North Winter Master",56,60,3073,0},[1112]={1870,"Yan Weiyi",56,76,2846,0},[1113]={1403,"Immortal Purple Cloud",17,-719,698,1},[1114]={1869,"Ranger of Sacred Land",56,202,3120,0},[1115]={1403,"Immortal Purple Cloud",17,-719,698,1},[1116]={1871,"Mao Yun",56,73,2851,0},[1117]={620,"Arcane Warrior",1,267,-548,0},[1118]={620,"Arcane Warrior",1,267,-548,0},[1119]={620,"Arcane Warrior",1,267,-548,0},[1120]={620,"Arcane Warrior",1,267,-548,0},[1122]={1870,"Yan Weiyi",56,76,2846,0},[1123]={1871,"Mao Yun",56,73,2851,0},[1124]={1871,"Mao Yun",56,73,2851,0},[1125]={1871,"Mao Yun",56,73,2851,0},[1126]={1837,"North Winter Master",56,60,3073,0},[1128]={1403,"Immortal Purple Cloud",17,-719,698,1},[1129]={1403,"Immortal Purple Cloud",17,-719,698,1},[1130]={1837,"North Winter Master",56,60,3073,0},[1131]={2293,"Sorcerer Ancestor Attendant",56,115,2708,0},[1132]={1403,"Immortal Purple Cloud",17,-719,698,0},[1138]={1007,"Mutual Quest Woman",1,-358,-288,0},[1139]={1007,"Mutual Quest Woman",1,-358,-288,0},[1140]={2638,"Sha Yu",56,-229,2441,0},[1141]={5493,"Mount Admin",1,239,-522,1},[1142]={5493,"Mount Admin",1,239,-522,1},[1143]={5493,"Mount Admin",1,239,-522,1},[1144]={5493,"Mount Admin",1,239,-522,1},[1145]={5493,"Mount Admin",1,239,-522,1},[1146]={5493,"Mount Admin",1,239,-522,1},[1147]={1403,"Immortal Purple Cloud",17,-719,698,1},[1148]={1403,"Immortal Purple Cloud",17,-719,698,1},[1149]={1403,"Immortal Purple Cloud",17,-719,698,1},[1151]={328,"Xu Yue",1,-1126,-1317,0},[1152]={328,"Xu Yue",1,-1126,-1317,0},[1153]={328,"Xu Yue",1,-1126,-1317,0},[1154]={328,"Xu Yue",1,-1126,-1317,0},[1155]={328,"Xu Yue",1,-1126,-1317,0},[1156]={4328,"Silver Cicada",1,-1027,-1543,0},[1157]={4328,"Silver Cicada",1,-1027,-1543,0},[1158]={4328,"Silver Cicada",1,-1027,-1543,0},[1159]={4328,"Silver Cicada",1,-1027,-1543,0},[1160]={4328,"Silver Cicada",1,-1027,-1543,0},[1161]={4329,"Wain Tao",1,-1217,-1728,0},[1162]={4329,"Wain Tao",1,-1217,-1728,0},[1163]={4329,"Wain Tao",1,-1217,-1728,0},[1164]={4329,"Wain Tao",1,-1217,-1728,0},[1165]={4329,"Wain Tao",1,-1217,-1728,0},[1166]={4330,"Muscle-man Wei ",1,-843,-1694,0},[1167]={4330,"Muscle-man Wei ",1,-843,-1694,0},[1168]={4330,"Muscle-man Wei ",1,-843,-1694,0},[1169]={4330,"Muscle-man Wei ",1,-843,-1694,0},[1170]={4331,"Le San Guan",1,-1029,-1979,0},[1171]={4331,"Le San Guan",1,-1029,-1979,0},[1172]={4331,"Le San Guan",1,-1029,-1979,0},[1173]={4327,"Tomb Stone",1,-912,-1418,0},[1174]={4329,"Wain Tao",1,-1217,-1728,0},[1175]={4332,"Tao Bai Shui",1,-1229,-1879,0},[1176]={4332,"Tao Bai Shui",1,-1229,-1879,0},[1177]={4332,"Tao Bai Shui",1,-1229,-1879,0},[1178]={4328,"Silver Cicada",1,-1027,-1543,0},[1179]={4650,"Reputation Merchant",1,-1036,-1979,1},[1181]={51,"Chase Geezer",1,50,-389,0},[1182]={4446,"Shopman",1,282,-504,0},[1183]={4412,"Villager of White Bear Village",1,307,-530,0},[1184]={4435,"Lee Yingqiong",1,602,-518,0},[1185]={4435,"Lee Yingqiong",1,602,-518,0},[1186]={4435,"Lee Yingqiong",1,602,-518,0},[1187]={4435,"Lee Yingqiong",1,602,-518,0},[1188]={4417,"Old Man",1,627,-335,0},[1189]={4416,"Village Head",1,838,-598,0},[1190]={4416,"Village Head",1,838,-598,0},[1191]={4415,"Rube Rich Man",1,1363,-450,0},[1192]={4418,"Bamboo Hat Tao",1,874,-577,0},[1193]={4418,"Bamboo Hat Tao",1,874,-577,0},[1194]={4418,"Bamboo Hat Tao",1,874,-577,0},[1195]={4418,"Bamboo Hat Tao",1,874,-577,0},[1196]={4421,"Sword Master Linglingzi",1,864,-616,0},[1197]={4421,"Sword Master Linglingzi",1,864,-616,0},[1198]={4421,"Sword Master Linglingzi",1,864,-616,0},[1199]={4414,"Farmer",1,852,-612,0},[1200]={4416,"Village Head",1,838,-598,0},[1201]={4416,"Village Head",1,838,-598,0},[1202]={4416,"Village Head",1,838,-598,0},[1203]={4418,"Bamboo Hat Tao",1,874,-577,0},[1204]={4834,"Madam Golden Whisk",1,1363,-436,0},[1205]={4834,"Madam Golden Whisk",1,1363,-436,0},[1206]={4834,"Madam Golden Whisk",1,1363,-436,0},[1207]={4438,"Grandaunt Lei",1,1365,-444,0},[1208]={4438,"Grandaunt Lei",1,1365,-444,0},[1209]={4436,"Qi Xia-er",1,1364,-440,0},[1210]={4437,"Yin Sushang",1,1367,-432,0},[1211]={4437,"Yin Sushang",1,1367,-432,0},[1212]={4834,"Madam Golden Whisk",1,1363,-436,0},[1213]={4440,"Chase Geezer",1,1369,-446,0},[1214]={4435,"Lee Yingqiong",1,602,-518,0},[1215]={4435,"Lee Yingqiong",1,602,-518,0},[1216]={4435,"Lee Yingqiong",1,602,-518,0},[1217]={4416,"Village Head",1,838,-598,0},[1218]={4416,"Village Head",1,838,-598,0},[1219]={4416,"Village Head",1,838,-598,0},[1220]={4413,"Villager",1,849,-592,0},[1221]={4413,"Villager",1,849,-592,0},[1222]={4413,"Villager",1,849,-592,0},[1223]={4418,"Bamboo Hat Tao",1,874,-577,0},[1224]={4418,"Bamboo Hat Tao",1,874,-577,0},[1225]={4418,"Bamboo Hat Tao",1,874,-577,0},[1226]={4440,"Chase Geezer",1,1369,-446,0},[1227]={4440,"Chase Geezer",1,1369,-446,0},[1228]={4440,"Chase Geezer",1,1369,-446,0},[1229]={4435,"Lee Yingqiong",1,602,-518,0},[1230]={4421,"Sword Master Linglingzi",1,864,-616,0},[1231]={4504,"Qiu Zhixian",8,161,70,0},[1232]={4438,"Grandaunt Lei",1,1365,-444,0},[1233]={4436,"Qi Xia-er",1,1364,-440,0},[1234]={4834,"Madam Golden Whisk",1,1363,-436,0},[1235]={4416,"Village Head",1,838,-598,0},[1236]={4834,"Madam Golden Whisk",1,1363,-436,0},[1237]={4617,"Zhao Xinyuan",1,1545,-355,0},[1238]={4617,"Zhao Xinyuan",1,1545,-355,0},[1239]={4617,"Zhao Xinyuan",1,1545,-355,0},[1240]={4617,"Zhao Xinyuan",1,1545,-355,0},[1244]={4617,"Zhao Xinyuan",1,1545,-355,0},[1245]={4617,"Zhao Xinyuan",1,1545,-355,0},[1246]={4618,"Master Huang",1,1780,-395,0},[1247]={4618,"Master Huang",1,1780,-395,0},[1248]={4618,"Master Huang",1,1780,-395,0},[1249]={4618,"Master Huang",1,1780,-395,0},[1253]={4619,"Bistro",1,2188,-567,0},[1254]={4619,"Bistro",1,2188,-567,0},[1255]={4619,"Bistro",1,2188,-567,0},[1256]={4619,"Bistro",1,2188,-567,0},[1257]={4619,"Bistro",1,2188,-567,0},[1261]={4619,"Bistro",1,2188,-567,0},[1262]={4621,"Young Man of Ling Mansion",1,2217,-466,0},[1263]={4621,"Young Man of Ling Mansion",1,2217,-466,0},[1264]={4621,"Young Man of Ling Mansion",1,2217,-466,0},[1265]={4622,"Sir Ling",1,2223,-439,0},[1269]={4622,"Sir Ling",1,2223,-439,0},[1270]={4623,"Wounded Villager",1,2461,-624,0},[1271]={4624,"Scholar Yu",1,2466,-626,0},[1272]={4624,"Scholar Yu",1,2466,-626,0},[1273]={4624,"Scholar Yu",1,2466,-626,0},[1277]={4624,"Scholar Yu",1,2466,-626,0},[1278]={4625,"Childe Baiqi",1,2601,-542,0},[1279]={4625,"Childe Baiqi",1,2601,-542,0},[1280]={4625,"Childe Baiqi",1,2601,-542,0},[1281]={4625,"Childe Baiqi",1,2601,-542,0},[1282]={4625,"Childe Baiqi",1,2601,-542,0},[1286]={4626,"Auctioneer",1,2744,-407,0},[1287]={4627,"Villager",1,2742,-383,0},[1288]={4627,"Villager",1,2742,-383,0},[1289]={4626,"Auctioneer",1,2744,-407,0},[1290]={4628,"Old Man",1,2714,-353,0},[1294]={4628,"Old Man",1,2714,-353,0},[1295]={4627,"Villager",1,2742,-383,0},[1296]={4629,"Spy in Loo's Village",1,2741,-286,0},[1297]={4629,"Spy in Loo's Village",1,2741,-286,0},[1298]={4629,"Spy in Loo's Village",1,2741,-286,0},[1302]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1303]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1304]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1305]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1306]={4635,"Young Lady Dengping",1,2450,-285,0},[1310]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1311]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1312]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1313]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1316]={4617,"Zhao Xinyuan",1,1545,-355,1},[1317]={4618,"Master Huang",1,1780,-395,1},[1318]={4620,"Tavern Boss",1,2135,-573,1},[1319]={4622,"Sir Ling",1,2223,-439,1},[1320]={4624,"Scholar Yu",1,2466,-626,1},[1321]={4625,"Childe Baiqi",1,2601,-542,1},[1322]={4628,"Old Man",1,2714,-353,1},[1323]={4629,"Spy in Loo's Village",1,2741,-286,1},[1324]={4631,"Wounded Person",1,2564,-335,1},[1325]={4630,"Wife of Muscle-man Wei",1,2566,-313,1},[1326]={388,"Peach Headstream Village officer",1,-399,-892,0},[1327]={388,"Peach Headstream Village officer",1,-399,-892,0},[1328]={388,"Peach Headstream Village officer",1,-399,-892,0},[1329]={388,"Peach Headstream Village officer",1,-399,-892,0},[1330]={4626,"Auctioneer",1,2744,-407,0},[1331]={4627,"Villager",1,2742,-383,0},[1332]={4628,"Old Man",1,2714,-353,0},[1333]={4629,"Spy in Loo's Village",1,2741,-286,0},[1334]={4630,"Wife of Muscle-man Wei",1,2566,-313,0},[1337]={4834,"Madam Golden Whisk",1,1363,-436,0},[1338]={4834,"Madam Golden Whisk",1,1363,-436,1},[1339]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1340]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1341]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1342]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1343]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1344]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1348]={4864,"Loo's Graves Keeper",1,2727,-357,0},[1351]={2701,"Old Servant",56,369,1992,0},[1352]={2703,"Vintner Suo La",56,443,1865,0},[1353]={2703,"Vintner Suo La",56,443,1865,0},[1354]={2707,"Ma Lo's Guardsman",56,503,1904,0},[1355]={2710,"Detective Gan Ye",56,-91,1960,0},[1356]={1178,"Wizard Lu Zhong",56,12,2255,0},[1357]={2720,"Wolf King Li Cu",56,-210,2112,0},[1358]={1178,"Wizard Lu Zhong",56,12,2255,0},[1359]={2710,"Detective Gan Ye",56,-91,1960,0},[1360]={1321,"Pigeon",56,464,1879,0},[1361]={2711,"Forward Ears and Eyes - Jan Bato",56,456,1822,0},[1362]={2708,"Minister Ma Lo",56,396,1962,0},[1363]={2708,"Minister Ma Lo",56,396,1962,0},[1364]={2708,"Minister Ma Lo",56,396,1962,0},[1365]={2396,"Origin Stone",56,371,3014,0},[1367]={2397,"Desert Roarer - Zhao Zhang",56,-157,2927,0},[1369]={1403,"Immortal Purple Cloud",17,-719,698,1},[1370]={1403,"Immortal Purple Cloud",17,-719,698,1},[1371]={4755,"Immortal Lee",1,2733,-343,0},[1372]={5431,"Santa Claus",1,138,542,1},[1373]={5431,"Santa Claus",1,138,542,1},[1374]={5373,"Charm Shop",1,180,515,0},[1376]={4511,"Ascetic Fuhu",1,274,-529,0},[1381]={1819,"Wen Gu",56,-725,2856,0},[1382]={2210,"Sand Drum Stone",56,-603,3201,0},[1383]={1819,"Wen Gu",56,-725,2856,0},[1384]={1819,"Wen Gu",56,-725,2856,0},[1385]={1868,"Yan Weiqi",56,-398,2894,0},[1386]={1868,"Yan Weiqi",56,-398,2894,0},[1387]={1813,"Lan Jia",56,-331,2635,0},[1388]={1868,"Yan Weiqi",56,-398,2894,0},[1389]={2232,"Lan Zo",56,-533,3021,0},[1390]={1867,"Ton Huajia",56,-404,2891,0},[1391]={1810,"Mo Tate",56,-338,2628,0},[1392]={1810,"Mo Tate",56,-338,2628,0},[1393]={1810,"Mo Tate",56,-338,2628,0},[1394]={1810,"Mo Tate",56,-338,2628,0},[1395]={1818,"Bo Lu",56,-602,2777,0},[1396]={1810,"Mo Tate",56,-338,2628,0},[1397]={1938,"Earth Goblin",56,-243,2464,0},[1398]={1938,"Earth Goblin",56,-243,2464,0},[1399]={1870,"Yan Weiyi",56,76,2846,0},[1400]={4938,"Sir Moon Dragon",17,1512,1756,0},[1401]={4938,"Sir Moon Dragon",17,1512,1756,0},[1402]={4962,"Hunter Chief",17,1454,1380,0},[1403]={4937,"Little Girl",16,494,536,0},[1404]={4962,"Hunter Chief",17,1454,1380,0},[1405]={4962,"Hunter Chief",17,1454,1380,0},[1406]={4962,"Hunter Chief",17,1454,1380,0},[1407]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1408]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1409]={4965,"Prying Fellow",17,1454,1393,0},[1410]={4965,"Prying Fellow",17,1454,1393,0},[1411]={4965,"Prying Fellow",17,1454,1393,0},[1412]={4965,"Prying Fellow",17,1454,1393,0},[1413]={4965,"Prying Fellow",17,1454,1393,0},[1414]={4965,"Prying Fellow",17,1454,1393,0},[1415]={5011,"Caught Kid",17,1919,1478,0},[1416]={4965,"Prying Fellow",17,1454,1393,0},[1417]={4963,"Moon Dragon Priest",17,1428,1387,0},[1418]={4965,"Prying Fellow",17,1454,1393,0},[1419]={4965,"Prying Fellow",17,1454,1393,0},[1420]={4965,"Prying Fellow",17,1454,1393,0},[1421]={4966,"Apothecary",17,1437,1384,0},[1422]={4965,"Prying Fellow",17,1454,1393,0},[1423]={4965,"Prying Fellow",17,1454,1393,0},[1424]={4965,"Prying Fellow",17,1454,1393,0},[1425]={4965,"Prying Fellow",17,1454,1393,0},[1426]={4963,"Moon Dragon Priest",17,1428,1387,0},[1427]={4965,"Prying Fellow",17,1454,1393,0},[1428]={5013,"Bulletin Board",17,1459,1370,0},[1429]={5013,"Bulletin Board",17,1459,1370,0},[1430]={5013,"Bulletin Board",17,1459,1370,0},[1431]={5013,"Bulletin Board",17,1459,1370,0},[1432]={5013,"Bulletin Board",17,1459,1370,0},[1433]={5031,"Nameless Warrior",17,1982,1594,0},[1434]={5031,"Nameless Warrior",17,1982,1594,1},[1435]={5031,"Nameless Warrior",17,1982,1594,0},[1436]={5013,"Bulletin Board",17,1459,1370,0},[1437]={5013,"Bulletin Board",17,1459,1370,0},[1438]={5013,"Bulletin Board",17,1459,1370,0},[1439]={5013,"Bulletin Board",17,1459,1370,0},[1440]={5013,"Bulletin Board",17,1459,1370,0},[1446]={5013,"Bulletin Board",17,1459,1370,0},[1447]={4961,"Old Squire",17,1444,1384,0},[1448]={4961,"Old Squire",17,1444,1384,0},[1449]={4961,"Old Squire",17,1444,1384,0},[1450]={4961,"Old Squire",17,1444,1384,0},[1451]={4962,"Hunter Chief",17,1454,1380,0},[1452]={4962,"Hunter Chief",17,1454,1380,0},[1453]={4962,"Hunter Chief",17,1454,1380,0},[1454]={4962,"Hunter Chief",17,1454,1380,0},[1455]={4962,"Hunter Chief",17,1454,1380,0},[1456]={4962,"Hunter Chief",17,1454,1380,0},[1457]={4961,"Old Squire",17,1444,1384,0},[1458]={5026,"Anya",17,1555,1744,0},[1459]={4962,"Hunter Chief",17,1454,1380,0},[1460]={4962,"Hunter Chief",17,1454,1380,0},[1461]={4962,"Hunter Chief",17,1454,1380,0},[1462]={4966,"Apothecary",17,1437,1384,0},[1463]={4966,"Apothecary",17,1437,1384,0},[1464]={4966,"Apothecary",17,1437,1384,0},[1465]={4966,"Apothecary",17,1437,1384,0},[1466]={4966,"Apothecary",17,1437,1384,0},[1467]={4966,"Apothecary",17,1437,1384,0},[1468]={4966,"Apothecary",17,1437,1384,0},[1469]={4966,"Apothecary",17,1437,1384,0},[1470]={4966,"Apothecary",17,1437,1384,0},[1471]={4966,"Apothecary",17,1437,1384,0},[1472]={4966,"Apothecary",17,1437,1384,0},[1473]={4966,"Apothecary",17,1437,1384,0},[1474]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1475]={4966,"Apothecary",17,1437,1384,0},[1476]={4966,"Apothecary",17,1437,1384,0},[1477]={4966,"Apothecary",17,1437,1384,0},[1478]={4966,"Apothecary",17,1437,1384,0},[1479]={4966,"Apothecary",17,1437,1384,0},[1480]={4963,"Moon Dragon Priest",17,1428,1387,0},[1481]={4963,"Moon Dragon Priest",17,1428,1387,0},[1482]={4963,"Moon Dragon Priest",17,1428,1387,0},[1483]={4963,"Moon Dragon Priest",17,1428,1387,0},[1484]={4963,"Moon Dragon Priest",17,1428,1387,0},[1485]={4963,"Moon Dragon Priest",17,1428,1387,0},[1486]={4963,"Moon Dragon Priest",17,1428,1387,0},[1487]={4963,"Moon Dragon Priest",17,1428,1387,0},[1488]={4963,"Moon Dragon Priest",17,1428,1387,0},[1489]={4963,"Moon Dragon Priest",17,1428,1387,0},[1490]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1491]={4963,"Moon Dragon Priest",17,1428,1387,0},[1492]={4963,"Moon Dragon Priest",17,1428,1387,0},[1493]={4963,"Moon Dragon Priest",17,1428,1387,0},[1494]={4963,"Moon Dragon Priest",17,1428,1387,0},[1495]={4963,"Moon Dragon Priest",17,1428,1387,0},[1496]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1497]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1498]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1499]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1500]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1501]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1502]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1503]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1504]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1505]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1506]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1507]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1508]={4964,"Moon Dragon Presbyter",17,1413,1391,0},[1509]={5030,"Master Young",17,1353,1729,0},[1510]={5034,"Craven Villager",17,1449,1375,0},[1511]={5035,"Herborizing Apothecary",17,1435,1382,0},[1512]={4962,"Hunter Chief",17,1454,1380,0},[1513]={5034,"Craven Villager",17,1449,1375,0},[1514]={5030,"Master Young",17,1353,1729,0},[1515]={5018,"Tamer Tao Huang",17,1399,1346,0},[1516]={5014,"White Cloud Master",17,1398,1353,0},[1517]={5014,"White Cloud Master",17,1398,1353,0},[1518]={5015,"Iron Arms Lee",17,1400,1358,0},[1519]={5015,"Iron Arms Lee",17,1400,1358,0},[1520]={5015,"Iron Arms Lee",17,1400,1358,0},[1521]={5018,"Tamer Tao Huang",17,1399,1346,0},[1522]={5017,"Chase Geezer",17,1410,1344,0},[1523]={5017,"Chase Geezer",17,1410,1344,0},[1524]={5015,"Iron Arms Lee",17,1400,1358,0},[1525]={5016,"Master CanXia",17,1405,1344,0},[1526]={5016,"Master CanXia",17,1405,1344,0},[1527]={5017,"Chase Geezer",17,1410,1344,0},[1528]={4965,"Prying Fellow",17,1454,1393,0},[1529]={4965,"Prying Fellow",17,1454,1393,0},[1530]={5018,"Tamer Tao Huang",17,1399,1346,0},[1531]={5017,"Chase Geezer",17,1410,1344,0},[1532]={5015,"Iron Arms Lee",17,1400,1358,0},[1533]={5018,"Tamer Tao Huang",17,1399,1346,0},[1534]={5018,"Tamer Tao Huang",17,1399,1346,0},[1535]={1871,"Mao Yun",56,73,2851,0},[1536]={5120,"Lady Jing",17,1302,791,0},[1537]={5120,"Lady Jing",17,1302,791,0},[1538]={5120,"Lady Jing",17,1302,791,0},[1539]={5120,"Lady Jing",17,1302,791,0},[1540]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1541]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1542]={5018,"Tamer Tao Huang",17,1399,1346,0},[1543]={5017,"Chase Geezer",17,1410,1344,0},[1544]={5130,"Master Yanju",17,1309,796,0},[1545]={5130,"Master Yanju",17,1309,796,0},[1546]={5130,"Master Yanju",17,1309,796,0},[1548]={5130,"Master Yanju",17,1309,796,0},[1549]={5130,"Master Yanju",17,1309,796,0},[1550]={5130,"Master Yanju",17,1309,796,0},[1551]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1552]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1553]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1554]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1555]={5014,"White Cloud Master",17,1398,1353,0},[1556]={5018,"Tamer Tao Huang",17,1399,1346,0},[1557]={5128,"Practicer Tuming",17,1778,1043,0},[1558]={5128,"Practicer Tuming",17,1778,1043,0},[1559]={5128,"Practicer Tuming",17,1778,1043,0},[1560]={5018,"Tamer Tao Huang",17,1399,1346,0},[1561]={5128,"Practicer Tuming",17,1778,1043,0},[1562]={5126,"Sir Lu",17,1782,1045,0},[1563]={5126,"Sir Lu",17,1782,1045,0},[1564]={5126,"Sir Lu",17,1782,1045,0},[1565]={5127,"Assassin Master Jack",17,1773,1042,0},[1566]={5128,"Practicer Tuming",17,1778,1043,0},[1567]={5126,"Sir Lu",17,1782,1045,0},[1568]={5127,"Assassin Master Jack",17,1773,1042,0},[1569]={5126,"Sir Lu",17,1782,1045,0},[1570]={5126,"Sir Lu",17,1782,1045,0},[1571]={5126,"Sir Lu",17,1782,1045,0},[1572]={5134,"Presbyter of Witchcraft Slave",17,1908,986,0},[1573]={5127,"Assassin Master Jack",17,1773,1042,0},[1574]={5128,"Practicer Tuming",17,1778,1043,0},[1575]={5128,"Practicer Tuming",17,1778,1043,0},[1576]={5128,"Practicer Tuming",17,1778,1043,0},[1577]={5127,"Assassin Master Jack",17,1773,1042,0},[1578]={5016,"Master CanXia",17,1405,1344,0},[1579]={5122,"Lady Lily",17,1558,565,0},[1580]={5124,"Monk Prentice",17,1795,609,0},[1581]={5123,"Monk Xuan",17,1558,572,0},[1582]={5124,"Monk Prentice",17,1795,609,0},[1583]={5123,"Monk Xuan",17,1558,572,0},[1584]={5123,"Monk Xuan",17,1558,572,0},[1585]={5015,"Iron Arms Lee",17,1400,1358,0},[1586]={4966,"Apothecary",17,1437,1384,0},[1587]={5123,"Monk Xuan",17,1558,572,0},[1588]={5123,"Monk Xuan",17,1558,572,0},[1589]={5122,"Lady Lily",17,1558,565,0},[1590]={5122,"Lady Lily",17,1558,565,0},[1591]={5125,"Fairy Prentice",17,1899,627,0},[1592]={5122,"Lady Lily",17,1558,565,0},[1593]={5125,"Fairy Prentice",17,1899,627,0},[1594]={5125,"Fairy Prentice",17,1899,627,0},[1595]={5125,"Fairy Prentice",17,1899,627,0},[1596]={5125,"Fairy Prentice",17,1899,627,0},[1597]={5122,"Lady Lily",17,1558,565,0},[1598]={5014,"White Cloud Master",17,1398,1353,0},[1599]={5123,"Monk Xuan",17,1558,572,0},[1600]={5123,"Monk Xuan",17,1558,572,0},[1601]={5129,"Xiao Huo",17,1732,737,0},[1602]={5014,"White Cloud Master",17,1398,1353,0},[1603]={5127,"Assassin Master Jack",17,1773,1042,0},[1604]={5127,"Assassin Master Jack",17,1773,1042,0},[1605]={5127,"Assassin Master Jack",17,1773,1042,0},[1606]={5123,"Monk Xuan",17,1558,572,0},[1607]={5127,"Assassin Master Jack",17,1773,1042,0},[1608]={5127,"Assassin Master Jack",17,1773,1042,0},[1609]={5127,"Assassin Master Jack",17,1773,1042,0},[1610]={5126,"Sir Lu",17,1782,1045,0},[1611]={5126,"Sir Lu",17,1782,1045,0},[1612]={5126,"Sir Lu",17,1782,1045,0},[1613]={5126,"Sir Lu",17,1782,1045,0},[1614]={5017,"Chase Geezer",17,1410,1344,0},[1615]={5015,"Iron Arms Lee",17,1400,1358,0},[1616]={5126,"Sir Lu",17,1782,1045,0},[1617]={5126,"Sir Lu",17,1782,1045,0},[1618]={5127,"Assassin Master Jack",17,1773,1042,0},[1619]={5135,"Monster Enthusiast",17,1428,1331,0},[1620]={5135,"Monster Enthusiast",17,1428,1331,0},[1621]={5135,"Monster Enthusiast",17,1428,1331,0},[1622]={5135,"Monster Enthusiast",17,1428,1331,0},[1623]={5135,"Monster Enthusiast",17,1428,1331,0},[1624]={5135,"Monster Enthusiast",17,1428,1331,0},[1625]={5135,"Monster Enthusiast",17,1428,1331,0},[1626]={5135,"Monster Enthusiast",17,1428,1331,0},[1627]={5135,"Monster Enthusiast",17,1428,1331,0},[1628]={5135,"Monster Enthusiast",17,1428,1331,0},[1629]={5135,"Monster Enthusiast",17,1428,1331,0},[1630]={5135,"Monster Enthusiast",17,1428,1331,0},[1631]={5135,"Monster Enthusiast",17,1428,1331,0},[1632]={5135,"Monster Enthusiast",17,1428,1331,0},[1633]={5135,"Monster Enthusiast",17,1428,1331,0},[1634]={5135,"Monster Enthusiast",17,1428,1331,0},[1635]={5135,"Monster Enthusiast",17,1428,1331,0},[1636]={5135,"Monster Enthusiast",17,1428,1331,0},[1637]={5135,"Monster Enthusiast",17,1428,1331,0},[1638]={5014,"White Cloud Master",17,1398,1353,0},[1639]={5017,"Chase Geezer",17,1410,1344,0},[1640]={5015,"Iron Arms Lee",17,1400,1358,0},[1641]={5016,"Master CanXia",17,1405,1344,0},[1642]={5018,"Tamer Tao Huang",17,1399,1346,0},[1643]={5126,"Sir Lu",17,1782,1045,0},[1644]={5122,"Lady Lily",17,1558,565,0},[1645]={5124,"Monk Prentice",17,1795,609,0},[1646]={5017,"Chase Geezer",17,1410,1344,0},[1647]={5015,"Iron Arms Lee",17,1400,1358,0},[1648]={5014,"White Cloud Master",17,1398,1353,0},[1649]={5017,"Chase Geezer",17,1410,1344,0},[1650]={5121,"Taoist Flying Rainbow",17,1317,791,0},[1651]={5130,"Master Yanju",17,1309,796,0},[1652]={5128,"Practicer Tuming",17,1778,1043,0},[1653]={5127,"Assassin Master Jack",17,1773,1042,0},[1654]={5135,"Monster Enthusiast",17,1428,1331,0},[1655]={5018,"Tamer Tao Huang",17,1399,1346,0},[1656]={5120,"Lady Jing",17,1302,791,0},[1657]={5016,"Master CanXia",17,1405,1344,0},[1658]={5017,"Chase Geezer",17,1410,1344,0},[1659]={5018,"Tamer Tao Huang",17,1399,1346,0},[1660]={5014,"White Cloud Master",17,1398,1353,0},[1661]={5015,"Iron Arms Lee",17,1400,1358,0},[1675]={40,"Wounded Panda",1,332,157,0},[1676]={41,"White Cloud Master",1,397,185,0},[1677]={41,"White Cloud Master",1,397,185,0},[1678]={4755,"Immortal Lee",1,2733,-343,0},[1679]={4755,"Immortal Lee",1,2733,-343,0},[1680]={4755,"Immortal Lee",1,2733,-343,0},[1681]={4755,"Immortal Lee",1,2733,-343,0},[1682]={41,"White Cloud Master",1,397,185,0},[1700]={5501,"Lady Zexan",1,-740,-488,0},[1701]={5502,"Elder Dong",1,-676,-455,0},[1702]={5502,"Elder Dong",1,-676,-455,0},[1703]={5502,"Elder Dong",1,-676,-455,0},[1704]={5501,"Lady Zexan",1,-740,-488,0},[1706]={5503,"Wizard Liyu",1,-762,-434,0},[1707]={5501,"Lady Zexan",1,-740,-488,0},[1708]={5500,"Hunter Qiu",1,-931,-210,0},[1709]={5500,"Hunter Qiu",1,-931,-210,0},[1710]={5501,"Lady Zexan",1,-740,-488,0},[1711]={5503,"Wizard Liyu",1,-762,-434,0},[1712]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1713]={5500,"Hunter Qiu",1,-931,-210,0},[1714]={5500,"Hunter Qiu",1,-931,-210,0},[1715]={5500,"Hunter Qiu",1,-931,-210,0},[1716]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1717]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1718]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1720]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1721]={5506,"Bonnie",1,-703,-465,0},[1722]={5506,"Bonnie",1,-703,-465,0},[1723]={5515,"Orchard Farmer",1,-665,-431,0},[1724]={5516,"Orchard Woman",1,-660,-431,0},[1725]={5517,"Granary Guard",1,-664,-350,0},[1726]={5505,"Villager Lisan",1,-918,-433,0},[1727]={5505,"Villager Lisan",1,-918,-433,0},[1728]={5505,"Villager Lisan",1,-918,-433,0},[1729]={5512,"Fat Chef",1,-681,-487,0},[1730]={5512,"Fat Chef",1,-681,-487,0},[1731]={5505,"Villager Lisan",1,-918,-433,0},[1732]={5511,"Rich Elder",1,-711,-485,0},[1733]={5513,"Lantern Shopkeeper",1,-750,-470,0},[1735]={394,"Apothecary",1,-263,-481,0},[1736]={5503,"Wizard Liyu",1,-762,-434,0},[1737]={5502,"Elder Dong",1,-676,-455,0},[1738]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1739]={5542,"Soul of Wizard Liyu",1,-909,-110,0},[1741]={1867,"Ton Huajia",56,-404,2891,0},[1742]={2408,"Yao Youyou",56,141,2790,0},[1743]={2408,"Yao Youyou",56,141,2790,0},[1744]={2408,"Yao Youyou",56,141,2790,0},[1745]={2570,"[Real Body] Snow Dot Beast",56,132,2748,0},[1746]={2408,"Yao Youyou",56,141,2790,0},[1747]={2328,"Sen Yi",56,-543,3058,0},[1748]={2233,"Mu Jin",56,-501,2985,0},[1749]={1854,"Sharp Wood",56,-240,3255,0},[1783]={1007,"Mutual Quest Woman",1,-358,-288,0},[1784]={1007,"Mutual Quest Woman",1,-358,-288,0},[1785]={1007,"Mutual Quest Woman",1,-358,-288,0},[1786]={1007,"Mutual Quest Woman",1,-358,-288,0},[1787]={1007,"Mutual Quest Woman",1,-358,-288,0},[1788]={1007,"Mutual Quest Woman",1,-358,-288,0},[1789]={1007,"Mutual Quest Woman",1,-358,-288,0},[1793]={1007,"Mutual Quest Woman",1,-358,-288,0},[1794]={1007,"Mutual Quest Woman",1,-358,-288,0},[1795]={1007,"Mutual Quest Woman",1,-358,-288,0},[1799]={1854,"Sharp Wood",56,-240,3255,0},[1800]={5606,"Shiqi",1,-1180,-72,0},[1801]={5600,"Tanci",1,-1163,-23,0},[1802]={5607,"Quiac",1,-1209,-39,0},[1803]={5601,"Fooson",1,-1328,-77,0},[1804]={5600,"Tanci",1,-1163,-23,0},[1805]={5607,"Quiac",1,-1209,-39,0},[1806]={5606,"Shiqi",1,-1180,-72,0},[1807]={5602,"Stonemason Duan",1,-1186,-153,0},[1808]={5602,"Stonemason Duan",1,-1186,-153,0},[1809]={5602,"Stonemason Duan",1,-1186,-153,0},[1810]={5610,"Redcloud",1,-1128,-169,0},[1811]={5607,"Quiac",1,-1209,-39,0},[1812]={5607,"Quiac",1,-1209,-39,0},[1813]={5600,"Tanci",1,-1163,-23,0},[1814]={5603,"Wind Jizon",1,-1457,-22,0},[1815]={5604,"Master Wooyin",1,-1431,11,0},[1816]={5603,"Wind Jizon",1,-1457,-22,0},[1817]={5608,"Sir Black Dragon",1,-1327,46,0},[1818]={5608,"Sir Black Dragon",1,-1327,46,0},[1819]={5635,"Yuha",1,-1523,227,0},[1820]={5605,"Soc",1,-1528,222,0},[1821]={5603,"Wind Jizon",1,-1457,-22,0},[1822]={5604,"Master Wooyin",1,-1431,11,0},[1823]={5604,"Master Wooyin",1,-1431,11,0},[1824]={5604,"Master Wooyin",1,-1431,11,0},[1825]={5604,"Master Wooyin",1,-1431,11,0},[1826]={5603,"Wind Jizon",1,-1457,-22,0},[1827]={5608,"Sir Black Dragon",1,-1327,46,0},[1828]={5608,"Sir Black Dragon",1,-1327,46,0},[1829]={5608,"Sir Black Dragon",1,-1327,46,0},[1830]={5608,"Sir Black Dragon",1,-1327,46,0},[1831]={5608,"Sir Black Dragon",1,-1327,46,0},[1832]={5608,"Sir Black Dragon",1,-1327,46,0},[1833]={5608,"Sir Black Dragon",1,-1327,46,0},[1834]={5651,"Odd Fragment",1,-1768,214,0},[1835]={5651,"Odd Fragment",1,-1768,214,0},[1836]={5503,"Wizard Liyu",1,-762,-434,0},[1837]={5601,"Fooson",1,-1328,-77,0},[1838]={5601,"Fooson",1,-1328,-77,0},[1839]={5600,"Tanci",1,-1163,-23,0},[1840]={5600,"Tanci",1,-1163,-23,0},[1841]={5503,"Wizard Liyu",1,-762,-434,0},[1842]={5503,"Wizard Liyu",1,-762,-434,0},[1843]={5608,"Sir Black Dragon",1,-1327,46,0},[1844]={5600,"Tanci",1,-1163,-23,0},[1846]={5600,"Tanci",1,-1163,-23,0},[1847]={5607,"Quiac",1,-1209,-39,0},[1848]={5606,"Shiqi",1,-1180,-72,0},[1849]={5601,"Fooson",1,-1328,-77,0},[1850]={5608,"Sir Black Dragon",1,-1327,46,0},[1851]={5608,"Sir Black Dragon",1,-1327,46,0},[1852]={5608,"Sir Black Dragon",1,-1327,46,0},[1853]={5503,"Wizard Liyu",1,-762,-434,0},[1860]={1854,"Sharp Wood",56,-240,3255,0},[1861]={2328,"Sen Yi",56,-543,3058,0},[1862]={2328,"Sen Yi",56,-543,3058,0},[1863]={2328,"Sen Yi",56,-543,3058,0},[1864]={1874,"Mo Xiyu",56,-561,3013,0},[1865]={2426,"Li Tribe Refugee - Hua Shasha",56,-265,2375,0},[1866]={2420,"Shadow Bernal",56,-493,2479,0},[1867]={2420,"Shadow Bernal",56,-493,2479,0},[1868]={2420,"Shadow Bernal",56,-493,2479,0},[1869]={2420,"Shadow Bernal",56,-493,2479,0},[1870]={2422,"Melvyn",56,-191,2693,0},[1871]={2422,"Melvyn",56,-191,2693,0},[1872]={2422,"Melvyn",56,-191,2693,0},[1873]={2422,"Melvyn",56,-191,2693,0},[1874]={2422,"Melvyn",56,-191,2693,0},[1875]={2475,"Wonder Immortal - Qi Suming",56,-515,2863,0},[1876]={2475,"Wonder Immortal - Qi Suming",56,-515,2863,0},[1877]={2477,"Condescending Immortal - Duo Win",56,-247,2962,0},[1878]={2477,"Condescending Immortal - Duo Win",56,-247,2962,0},[1879]={2477,"Condescending Immortal - Duo Win",56,-247,2962,0},[1888]={2503,"Second Elder Brother - Magic Mecha",56,-607,3095,0},[1889]={2503,"Second Elder Brother - Magic Mecha",56,-607,3095,0},[1890]={2504,"Eldest Brother - Machine Man",56,-599,3090,0},[1899]={2706,"Billboard",56,506,1909,0},[1920]={1871,"Mao Yun",56,73,2851,0},[1921]={2744,"Manager - Ren Congcan",56,428,1817,0},[1922]={2532,"Steward of Branch South - Du Wequ",56,151,2202,0},[1927]={2744,"Manager - Ren Congcan",56,428,1817,0},[1928]={2534,"Elephant Team Manager - San Luo",56,-537,3178,0},[1969]={732,"Meteor Child",1,253,-535,0},[1970]={732,"Meteor Child",1,253,-535,0},[1971]={732,"Meteor Child",1,253,-535,0},[1972]={732,"Meteor Child",1,253,-535,0},[1973]={732,"Meteor Child",1,253,-535,0},[1974]={732,"Meteor Child",1,253,-535,0},[1975]={732,"Meteor Child",1,253,-535,0},[1976]={732,"Meteor Child",1,253,-535,0},[1977]={732,"Meteor Child",1,253,-535,0},[1978]={732,"Meteor Child",1,253,-535,0},[1979]={732,"Meteor Child",1,253,-535,0},[1980]={732,"Meteor Child",1,253,-535,0},[1981]={732,"Meteor Child",1,253,-535,0},[1982]={732,"Meteor Child",1,253,-535,0},[1983]={732,"Meteor Child",1,253,-535,0},[1984]={732,"Meteor Child",1,253,-535,0},[1985]={732,"Meteor Child",1,253,-535,0},[1986]={732,"Meteor Child",1,253,-535,0},[1987]={11095,"Yu Ding",32,630,616,0},[1988]={11144,"Transporter of Xuanyuan Village",31,1218,427,0},[1989]={9416,"古辰",35,122,-82,0},[1990]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[1991]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[1992]={389,"Red Flower Grandma Split Body",1,-343,-900,0},[1993]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[1994]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[1995]={323,"Chamber of Commerce Boss",1,-857,-1004,0},[1996]={9416,"古辰",35,122,-82,0},[1997]={9416,"古辰",35,122,-82,0},[2200]={6497,"YouTan Master",17,1404,1399,0},[2201]={6200,"ZiLing",17,647,1264,0},[2203]={6201,"YiZhou",17,563,1430,0},[2204]={6201,"YiZhou",17,563,1430,0},[2205]={6201,"YiZhou",17,563,1430,0},[2206]={6201,"YiZhou",17,563,1430,0},[2207]={6202,"YiChen",17,635,1384,0},[2208]={6201,"YiZhou",17,563,1430,0},[2210]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2211]={6201,"YiZhou",17,563,1430,0},[2212]={6206,"Yuwan (Chef)",17,607,1249,0},[2213]={6497,"YouTan Master",17,1404,1399,0},[2214]={6206,"Yuwan (Chef)",17,607,1249,0},[2215]={6206,"Yuwan (Chef)",17,607,1249,0},[2216]={6206,"Yuwan (Chef)",17,607,1249,0},[2217]={6208,"Axing (Liangfang's Son)",17,339,1053,0},[2218]={6208,"Axing (Liangfang's Son)",17,339,1053,0},[2219]={6205,"LiangFang (Village Head)",17,614,1260,0},[2220]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2221]={6206,"Yuwan (Chef)",17,607,1249,0},[2222]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2224]={6210,"Miserable Captain",17,640,1233,0},[2225]={6210,"Miserable Captain",17,640,1233,0},[2226]={6206,"Yuwan (Chef)",17,607,1249,0},[2227]={6206,"Yuwan (Chef)",17,607,1249,0},[2228]={6204,"LiangWen",17,632,1261,0},[2229]={6210,"Miserable Captain",17,640,1233,0},[2230]={6210,"Miserable Captain",17,640,1233,0},[2231]={6201,"YiZhou",17,563,1430,0},[2232]={6201,"YiZhou",17,563,1430,0},[2233]={6201,"YiZhou",17,563,1430,0},[2234]={6209,"Abao",17,657,1244,0},[2235]={6200,"ZiLing",17,647,1264,0},[2236]={6209,"Abao",17,657,1244,0},[2237]={6230,"LuCai",17,422,926,0},[2238]={6477,"Bulletin",17,596,1198,0},[2239]={6231,"Gold Beard Slave",17,328,996,0},[2240]={6232,"Elder of Wind",17,372,974,0},[2241]={6232,"Elder of Wind",17,372,974,0},[2242]={6231,"Gold Beard Slave",17,328,996,0},[2243]={6231,"Gold Beard Slave",17,328,996,0},[2244]={6233,"Elder of Sun",17,340,997,0},[2245]={6230,"LuCai",17,422,926,0},[2246]={6234,"Elder of Moon",17,351,996,0},[2247]={6234,"Elder of Moon",17,351,996,0},[2248]={6230,"LuCai",17,422,926,0},[2249]={6233,"Elder of Sun",17,340,997,0},[2250]={6231,"Gold Beard Slave",17,328,996,0},[2251]={6231,"Gold Beard Slave",17,328,996,0},[2252]={6235,"YaoHa",17,597,606,0},[2253]={6235,"YaoHa",17,597,606,0},[2254]={6237,"HuaShan Apprentice Jay",17,639,434,0},[2255]={6236,"YiZhen",17,596,584,0},[2256]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2257]={6237,"HuaShan Apprentice Jay",17,639,434,0},[2258]={6238,"HuaShan Apprentice Yee",17,556,424,0},[2259]={6238,"HuaShan Apprentice Yee",17,556,424,0},[2260]={6236,"YiZhen",17,596,584,0},[2261]={6236,"YiZhen",17,596,584,0},[2262]={6239,"ZhenGen",17,797,411,0},[2263]={6240,"ZhenDui",17,802,413,0},[2264]={6239,"ZhenGen",17,797,411,0},[2265]={6239,"ZhenGen",17,797,411,0},[2266]={6241,"Lake Girl",17,741,330,0},[2267]={6241,"Lake Girl",17,741,330,0},[2268]={6240,"ZhenDui",17,802,413,0},[2269]={6231,"Gold Beard Slave",17,328,996,0},[2270]={6231,"Gold Beard Slave",17,328,996,0},[2271]={6240,"ZhenDui",17,802,413,0},[2272]={6239,"ZhenGen",17,797,411,0},[2273]={6242,"Yiding",17,467,388,0},[2274]={6243,"Shuzhan",17,469,384,0},[2275]={6243,"Shuzhan",17,469,384,0},[2276]={6242,"Yiding",17,467,388,0},[2277]={6242,"Yiding",17,467,388,0},[2279]={6244,"Wangxian",17,282,395,0},[2280]={6244,"Wangxian",17,282,395,0},[2281]={6244,"Wangxian",17,282,395,0},[2282]={6242,"Yiding",17,467,388,0},[2283]={6242,"Yiding",17,467,388,0},[2285]={6247,"Liuyang",17,447,399,0},[2286]={6234,"Elder of Moon",17,351,996,0},[2287]={6285,"LangSheng",17,908,760,0},[2288]={6285,"LangSheng",17,908,760,0},[2289]={6234,"Elder of Moon",17,351,996,0},[2290]={6285,"LangSheng",17,908,760,0},[2291]={6285,"LangSheng",17,908,760,0},[2292]={6285,"LangSheng",17,908,760,0},[2293]={6286,"TianChi Master",17,998,807,0},[2294]={6286,"TianChi Master",17,998,807,0},[2295]={6286,"TianChi Master",17,998,807,0},[2296]={6286,"TianChi Master",17,998,807,0},[2297]={6205,"LiangFang (Village Head)",17,614,1260,0},[2298]={6287,"YongJiang",17,899,768,0},[2299]={6288,"LinHan",17,895,769,0},[2300]={6288,"LinHan",17,895,769,0},[2301]={6287,"YongJiang",17,899,768,0},[2302]={6288,"LinHan",17,895,769,0},[2303]={6288,"LinHan",17,895,769,0},[2305]={6287,"YongJiang",17,899,768,0},[2306]={6230,"LuCai",17,422,926,0},[2307]={6201,"YiZhou",17,563,1430,0},[2308]={6307,"Mermaid Runner",17,815,554,0},[2309]={6242,"Yiding",17,467,388,0},[2310]={6317,"ShenTuHong",17,-156,1017,0},[2311]={6317,"ShenTuHong",17,-156,1017,0},[2312]={6286,"TianChi Master",17,998,807,0},[2313]={6286,"TianChi Master",17,998,807,0},[2314]={6317,"ShenTuHong",17,-156,1017,0},[2315]={6509,"QinYueXuan",17,-230,877,0},[2316]={6318,"Stone Master",17,-224,881,0},[2317]={6318,"Stone Master",17,-224,881,0},[2318]={6322,"ErFeng",17,148,885,0},[2319]={6322,"ErFeng",17,148,885,0},[2320]={6323,"Thunder Centaur",17,159,1193,0},[2321]={6323,"Thunder Centaur",17,159,1193,0},[2322]={6323,"Thunder Centaur",17,159,1193,0},[2323]={6322,"ErFeng",17,148,885,0},[2324]={6317,"ShenTuHong",17,-156,1017,0},[2325]={6319,"Smile Monk",17,-165,1018,0},[2326]={6319,"Smile Monk",17,-165,1018,0},[2327]={6320,"KanLi Swords",17,-100,1095,0},[2328]={6321,"XuYuanTong Body",17,-192,1237,0},[2329]={6319,"Smile Monk",17,-165,1018,0},[2330]={6319,"Smile Monk",17,-165,1018,0},[2331]={6319,"Smile Monk",17,-165,1018,0},[2332]={6319,"Smile Monk",17,-165,1018,0},[2333]={6322,"ErFeng",17,148,885,0},[2334]={6322,"ErFeng",17,148,885,0},[2335]={6231,"Gold Beard Slave",17,328,996,0},[2336]={6324,"LeiQuE",17,-49,1252,0},[2337]={6324,"LeiQuE",17,-49,1252,0},[2338]={6509,"QinYueXuan",17,-230,877,0},[2339]={6324,"LeiQuE",17,-49,1252,0},[2340]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2341]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2342]={6324,"LeiQuE",17,-49,1252,0},[2343]={6325,"DuTianXuan",17,-81,1315,0},[2344]={6325,"DuTianXuan",17,-81,1315,0},[2345]={6325,"DuTianXuan",17,-81,1315,0},[2346]={6325,"DuTianXuan",17,-81,1315,0},[2348]={6325,"DuTianXuan",17,-81,1315,0},[2349]={6325,"DuTianXuan",17,-81,1315,0},[2350]={6429,"Sad Mermaid Lady",17,305,961,0},[2351]={6318,"Stone Master",17,-224,881,0},[2352]={6351,"YanWang",17,-373,821,0},[2353]={6351,"YanWang",17,-373,821,0},[2354]={6351,"YanWang",17,-373,821,0},[2355]={6351,"YanWang",17,-373,821,0},[2356]={6351,"YanWang",17,-373,821,0},[2357]={6352,"ZhuGe",17,-603,1065,0},[2358]={6352,"ZhuGe",17,-603,1065,0},[2359]={6353,"LianHongYao",17,-584,1060,0},[2360]={6353,"LianHongYao",17,-584,1060,0},[2361]={6353,"LianHongYao",17,-584,1060,0},[2362]={6353,"LianHongYao",17,-584,1060,0},[2363]={6353,"LianHongYao",17,-584,1060,0},[2364]={6353,"LianHongYao",17,-584,1060,0},[2365]={6353,"LianHongYao",17,-584,1060,0},[2366]={6352,"ZhuGe",17,-603,1065,0},[2367]={6352,"ZhuGe",17,-603,1065,0},[2368]={6365,"HanJing's Chest",17,-601,876,0},[2369]={6352,"ZhuGe",17,-603,1065,0},[2370]={6352,"ZhuGe",17,-603,1065,0},[2371]={6354,"ShiSheng",17,-932,1247,0},[2372]={5017,"Chase Geezer",17,1410,1344,0},[2373]={6354,"ShiSheng",17,-932,1247,0},[2374]={6497,"YouTan Master",17,1404,1399,0},[2375]={6409,"Yudelong",17,1169,1452,0},[2376]={6355,"JinPing",17,-685,937,0},[2377]={6356,"YuMan",17,-727,676,0},[2378]={6356,"YuMan",17,-727,676,0},[2380]={6356,"YuMan",17,-727,676,0},[2381]={6388,"JiDeng",17,-926,1251,0},[2382]={6388,"JiDeng",17,-926,1251,0},[2383]={6388,"JiDeng",17,-926,1251,0},[2385]={6358,"YangLi",17,-726,681,0},[2386]={6358,"YangLi",17,-726,681,0},[2387]={6358,"YangLi",17,-726,681,0},[2388]={6358,"YangLi",17,-726,681,0},[2389]={6357,"HuiZhu",17,-742,686,0},[2390]={6357,"HuiZhu",17,-742,686,0},[2391]={6357,"HuiZhu",17,-742,686,0},[2392]={6357,"HuiZhu",17,-742,686,0},[2393]={6359,"LinMingShu",17,-737,689,0},[2394]={6477,"Bulletin",17,596,1198,0},[2395]={6477,"Bulletin",17,596,1198,0},[2396]={6477,"Bulletin",17,596,1198,0},[2397]={6354,"ShiSheng",17,-932,1247,0},[2398]={6359,"LinMingShu",17,-737,689,0},[2399]={6355,"JinPing",17,-685,937,0},[2400]={6477,"Bulletin",17,596,1198,0},[2401]={6242,"Yiding",17,467,388,0},[2402]={6317,"ShenTuHong",17,-156,1017,0},[2403]={6408,"Wanzhen",17,1175,1430,0},[2404]={6410,"Lianglaosi",17,1210,1455,0},[2405]={6200,"ZiLing",17,647,1264,0},[2406]={6408,"Wanzhen",17,1175,1430,0},[2408]={6411,"Chentaizhen",17,1098,1464,0},[2409]={6440,"Mermaid Guard",17,300,963,0},[2410]={6442,"WuQiHe",17,283,984,0},[2411]={6286,"TianChi Master",17,998,807,0},[2413]={6207,"Yumin (Alung's Wife)",17,348,1221,0},[2414]={6205,"LiangFang (Village Head)",17,614,1260,0},[2415]={6205,"LiangFang (Village Head)",17,614,1260,0},[2416]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2417]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2418]={6203,"Auntie Yang (Yizhou's Wife)",17,645,1242,0},[2419]={6463,"Coconut Island Apprentice LuQing",17,915,789,0},[2420]={6288,"LinHan",17,895,769,0},[2421]={6477,"Bulletin",17,596,1198,0},[2422]={6246,"Fangchen",17,450,398,0},[2423]={6246,"Fangchen",17,450,398,0},[2424]={6247,"Liuyang",17,447,399,0},[2425]={6463,"Coconut Island Apprentice LuQing",17,915,789,0},[2426]={6477,"Bulletin",17,596,1198,0},[2427]={6481,"Stone Smith Zhen",17,971,435,0},[2428]={6239,"ZhenGen",17,797,411,0},[2429]={6481,"Stone Smith Zhen",17,971,435,0},[2430]={6240,"ZhenDui",17,802,413,0},[2431]={6240,"ZhenDui",17,802,413,0},[2432]={6319,"Smile Monk",17,-165,1018,0},[2433]={6210,"Miserable Captain",17,640,1233,0},[2434]={6210,"Miserable Captain",17,640,1233,0},[2435]={6484,"Wanderer",17,580,1165,0},[2436]={6484,"Wanderer",17,580,1165,0},[2437]={6484,"Wanderer",17,580,1165,0},[2438]={6484,"Wanderer",17,580,1165,0},[2439]={6484,"Wanderer",17,580,1165,0},[2440]={6201,"YiZhou",17,563,1430,0},[2441]={5014,"White Cloud Master",17,1398,1353,0},[2442]={5014,"White Cloud Master",17,1398,1353,0},[2443]={5014,"White Cloud Master",17,1398,1353,0},[2444]={6477,"Bulletin",17,596,1198,0},[2445]={6388,"JiDeng",17,-926,1251,0},[2446]={6388,"JiDeng",17,-926,1251,0},[2447]={6388,"JiDeng",17,-926,1251,0},[2448]={6388,"JiDeng",17,-926,1251,0},[2449]={6388,"JiDeng",17,-926,1251,0},[2450]={6319,"Smile Monk",17,-165,1018,0},[2451]={6509,"QinYueXuan",17,-230,877,0},[2452]={6509,"QinYueXuan",17,-230,877,0},[2528]={4755,"Immortal Lee",1,2733,-343,1},[2529]={7552,"Phoenix City Envoy",25,548,-1104,0},[2531]={7552,"Phoenix City Envoy",25,548,-1104,0},[2533]={620,"Arcane Warrior",1,267,-548,0},[2536]={8408,"Flower Faerie",17,1413,1325,1},[2537]={8408,"Flower Faerie",17,1413,1325,1},[2539]={6046,"Gem Inlay Admin",1,2753,-390,0},[2542]={620,"Arcane Warrior",1,267,-548,0},[2543]={620,"Arcane Warrior",1,267,-548,0},[2544]={620,"Arcane Warrior",1,267,-548,0},[2568]={8408,"Flower Faerie",17,1413,1325,0},[2569]={8408,"Flower Faerie",17,1413,1325,0},[2571]={8408,"Flower Faerie",17,1413,1325,1},[2598]={7323,"Immortal Yellow Dragon",34,-99,649,0},[2599]={7323,"Immortal Yellow Dragon",34,-99,649,0},[2600]={7314,"Courage Herald",17,1398,1379,0},[2601]={7314,"Courage Herald",17,1398,1379,0},[2602]={7314,"Courage Herald",17,1398,1379,0},[2603]={7315,"Courage Merchant",1,229,-517,1},[2604]={7315,"Courage Merchant",1,229,-517,1},[2605]={7315,"Courage Merchant",1,229,-517,1},[2606]={7315,"Courage Merchant",1,229,-517,1},[2607]={7315,"Courage Merchant",1,229,-517,1},[2608]={7315,"Courage Merchant",1,229,-517,1},[2609]={7315,"Courage Merchant",1,229,-517,1},[2610]={7315,"Courage Merchant",1,229,-517,1},[2611]={7314,"Courage Herald",17,1398,1379,1},[2612]={7314,"Courage Herald",17,1398,1379,1},[2613]={7323,"Immortal Yellow Dragon",34,-99,649,0},[2614]={7323,"Immortal Yellow Dragon",34,-99,649,0},[2615]={1007,"Mutual Quest Woman",1,-358,-288,0},[2616]={1007,"Mutual Quest Woman",1,-358,-288,0},[2617]={7323,"Immortal Yellow Dragon",34,-99,649,0},[2618]={5373,"Charm Shop",1,180,515,0},[2660]={8456,"Jiang Hai",17,1432,1384,0},[2661]={8456,"Jiang Hai",17,1432,1384,0},[2662]={8456,"Jiang Hai",17,1432,1384,0},[2663]={8456,"Jiang Hai",17,1432,1384,0},[2664]={8456,"Jiang Hai",17,1432,1384,0},[2665]={8456,"Jiang Hai",17,1432,1384,0},[2666]={8456,"Jiang Hai",17,1432,1384,0},[2667]={8456,"Jiang Hai",17,1432,1384,0},[2668]={8456,"Jiang Hai",17,1432,1384,0},[2669]={8456,"Jiang Hai",17,1432,1384,0},[2670]={8456,"Jiang Hai",17,1432,1384,0},[2671]={8456,"Jiang Hai",17,1432,1384,0},[2672]={8456,"Jiang Hai",17,1432,1384,0},[2673]={8456,"Jiang Hai",17,1432,1384,0},[2674]={8456,"Jiang Hai",17,1432,1384,0},[2675]={8456,"Jiang Hai",17,1432,1384,0},[2676]={8456,"Jiang Hai",17,1432,1384,0},[2677]={325,"Blacksmith",1,-1145,-949,0},[2678]={325,"Blacksmith",1,-1145,-949,0},[2679]={8456,"Jiang Hai",17,1432,1384,0},[2680]={8456,"Jiang Hai",17,1432,1384,0},[2681]={8456,"Jiang Hai",17,1432,1384,0},[2682]={8456,"Jiang Hai",17,1432,1384,0},[2683]={8456,"Jiang Hai",17,1432,1384,0},[2684]={8456,"Jiang Hai",17,1432,1384,0},[2685]={8456,"Jiang Hai",17,1432,1384,0},[2686]={8456,"Jiang Hai",17,1432,1384,0},[2687]={8456,"Jiang Hai",17,1432,1384,0},[2688]={8456,"Jiang Hai",17,1432,1384,0},[2689]={8456,"Jiang Hai",17,1432,1384,0},[2690]={8456,"Jiang Hai",17,1432,1384,0},[2691]={325,"Blacksmith",1,-1145,-949,0},[2692]={325,"Blacksmith",1,-1145,-949,0},[2693]={4755,"Immortal Lee",1,2733,-343,0},[2694]={4755,"Immortal Lee",1,2733,-343,0},[2695]={8456,"Jiang Hai",17,1432,1384,0},[2696]={8456,"Jiang Hai",17,1432,1384,0},[2697]={8456,"Jiang Hai",17,1432,1384,0},[2698]={8456,"Jiang Hai",17,1432,1384,0},[2699]={8456,"Jiang Hai",17,1432,1384,0},[2740]={5493,"Mount Admin",1,239,-522,1},[2741]={526,"Lamp Tao",56,-276,2203,1},[2742]={526,"Lamp Tao",56,-276,2203,1},[2743]={526,"Lamp Tao",56,-276,2203,1},[2744]={526,"Lamp Tao",56,-276,2203,1},[2745]={526,"Lamp Tao",56,-276,2203,1},[2746]={526,"Lamp Tao",56,-276,2203,1},[2748]={4511,"Ascetic Fuhu",1,274,-529,0},[2749]={278,"Elite Axe Monk Soldier ",1,-344,-285,0},[2757]={9848,"",56,-281,2214,0},[2758]={9848,"",56,-281,2214,0},[2790]={541,"Mystic Believer",17,1357,1435,0},[2791]={541,"Mystic Believer",17,1357,1435,0},[2792]={541,"Mystic Believer",17,1357,1435,0},[2793]={542,"Wonder Child",17,1412,1328,0},[2794]={542,"Wonder Child",17,1412,1328,0},[2795]={542,"Wonder Child",17,1412,1328,0},[2796]={542,"Wonder Child",17,1412,1328,0},[2797]={542,"Wonder Child",17,1412,1328,0},[2798]={542,"Wonder Child",17,1412,1328,0},[2799]={542,"Wonder Child",17,1412,1328,0},[2800]={542,"Wonder Child",17,1412,1328,0},[2801]={542,"Wonder Child",17,1412,1328,0},[2802]={542,"Wonder Child",17,1412,1328,0},[2809]={7315,"Courage Merchant",1,229,-517,1},[2810]={4967,"Blacksmith",17,1387,1411,1},[2811]={4967,"Blacksmith",17,1387,1411,1},[2813]={7315,"Courage Merchant",1,229,-517,1},[2814]={4967,"Blacksmith",17,1387,1411,0},[2924]={42,"Master Jade",1,469,-407,0},[2943]={4755,"Immortal Lee",1,2733,-343,0},[2944]={8408,"Flower Faerie",17,1413,1325,0},[2945]={8408,"Flower Faerie",17,1413,1325,0},[2946]={8408,"Flower Faerie",17,1413,1325,0},[2954]={9848,"",56,-281,2214,0},[2955]={4510,"Gentleman",1,253,-539,0},[2956]={418,"Gem Trader",1,247,-523,1},[2957]={418,"Gem Trader",1,247,-523,1},[2958]={418,"Gem Trader",1,247,-523,1},[2959]={418,"Gem Trader",1,247,-523,1},[2960]={418,"Gem Trader",1,247,-523,1},[2961]={418,"Gem Trader",1,247,-523,1},[2962]={418,"Gem Trader",1,247,-523,1},[2963]={418,"Gem Trader",1,247,-523,1},[2964]={7316,"Gem Dealer",1,244,-523,1},[2965]={7316,"Gem Dealer",1,244,-523,1},[2966]={7316,"Gem Dealer",1,244,-523,1},[2967]={7316,"Gem Dealer",1,244,-523,1},[2968]={7316,"Gem Dealer",1,244,-523,1},[2969]={7316,"Gem Dealer",1,244,-523,1},[2970]={7316,"Gem Dealer",1,244,-523,1},[2971]={7316,"Gem Dealer",1,244,-523,1},[2972]={7552,"Phoenix City Envoy",25,548,-1104,0},[2975]={5493,"Mount Admin",1,239,-522,1},[2976]={5493,"Mount Admin",1,239,-522,1},[2977]={1129,"Desert Roarer - Zhao Zhang",56,297,1996,0},[2978]={1836,"Mo Heshu",56,-552,2907,0},[2980]={2328,"Sen Yi",56,-543,3058,0},[2981]={1836,"Mo Heshu",56,-552,2907,0},[2982]={2330,"Magic Video Recorder",56,-315,2880,0},[2983]={2330,"Magic Video Recorder",56,-315,2880,0},[2985]={2371,"Mo Heshu",56,-763,2973,0},[2986]={2379,"Steely Rock Puppet",56,-729,2942,0},[2987]={2381,"Boom",56,-824,2964,0},[2989]={2381,"Boom",56,-824,2964,0},[2990]={2371,"Mo Heshu",56,-763,2973,0},[2992]={2391,"Purple Flying Sword",56,-383,2740,0},[2993]={2394,"Lazy Gu Huang Member",56,-550,2691,0},[2994]={2394,"Lazy Gu Huang Member",56,-550,2691,0},[2998]={2395,"Yan Julou",56,-337,2642,0},[2999]={2395,"Yan Julou",56,-337,2642,0},[3044]={2505,"Third Elder Brother - Steely Rock Puppet",56,-915,3142,0},[3045]={2504,"Eldest Brother - Machine Man",56,-599,3090,0},[3046]={2504,"Eldest Brother - Machine Man",56,-599,3090,0},[3048]={2744,"Manager - Ren Congcan",56,428,1817,0},[3052]={7323,"Immortal Yellow Dragon",34,-99,649,0},[3053]={7323,"Immortal Yellow Dragon",34,-99,649,0},[3054]={2744,"Manager - Ren Congcan",56,428,1817,0},[3057]={7317,"Wang Chen",34,-95,645,0},[3058]={7317,"Wang Chen",34,-95,645,0},[3059]={7317,"Wang Chen",34,-95,645,0},[3060]={7317,"Wang Chen",34,-95,645,0},[3061]={7317,"Wang Chen",34,-95,645,0},[3062]={7317,"Wang Chen",34,-95,645,0},[3063]={7318,"Fa Zheng",34,-91,642,0},[3064]={7318,"Fa Zheng",34,-91,642,0},[3065]={7318,"Fa Zheng",34,-91,642,0},[3066]={7318,"Fa Zheng",34,-91,642,0},[3067]={7318,"Fa Zheng",34,-91,642,0},[3068]={7318,"Fa Zheng",34,-91,642,0},[3069]={7319,"Bai Ling",34,-103,635,0},[3070]={7319,"Bai Ling",34,-103,635,0},[3071]={7319,"Bai Ling",34,-103,635,0},[3072]={7319,"Bai Ling",34,-103,635,0},[3073]={7319,"Bai Ling",34,-103,635,0},[3074]={7319,"Bai Ling",34,-103,635,0},[3075]={7320,"Cheng Fen",34,-89,635,0},[3076]={7320,"Cheng Fen",34,-89,635,0},[3077]={7320,"Cheng Fen",34,-89,635,0},[3078]={7320,"Cheng Fen",34,-89,635,0},[3079]={7320,"Cheng Fen",34,-89,635,0},[3080]={7320,"Cheng Fen",34,-89,635,0},[3081]={7321,"Feng Ming",34,-100,631,0},[3082]={7321,"Feng Ming",34,-100,631,0},[3083]={7321,"Feng Ming",34,-100,631,0},[3084]={7321,"Feng Ming",34,-100,631,0},[3085]={7321,"Feng Ming",34,-100,631,0},[3086]={7321,"Feng Ming",34,-100,631,0},[3087]={4865,"Reputation Merchant",1,1366,-454,0},[3088]={2225,"Qian Sancang",56,474,2665,0},[3089]={1836,"Mo Heshu",56,-552,2907,0},[3090]={1836,"Mo Heshu",56,-552,2907,0},[3091]={2756,"Mo Yongyi",31,300,399,0},[3092]={2756,"Mo Yongyi",31,300,399,0},[3093]={2757,"Mo Yongjian",31,322,367,0},[3094]={2757,"Mo Yongjian",31,322,367,0},[3095]={2699,"Mo Zishan",31,585,597,0},[3096]={2699,"Mo Zishan",31,585,597,0},[3097]={2699,"Mo Zishan",31,585,597,0},[3098]={2698,"Tong Xieyu",31,579,599,0},[3099]={2756,"Mo Yongyi",31,300,399,0},[3100]={2756,"Mo Yongyi",31,300,399,0},[3101]={2699,"Mo Zishan",31,585,597,0},[3102]={2700,"Yu Xing",31,519,653,0},[3103]={2751,"Yu Yan",31,734,761,0},[3104]={2751,"Yu Yan",31,734,761,0},[3105]={2751,"Yu Yan",31,734,761,0},[3106]={2751,"Yu Yan",31,734,761,0},[3107]={2751,"Yu Yan",31,734,761,0},[3108]={2751,"Yu Yan",31,734,761,0},[3109]={11172,"Astrologer of Wuhua",31,819,865,0},[3110]={11002,"Master Gu Leyin",31,890,1001,0},[3111]={11002,"Master Gu Leyin",31,890,1001,0},[3112]={11002,"Master Gu Leyin",31,890,1001,0},[3113]={11014,"Jiang Ji",31,1207,684,0},[3114]={11014,"Jiang Ji",31,1207,684,0},[3115]={11019,"Yu Long",31,1260,750,0},[3116]={11019,"Yu Long",31,1260,750,0},[3117]={11022,"Hao Linger",31,1245,792,0},[3118]={11224,"Yu Zhen",31,1137,366,0},[3119]={11002,"Master Gu Leyin",31,890,1001,0},[3120]={11002,"Master Gu Leyin",31,890,1001,0},[3121]={11224,"Yu Zhen",31,1137,366,0},[3122]={11224,"Yu Zhen",31,1137,366,0},[3123]={11224,"Yu Zhen",31,1137,366,0},[3124]={11100,"Messenger of Demon Hunting",32,500,493,0},[3125]={2771,"Baluchen",31,729,364,0},[3126]={2771,"Baluchen",31,729,364,0},[3127]={2771,"Baluchen",31,729,364,0},[3128]={11228,"Tong Huale",31,563,391,0},[3129]={11229,"Carriage for transporting supplies",31,576,384,0},[3130]={11231,"Tong Yuyue",31,661,490,0},[3131]={11224,"Yu Zhen",31,1137,366,0},[3132]={11224,"Yu Zhen",31,1137,366,0},[3133]={11060,"Aershan",31,1150,175,0},[3134]={11060,"Aershan",31,1150,175,0},[3135]={11064,"Strange Mummy ",31,1127,89,0},[3136]={11064,"Strange Mummy ",31,1127,89,0},[3137]={11064,"Strange Mummy ",31,1127,89,0},[3138]={11095,"Yu Ding",32,630,616,0},[3139]={11095,"Yu Ding",32,630,616,0},[3140]={11095,"Yu Ding",32,630,616,0},[3141]={11073,"Xu Mannu",32,585,422,0},[3142]={11073,"Xu Mannu",32,585,422,0},[3143]={11074,"Mo Leikuo",32,381,397,0},[3144]={11075,"Mo Kejian",32,441,465,0},[3145]={11075,"Mo Kejian",32,441,465,0},[3146]={11076,"Lv Xun",32,424,578,0},[3147]={11076,"Lv Xun",32,424,578,0},[3148]={11076,"Lv Xun",32,424,578,0},[3149]={2757,"Mo Yongjian",31,322,367,0},[3150]={2771,"Baluchen",31,729,364,0},[3151]={2698,"Tong Xieyu",31,579,599,0},[3152]={11019,"Yu Long",31,1260,750,0},[3153]={11095,"Yu Ding",32,630,616,0},[3154]={11100,"Messenger of Demon Hunting",32,500,493,0},[3155]={11100,"Messenger of Demon Hunting",32,500,493,0},[3156]={11100,"Messenger of Demon Hunting",32,500,493,1},[3157]={11100,"Messenger of Demon Hunting",32,500,493,1},[3158]={11100,"Messenger of Demon Hunting",32,500,493,1},[3159]={11100,"Messenger of Demon Hunting",32,500,493,1},[3160]={11100,"Messenger of Demon Hunting",32,500,493,0},[3161]={11100,"Messenger of Demon Hunting",32,500,493,0},[3162]={11096,"Entrance of Devil Realm",32,506,514,1},[3163]={11096,"Entrance of Devil Realm",32,506,514,1},[3164]={11096,"Entrance of Devil Realm",32,506,514,1},[3165]={11096,"Entrance of Devil Realm",32,506,514,1},[3166]={11096,"Entrance of Devil Realm",32,506,514,1},[4069]={1007,"Mutual Quest Woman",1,-358,-288,0},[4085]={5038,"Talisman Fairy (right-click me)",1,385,1122,0}}
 -- ===== fim WBOT_QROTA =====
 end -- ===== fim dados/WBOT_QROTA.lua =====
 do -- ===== modulo dados/WBOT_QTIPO.lua =====

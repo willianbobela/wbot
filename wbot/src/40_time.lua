@@ -286,8 +286,7 @@ end
 function WBOT_QTemNaoPosso(agora, q)
 	if uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q) then return true end
 	if WBOT_TimeDesligadas(agora)[q] then return true end
-	local r = WBOT_QROTA and WBOT_QROTA[q]
-	if not (r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]) then return true end
+	if not WBOT_QDadorLoc(q) then return true end   -- v2.113
 	if WBOT.syncPular and (WBOT.syncPular[q] or 0) > agora and not (WBOT.qProx and WBOT.qProx.alvo == q) then return true end
 	return false
 end
@@ -1046,11 +1045,11 @@ function WBOT_SyncQuest(agora)
 	if WBOT.syncQ then
 		local motivo
 		if WBOT_QAceitaJa(WBOT.syncQ) then motivo = "I already have it"
-		elseif uiTaskIsFinished(WBOT.syncQ) == true then motivo = "I already finished it"
+		elseif uiTaskIsFinished(WBOT.syncQ) == true and not WBOT_QRepetivel(WBOT.syncQ) then motivo = "I already finished it"
 		elseif WBOT.qProx and WBOT.qProx.alvo == WBOT.syncQ then motivo = "taking it now"
 		elseif WBOT.syncPular and (WBOT.syncPular[WBOT.syncQ] or 0) > agora then
 			motivo = string.format("tried, waiting %d s", math.ceil(WBOT.syncPular[WBOT.syncQ] - agora))
-		elseif not (WBOT_QROTA and WBOT_QROTA[WBOT.syncQ] and WBOT_QROTA_NPC and WBOT_QROTA_NPC[WBOT_QROTA[WBOT.syncQ][7]]) then
+		elseif not WBOT_QDadorLoc(WBOT.syncQ) then
 			motivo = "no NPC for it in the route data"
 		end
 		local chave = tostring(WBOT.syncQ) .. ":" .. tostring(motivo and string.gsub(motivo, "%d+", "N"))
@@ -1060,13 +1059,12 @@ function WBOT_SyncQuest(agora)
 		end
 	end
 	if pegar and WBOT.qProx == nil then
-		local q = WBOT_QROTA and WBOT_QROTA[pegar]
-		local a = q and WBOT_QROTA_NPC and WBOT_QROTA_NPC[q[7]]
+		local a = WBOT_QDadorLoc(pegar)   -- v2.113: tambem reputacao
 		if a then
-			if WBOT_Log then pcall(WBOT_Log, "QUEST team: taking leader's quest " .. pegar .. " at " .. tostring(a[1])) end
+			if WBOT_Log then pcall(WBOT_Log, "QUEST team: taking leader's quest " .. pegar .. " at " .. tostring(a[4])) end
 			WBOT.syncPular = WBOT.syncPular or {}
 			WBOT.syncPular[pegar] = agora + 300
-			WBOT.qProx = {npc = {a[2], a[3], a[4], a[1], q[7]}, ate = agora + 180, falas = 0, proxFalar = agora,
+			WBOT.qProx = {npc = a, ate = agora + 180, falas = 0, proxFalar = agora,
 				tentou = {}, alvo = pegar, sync = true}   -- v2.88: sync = so esta quest (sem lote, sem mesmo NPC)
 			WBOT_Estado("Sync: taking the leader's quest")
 			return true

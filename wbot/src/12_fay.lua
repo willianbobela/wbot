@@ -13,6 +13,11 @@
 -- Super skill: quando ao menos N membros (contando voce) estao abaixo da %, usa a tecla (em voce).
 WBOT_FAY_BUFF_EFEITO = 424
 WBOT_FAY_INTERVALO = 1.0     -- s entre uma acao da Fay e outra (tempo de lancar)
+-- v2.105 (log das Fays AKG04/06/07: 2min44s em "Fay: healing AKG09 (45%)", a vida dele nao subia, e o lider foi
+-- embora): cura sem efeito = desiste do membro por um tempo; com o Follow e o seguido longe, a Fay nao segura o tick
+WBOT_FAY_SEM_EFEITO = 10     -- s curando sem a vida do membro subir
+WBOT_FAY_DESISTE = 30        -- s sem curar esse membro depois disso
+WBOT_FAY_FOLLOW_LONGE = 12   -- seguido mais longe que isto = segue (cura de novo quando chegar perto)
 WBOT_FAY_REBUFF = 6          -- s sem tentar de novo o buff no mesmo membro (a lista de buffs demora a chegar)
 
 function WBOT_FayLigada()
@@ -206,9 +211,21 @@ function WBOT_Fay(agora)
 
 	local ini, ate = WBOT_Num("ebFIni", 70), WBOT_Num("ebFAte", 95)
 	local emerg = WBOT_Num("ebFEmerg", 30)
+	-- v2.105: Follow com o seguido longe: a Fay nao segura (o Follow anda; cura de novo perto dele)
+	if WBOT_FollowLigado and WBOT_FollowLigado() and WBOT.followDistT and agora - WBOT.followDistT < 2
+			and (WBOT.followDist or 0) > WBOT_FAY_FOLLOW_LONGE then
+		if WBOT.fayCura and WBOT_Log and not WBOT.fayLongeLog then
+			WBOT.fayLongeLog = true
+			pcall(WBOT_Log, string.format("FAY follow target %d away: following instead of healing", math.floor(WBOT.followDist)))
+		end
+		WBOT.fayCura, WBOT.fayEspera = nil, nil
+		return false
+	end
+	WBOT.fayLongeLog = nil
+	WBOT.fayDesiste = WBOT.fayDesiste or {}
 	local menor = nil
 	for _, m in ipairs(time) do
-		if m.hp > 0 and (menor == nil or m.pct < menor.pct) then menor = m end
+		if m.hp > 0 and agora >= (WBOT.fayDesiste[m.id] or 0) and (menor == nil or m.pct < menor.pct) then menor = m end
 	end
 
 	-- Super skill: N membros (contando voce) abaixo da %
@@ -235,6 +252,7 @@ function WBOT_Fay(agora)
 		for _, m in ipairs(time) do
 			if m.id == WBOT.fayCura then atual = m end
 		end
+		if atual and agora < (WBOT.fayDesiste[atual.id] or 0) then atual = nil end
 		if atual == nil or atual.hp <= 0 or atual.pct >= ate then
 			atual = nil
 		elseif menor.id ~= atual.id and menor.pct < emerg and atual.pct >= emerg then
@@ -251,6 +269,23 @@ function WBOT_Fay(agora)
 			for _, m in ipairs(time) do
 				if m.n == alvo and m.hp > 0 then atual = m end
 			end
+		end
+		-- v2.105: a vida do membro curado tem de subir; WBOT_FAY_SEM_EFEITO s sem subir = desiste dele por um tempo
+		if atual then
+			local P = WBOT.fayProg
+			if P == nil or P.id ~= atual.id then
+				WBOT.fayProg = {id = atual.id, pct = atual.pct, desde = agora}
+			elseif atual.pct > P.pct + 0.5 then
+				P.pct, P.desde = atual.pct, agora
+			elseif agora - P.desde > WBOT_FAY_SEM_EFEITO then
+				WBOT.fayDesiste[atual.id] = agora + WBOT_FAY_DESISTE
+				WBOT.fayProg, WBOT.fayCura, WBOT.fayEspera = nil, nil, nil
+				if WBOT_Log then pcall(WBOT_Log, string.format("FAY healing %s did not raise HP (%d%%) in %d s: skipping %d s",
+					tostring(atual.nome), math.floor(atual.pct), WBOT_FAY_SEM_EFEITO, WBOT_FAY_DESISTE)) end
+				atual = nil
+			end
+		else
+			WBOT.fayProg = nil
 		end
 		if atual then
 			-- rodizio igual ao ataque: depois de apertar uma tecla, espera a recarga dela comecar (no maximo

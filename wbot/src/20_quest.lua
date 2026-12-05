@@ -500,8 +500,10 @@ end
 function WBOT_QEntregaPerto(lista)
 	local c = WBOT_Posicao()
 	local melhor, nomeM, dm = nil, nil, nil
+	local agora = WBOT_Agora()
 	for _, v in ipairs(lista) do
-		if WBOT.qSel[v[1]] and uiTaskCanFinishTask(v[1]) == true then
+		-- v2.109: a entrega que nao sai fica de lado (WBOT_QEntregaTrava): antes a entrega ignorava o qPular
+		if WBOT.qSel[v[1]] and uiTaskCanFinishTask(v[1]) == true and (WBOT.qPular[v[1]] or 0) <= agora then
 			if v[1] == WBOT.qEntregando then return v[1], v[2] end
 			local a = WBOT_QAnalisar(v[1])
 			local e = a and a.entrega
@@ -592,8 +594,49 @@ function WBOT_QViagem(agora, loc, aPe)
 	return ok and r
 end
 
+-- v2.108 (print do usuario: "Failed to auto-path [Belvedere (50,-389)->Moon Dragon Village(1413,1325)]" sem parar; a
+-- quest route mandou o Char11 a Flower Faerie (quest 2568) em outro continente, sem teleporte do nivel dele, e o prazo
+-- da ida era de 18 min): indo a outro mapa sem teleporte, WBOT_Q_MAPA_PRESO s sem sair do lugar = nao ha caminho
+-- daqui para esse mapa (WBOT.mapaSemCaminho por WBOT_Q_MAPA_SEM s): a quest da rota e pulada e a quest atual fica de lado.
+WBOT_Q_MAPA_PRESO = 20
+WBOT_Q_MAPA_SEM = 1800
+
+function WBOT_MapaSemCaminho(c, tc, agora)
+	if c == nil or tc == nil or c == tc or WBOT.mapaSemCaminho == nil then return false end
+	return (WBOT.mapaSemCaminho[c .. ">" .. tc] or 0) > agora
+end
+
+function WBOT_QMapaPreso(agora, loc)
+	local c, x, y = WBOT_Posicao()
+	if c == nil or x == nil or loc[1] == nil or c == loc[1] then WBOT.qMapaIr = nil; return false end
+	local chave = c .. ">" .. loc[1]
+	local M = WBOT.qMapaIr
+	if M == nil or M.chave ~= chave or math.abs(x - M.x) + math.abs(y - M.y) > 3 then
+		WBOT.qMapaIr = {chave = chave, x = x, y = y, desde = agora}
+		return false
+	end
+	if agora - M.desde < WBOT_Q_MAPA_PRESO then return false end
+	WBOT.qMapaIr = nil
+	WBOT.mapaSemCaminho = WBOT.mapaSemCaminho or {}
+	WBOT.mapaSemCaminho[chave] = agora + WBOT_Q_MAPA_SEM
+	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST no way from map %d to map %d (%s): did not move in %d s",
+		c, loc[1], tostring(loc[4]), WBOT_Q_MAPA_PRESO)) end
+	WBOT_IrFim()
+	if WBOT.qProx and WBOT.qProx.alvo then
+		WBOT_RotaQPular(WBOT.qProx.alvo, "no way to map " .. loc[1])
+		WBOT.qProx = nil
+	elseif WBOT.qAtual then
+		WBOT.qPular[WBOT.qAtual] = agora + WBOT_Q_DEPOIS
+		WBOT.qMotivo = "No way to map " .. loc[1] .. ", quest set aside"
+		WBOT_Estado(WBOT.qMotivo)
+		WBOT.qAtual, WBOT.qEntregando = nil, nil
+	end
+	return true
+end
+
 function WBOT_QIr(agora, loc, aPe)
-	if not WBOT.qViagemDentro and WBOT_QViagem(agora, loc, aPe) then return "travel" end
+	if not WBOT.qViagemDentro and WBOT_QViagem(agora, loc, aPe) then WBOT.qMapaIr = nil; return "travel" end
+	if WBOT_QMapaPreso(agora, loc) then return "stuck" end
 	local chave = "q:" .. loc[1] .. ":" .. loc[2] .. ":" .. loc[3]
 	if WBOT.qIndo ~= chave then        -- destino novo (ou o modo Quest zerou o qIndo): comeca de novo
 		WBOT.qIndo = chave
@@ -731,7 +774,21 @@ end
 
 -- v1.128: quest repetivel sem ser de reputacao (once 0, nao diaria; WBOT_QREPETE)
 function WBOT_QRepetivel(id)
-	return WBOT_QREPETE ~= nil and WBOT_QREPETE[id] ~= nil
+	if WBOT_QREPETE ~= nil and WBOT_QREPETE[id] ~= nil then return true end
+	-- v2.113: reputacao tambem se pega de novo (once 0, nao diaria)
+	local d = WBOT_QDADOR and WBOT_QDADOR[id]
+	return d ~= nil and d[6] == 1
+end
+
+-- v2.113: quem da a quest = {cena, x, y, nome, tipo}: dados da rota; senao WBOT_QDADOR (todas as quests,
+-- inclusive reputacao/diarias, que ficam fora da rota e o time nao achava)
+function WBOT_QDadorLoc(q)
+	local r = WBOT_QROTA and WBOT_QROTA[q]
+	local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
+	if n then return {n[2], n[3], n[4], n[1], r[7]} end
+	local d = WBOT_QDADOR and WBOT_QDADOR[q]
+	if d then return {d[3], d[4], d[5], d[2], d[1]} end
+	return nil
 end
 
 -- eventos (do wtWBotTick): dialogo do NPC e dialogo de concluir
@@ -743,6 +800,9 @@ function WBOT_QEvento(event, arg)
 	end
 	local fv = (WBOT.followViagem or 0) > WBOT_Agora()   -- v1.166: Follow entrando/saindo de cave
 	local fq = (WBOT.followQAte or 0) > WBOT_Agora()   -- v2.94: Follow pegando/entregando as quests do lider
+	-- v2.104: a resposta do servidor pode vir depois dos 2 s (fila ocupada): entregando/pegando no Follow tambem vale
+	if not fq and not WBOT.modoQuest and WBOT_FollowQLigado and WBOT_FollowQLigado()
+			and (WBOT.qEntregando or WBOT.qConcluir or (WBOT.qProx and WBOT.qProx.follow)) then fq = true end
 	if not WBOT.ligado or not (WBOT.modoQuest or WBOT.caveRun or fv or fq) or arg == nil then return end   -- v1.149: cave run
 	if event == "event_interactive_with_npc" then
 		local texto = arg[2]
@@ -836,11 +896,13 @@ function WBOT_QEvento(event, arg)
 		if q == nil then return end
 		local _, _, link = string.find(texto, 'hlink="String:(task:TryFinish%?id=' .. q .. '[^%d][^"]*)"')
 		if link == nil then _, _, link = string.find(texto, 'hlink="String:(task:TryFinish%?id=' .. q .. ')"') end
+		WBOT_QEntregaDialogo(q, texto, link)   -- v2.109: o dialogo abriu (com ou sem o link de entrega)
 		if link then
 			WBOT_Fila(function() uiPost(link) end, WBOT_ESPERA_DIALOGO)
 			local _, _, obj = string.find(link, "npc=(%d+)")
 			WBOT.qNpcObj = obj and {tonumber(obj), WBOT.qEntregando} or nil
 			WBOT.qEsconder = WBOT_Agora() + 0.3
+			WBOT.qFimPostou = WBOT_Agora()   -- v2.104: o Follow nao fala de novo com o NPC enquanto espera a resposta
 			WBOT_Estado("Delivering quest")
 		end
 	elseif event == "event_show_task_dialog" then
@@ -859,6 +921,69 @@ function WBOT_QEvento(event, arg)
 			WBOT.qAceitar = {WBOT.qProx.id, WBOT_Agora() + 0.3}   -- v1.111
 		end
 	end
+end
+
+-- v2.109 (log do AKG: 5h30 em "Click Coward Aborigine to deliver" com a quest 86 pronta; o time inteiro esperando):
+-- a entrega nao tinha limite. Perto do NPC sem entregar por WBOT_Q_ENTREGA_MAX s = a quest fica de lado
+-- WBOT_Q_ENTREGA_DEPOIS s e o log diz se o dialogo abriu e quais links ele trouxe.
+WBOT_Q_ENTREGA_MAX = 120
+WBOT_Q_ENTREGA_DEPOIS = 900
+
+function WBOT_QEntregaReg(q, agora)
+	WBOT.qEntregaT = WBOT.qEntregaT or {}
+	local T = WBOT.qEntregaT[q]
+	if T == nil or agora - (T.visto or 0) > 30 then
+		T = {ini = agora, dialogos = 0, semLink = 0}
+		WBOT.qEntregaT[q] = T
+	end
+	T.visto = agora
+	return T
+end
+
+-- event_interactive_with_npc durante a entrega
+function WBOT_QEntregaDialogo(q, texto, link)
+	local T = WBOT_QEntregaReg(q, WBOT_Agora())
+	T.dialogos = T.dialogos + 1
+	if link then return end
+	T.semLink = T.semLink + 1
+	local ls = {}
+	for l in WBOT_Itera(texto, 'hlink="String:([^"]*)"') do
+		table.insert(ls, l)
+		if table.getn(ls) >= 8 then break end
+	end
+	T.links = table.concat(ls, " | ")
+	if T.semLink == 1 and WBOT_Log then
+		pcall(WBOT_Log, string.format("QUEST deliver %d: the NPC dialog has no TryFinish link for it; links: %s",
+			q, T.links ~= "" and T.links or "(none)"))
+	end
+end
+
+-- true = a quest foi posta de lado (o tick ja cuidou)
+function WBOT_QEntregaTrava(agora, q, e, nome)
+	local T = WBOT_QEntregaReg(q, agora)
+	if agora - T.ini < WBOT_Q_ENTREGA_MAX then return false end
+	local motivo
+	if T.dialogos == 0 then
+		motivo = "the NPC dialog never opened"
+	elseif T.semLink > 0 then
+		motivo = "the NPC does not offer the delivery (no TryFinish link)"
+	else
+		motivo = "the game did not finish it (bag full?)"
+	end
+	if WBOT_Log then
+		pcall(WBOT_Log, string.format("QUEST %d %s: not delivered to %s in %d s (%d tries, %d dialogs): %s; set aside %d s",
+			q, tostring(nome), tostring(e[4]), WBOT_Q_ENTREGA_MAX, WBOT.qTentativas or 0, T.dialogos, motivo,
+			WBOT_Q_ENTREGA_DEPOIS))
+	end
+	WBOT.qEntregaT[q] = nil
+	WBOT.qPular[q] = agora + WBOT_Q_ENTREGA_DEPOIS
+	WBOT.qMotivo = "Cannot deliver " .. tostring(nome) .. ": " .. motivo
+	if uiClientMsg then pcall(uiClientMsg, "WBOT: " .. WBOT.qMotivo, true) end
+	WBOT.qEntregando, WBOT.qTentativas, WBOT.qAtual = nil, 0, nil
+	WBOT_QEsconde("layWorld.frmDialogerEx")
+	WBOT_QEsconde("layWorld.frmTaskEx")
+	WBOT_Estado(WBOT.qMotivo)
+	return true
 end
 
 function WBOT_QEsconde(nome)
@@ -1339,6 +1464,7 @@ function WBOT_Quest(agora)
 			WBOT_QIr(agora, e)
 			WBOT_Estado(string.format("Going to %s (%d)", e[4], math.floor(d)))
 		else
+			if WBOT_QEntregaTrava(agora, q, e, nome) then return true end   -- v2.109
 			WBOT_QFalar(agora, e[4], e[5])
 			if (WBOT.qTentativas or 0) > 4 then
 				WBOT_Estado("Click " .. e[4] .. " to deliver")
@@ -1355,6 +1481,16 @@ function WBOT_Quest(agora)
 		if rd ~= nil then return rd end
 	end
 	local o = a.obj[1]
+	-- v2.106: mob com ponto de caca fixo (WBOT_Q_MOB_PONTO) entre os alvos que faltam: vai a ele, nesse ponto
+	WBOT.qPontoFixo = nil
+	for _, ob in ipairs(a.obj or {}) do
+		local pf = WBOT_QMobPonto(ob[4])
+		if pf then
+			o = {pf[1], pf[2], pf[3], ob[4], ob[5], ob[6]}
+			WBOT.qPontoFixo = {pf[1], pf[2], pf[3], nome = ob[4], ate = agora + 2}
+			break
+		end
+	end
 	-- v2.49: quest que so pede um item ganho em OUTRA quest (1338 Mystic Key <- Blaze Token das 1337/1335): faz ou entrega
 	-- a outra, se ela esta aceita; senao vai ao chefe da cave mesmo assim
 	local ex = WBOT_QEXTRA[q]
@@ -1602,7 +1738,10 @@ function WBOT_Quest(agora)
 	local c = WBOT_Posicao()
 	pcall(WBOT_QSpawnVigia, agora)   -- v2.78
 	local sp = WBOT.qSpawn
-	if sp and sp.q == q and sp.ponto == chave and agora < sp.ate and sp[1] == c then
+	if WBOT.qPontoFixo then
+		WBOT.ini = {WBOT.qPontoFixo[1], WBOT.qPontoFixo[2], WBOT.qPontoFixo[3]}   -- v2.106: ponto fixo, sem trocar de spawn
+		WBOT.qSpawn = nil
+	elseif sp and sp.q == q and sp.ponto == chave and agora < sp.ate and sp[1] == c then
 		WBOT.ini = {c, sp[2], sp[3]}   -- v1.164: so havia mobs completos no ponto: caca no spawn do que falta
 	elseif WBOT.qPontoReal and WBOT.qPontoReal[1] == chave then
 		WBOT.ini = {c, WBOT.qPontoReal[2], WBOT.qPontoReal[3]}   -- v1.100: ponto do link inalcancavel
@@ -1831,7 +1970,24 @@ function WBOT_QSpawnsDe(q)
 	return r
 end
 
+-- v2.106 (pedido do usuario: o Elite Wolf King nao era achado; o link e o npc.dat dao 415,613 e ele fica perto de
+-- 413,626; o bot seguia um Guard of Wolf King e o ponto ia para 397,597): mob que se caca num ponto fixo. Nome do mob =
+-- {cena, x, y}. O ponto nao muda (sem troca de grupo de spawns nem "seguir o mob").
+WBOT_Q_MOB_PONTO = {
+	["Elite Wolf King"] = {1, 413, 626},
+}
+
+function WBOT_QMobPonto(nome)
+	if type(nome) ~= "string" or nome == "" then return nil end
+	if WBOT_Q_MOB_PONTO[nome] then return WBOT_Q_MOB_PONTO[nome] end
+	for k, p in pairs(WBOT_Q_MOB_PONTO) do
+		if string.find(nome, k, 1, true) then return p end   -- "Kill Elite Wolf King 0/1"
+	end
+	return nil
+end
+
 function WBOT_QSpawnPode(agora)
+	if WBOT.qPontoFixo and agora < (WBOT.qPontoFixo.ate or 0) then return false end   -- v2.106
 	if not WBOT.modoQuest or WBOT.qNoPonto == nil or WBOT.qAlvoNome == nil or WBOT.qAtual == nil then return false end
 	if agora < (WBOT.rotaCaveAte or 0) or agora < (WBOT.atacadoAte or 0) then return false end
 	-- em time quem escolhe o lugar e o lider

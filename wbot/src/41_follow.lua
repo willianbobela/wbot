@@ -84,6 +84,11 @@ function WBOT_FollowGravar(agora)
 	local sit = 9
 	local okSit, eu = pcall(WBOT_SentadoEu, agora)
 	if okSit and eu == true then sit = 1 elseif okSit and eu == false then sit = 0 end
+	-- v2.107: encantando o tick para antes de olhar o HP: o campo 12 (apanhando) vem daqui
+	local hpE = uiGetMyInfo("Hp")
+	if hpE and WBOT.gravaHp and hpE < WBOT.gravaHp then WBOT.gravaApanhouAte = agora + WBOT_Q_ATACADO end
+	WBOT.gravaHp = hpE
+	local apanhando = WBOT_Apanhando(agora) or agora < (WBOT.gravaApanhouAte or 0)
 	WBOT.followSeq = (WBOT.followSeq or 0) + 1
 	local ok, f = pcall(io.open, WBOT_FollowArq(me), "w")
 	if ok and f then
@@ -96,8 +101,10 @@ function WBOT_FollowGravar(agora)
 		if rq and rq.cena and rq.i and rq.cena == cc and WBOT.ligado then rc, ri = rq.cena, rq.i end
 		-- v2.32: campo 12 = apanhando agora (HP caindo; o time na cave para e ajuda mesmo sem saber o alvo)
 		-- v2.96: campo 13 = sentado (1 sim, 0 nao, 9 = nao sei: WBOT.bat fechado)
-		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
-			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, WBOT_Apanhando(agora) and 1 or 0, sit))   -- v1.172: campo 9 = montado
+		-- v2.107: campo 14 = encantando (a guarda do time vem para perto)
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, apanhando and 1 or 0, sit,
+			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0))   -- v1.172: campo 9 = montado
 		f:close()
 	end
 end
@@ -132,7 +139,8 @@ function WBOT_FollowLerLuta(agora, nome)
 	local _, _, st = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.96
 	local sentado
 	if st == "1" then sentado = true elseif st == "0" then sentado = false end
-	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado
+	local _, _, en = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.107
+	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1"
 end
 
 -- v1.163: estou numa cave/instancia (ali a posicao do time no mapa nao vale)
@@ -1108,6 +1116,7 @@ function WBOT_Follow(agora)
 	end
 	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
 	F.hp = m.hp
+	WBOT.followDist, WBOT.followDistT = nil, nil   -- v2.105: distancia ao seguido (a Fay nao segura o Follow longe dele)
 	local inimigo, posArq, teleArq, montArq, _, _, sitArq = WBOT_FollowLerLuta(agora, m.nome)
 	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
 	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
@@ -1122,6 +1131,7 @@ function WBOT_Follow(agora)
 	if posArq == nil and m.c and c and m.c ~= c and WBOT_FollowNaCave(c) then m.x, m.c, m.semPos = nil, nil, true end
 	local dist = 99999
 	if c and m.c and c == m.c then dist = math.sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y)) end
+	WBOT.followDist, WBOT.followDistT = dist, agora
 	-- v1.167: ele estava do meu lado e "pulou" (outro mapa ou mais de WBOT_FOLLOW_PULO de uma vez) = pegou um
 	-- teleporte: uso a mesma linha (estacao perto de onde ele estava -> estacao perto de onde ele apareceu). Sem linha
 	-- conhecida (ou eu nao estava perto) = planeja de novo na hora (o plano escolhe teleporte ou andar).
@@ -1213,6 +1223,13 @@ function WBOT_Follow(agora)
 		WBOT_FollowSt("Follow: attacked, fighting")
 		return cacaAqui()
 	end
+	-- v2.104 (log do AKG04: "Opening body" e no tick seguinte "Follow: next to AKG": o item da quest ficava no chao):
+	-- corpo do alvo morto ainda nao lootado (ou loot em andamento) = devolve a caca, que abre o corpo e pega (como a
+	-- v2.52 fez para o membro do time no modo Quest)
+	if WBOT_FollowLootPendente() then
+		WBOT_FollowSt("Follow: looting the body")
+		return cacaAqui()
+	end
 	-- v2.96: Sync Sit Down (X): ele sentado = sento junto e nao ataco
 	local okSit, rSit = pcall(WBOT_FollowSit, agora, F, m, dist, sitArq)
 	if not okSit and WBOT_Log then pcall(WBOT_Log, "FOLLOW sit error: " .. tostring(rSit)) end
@@ -1288,6 +1305,8 @@ end
 WBOT_FOLLOW_Q_PERTO = 60
 WBOT_FOLLOW_Q_DENOVO = 300
 WBOT_FOLLOW_Q_ENTREGA_MAX = 60
+WBOT_FOLLOW_Q_RESPOSTA = 4     -- v2.104
+WBOT_FOLLOW_Q_CLIQUE = 90      -- v2.114: s que o clique dele no TryFinish vale como "entregou"
 
 function WBOT_FollowQLigado()
 	return WBOT_FollowLigado() and WBOT_GetCfg("WBotFollowQuest") == "1"
@@ -1300,6 +1319,14 @@ end
 function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	if not WBOT_FollowQLigado() then WBOT.followQAte = nil; return false end
 	WBOT.followQAte = agora + 2               -- o WBOT_QEvento trata os dialogos de quest
+	-- v2.104 (log do AKG04: clicava no TryFinish e nunca concluia): como o WBOT_Quest, fecha o dialogo do NPC 0,3 s
+	-- depois do clique (WBOT.qEsconder do WBOT_QEvento); com ele aberto a janela de concluir nao vinha e o Follow
+	-- falava com o NPC de novo
+	if WBOT_FilaOcupada() then return true end
+	if WBOT.qEsconder and agora >= WBOT.qEsconder then
+		WBOT.qEsconder = nil
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+	end
 	if WBOT_QConcluir(agora) then return true end
 	if WBOT_QReaceitar(agora) then return true end
 	local FQ = F.q or {tent = {}}
@@ -1314,10 +1341,32 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	end
 	local LT = WBOT_QTemLer(m.nome)
 	if LT == nil then return false end
+	-- v2.114 (usuario: "demorando muito pros membros que seguem entregarem"; log: o AKG clicou o TryFinish as 22:29:16
+	-- e a quest so saiu da lista dele 25 s depois): o clique dele no link de entrega (wbot_link_<nome>.txt) ja conta
+	-- como entregue; entrego junto, sem esperar a quest sair da lista dele
+	FQ.ent2 = FQ.ent2 or {}
+	local LR = WBOT_LinkLer(m.nome)
+	if (LR == nil or LR.seq == nil) and FQ.linkSeq == nil then FQ.linkSeq = 0 end   -- sem arquivo: o 1o clique vale
+	if LR and LR.seq then
+		if FQ.linkSeq == nil then FQ.linkSeq = LR.seq
+		elseif LR.seq ~= FQ.linkSeq then
+			FQ.linkSeq = LR.seq
+			for _, l in ipairs(LR.links) do
+				local _, _, id = string.find(l, "TryFinish%?id=(%d+)")
+				id = tonumber(id)
+				if id and FQ.ent2[id] == nil then
+					FQ.ent2[id] = agora
+					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " clicked to deliver quest " .. id .. ": delivering mine now") end
+				end
+			end
+		end
+	end
 	-- (1) entregar o que ele ja entregou
 	for _, v in ipairs(WBOT_QLista()) do
 		local q = v[1]
-		if LT.feita[q] and uiTaskCanFinishTask(q) == true and (FQ.tent["f" .. q] or 0) <= agora then
+		local clicou = FQ.ent2[q] and agora - FQ.ent2[q] < WBOT_FOLLOW_Q_CLIQUE
+		if FQ.ent2[q] and not clicou then FQ.ent2[q] = nil end
+		if (LT.feita[q] or clicou) and uiTaskCanFinishTask(q) == true and (FQ.tent["f" .. q] or 0) <= agora then
 			local e
 			local okA, a = pcall(WBOT_QAnalisar, q)
 			if okA and a and a.entrega then e = a.entrega end
@@ -1337,6 +1386,10 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 					WBOT_QNpcAjustar(e)   -- v2.95
 					if WBOT_QDist(e) > WBOT_Q_PERTO_NPC then
 						WBOT_QIr(agora, e)
+					elseif agora - (WBOT.qFimPostou or -99) < WBOT_FOLLOW_Q_RESPOSTA then
+						-- v2.104: TryFinish clicado: espera a janela de concluir (falar de novo cancelava o pedido)
+						WBOT_FollowSt("Follow: delivering " .. tostring(v[2] or q) .. " (waiting the reward window)")
+						return true
 					else
 						WBOT_QFalar(agora, e[4], e[5])
 					end
@@ -1352,20 +1405,27 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	for _, q in ipairs(LT.lista) do
 		local fim = uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q)
 		if not WBOT_QAceitaJa(q) and not fim and (FQ.tent[q] or 0) <= agora then
-			local r = WBOT_QROTA and WBOT_QROTA[q]
-			local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
-			local npc = n and {n[2], n[3], n[4], n[1], r[7]}
+			local npc = WBOT_QDadorLoc(q)   -- v2.113: tambem reputacao
 			if npc and npc[1] == c and WBOT_QDist(npc) <= WBOT_FOLLOW_Q_PERTO then
 				FQ.tent[q] = agora + WBOT_FOLLOW_Q_DENOVO
 				WBOT.qProx = {npc = npc, ate = agora + 90, falas = 0, proxFalar = agora, tentou = {}, alvo = q,
 					sync = true, follow = true}
-				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(n[1])) end
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(npc[4])) end
 				WBOT_FollowSt("Follow: taking " .. q .. " like " .. m.nome)
 				return true
 			end
 		end
 	end
 	return false
+end
+
+-- v2.104: loot pendente (o mesmo teste da v2.52 no 40_time)
+function WBOT_FollowLootPendente()
+	if WBOT.loot then return true end
+	if not WBOT_LootLigado() then return false end
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	if tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid] then return true end
+	return WBOT.ultimoAlvo ~= nil and not WBOT.lootados[WBOT.ultimoAlvo] and (tid == nil or tid == 0)
 end
 
 -- painel
