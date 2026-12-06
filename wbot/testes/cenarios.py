@@ -460,6 +460,36 @@ def time_membro_entrega_com_lider():
     return r
 
 
+def quest_hp_minimo():
+    """v2.124 (print do usuario: Char64 com 12% de HP lutando na quest): "Attack target if HP % >=" valia so na rota
+    da cave. No modo Quest, com o HP abaixo da %, fica parado esperando o HP subir; com o HP de volta, segue."""
+    r = Relatorio("Quest: espera o HP minimo antes de atacar")
+    w = sim.Mundo(124)
+    try:
+        w.add_quest_matar(31241, "Wolf Tail", 8241, "Timber Wolf", 1, 80, 0, 2, npc_entrega=("Hunter", 1, 0, 0))
+        w.add_grupo(4, 8241, "Timber Wolf", 1, 80, 0, raio=6, hp=100)
+        c = w.add_char("Baixo", x=5, y=0, campos=CAMPOS, hp=1000, dano=100,
+                       cfg={"WBotCvHpOn": "1", "WBotCvHp": "60"})
+        c.carregar()
+        c.hp = 300
+        c.dar_quest(31241)
+        if os.environ.get("SEM_V2124"):
+            c.lua("WBOT_QHpEspera = function() return false end")
+        c.lua("WBOT_QLigarDesligar(true)")
+        sim.rodar(w, 20)
+        r.checa(abs(c.x - 5) < 3 and not c.alvo, "HP 30%%: nao saiu para a quest nem pegou alvo (x=%.1f alvo=%s)" % (c.x, c.alvo))
+        est = c.L.eval("WBOT.estadoTexto or ''")
+        r.checa("Waiting HP" in str(est), "status avisa a espera (%s)" % est)
+        c.hp = 1000
+        sim.rodar(w, 90)
+        r.checa(31241 in [q for _, q in c.entregues] or c.L.eval("uiTaskCanFinishTask and uiTaskCanFinishTask(31241)"),
+                "HP de volta: fez a quest (entregues %s)" % c.entregues)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
 def quest_boss_disputado_pula():
     """v2.91 (log: Elite Wolf King com muita gente batendo; o bot nao matava e nao saia): quest de boss sem progresso por
     WBOT_Q_SEM_PROGRESSO_BOSS s fica de lado, mesmo sendo a unica marcada."""
@@ -3269,6 +3299,11 @@ def rota_cadeia_e_lote_perto():
         zhang["quests"].remove(30952)
         vil["quests"].append(30952)
         w.quests[30952]["entrega_npc"] = zhang["id"]
+        # v2.125: cadeia SCENARIO no mesmo Villager, com Scenario desmarcado: nao pode ser pega
+        w.add_quest_matar(30954, "Mysterious Altar", 8704, "Snake", 1, 90, 30, 1, npc_entrega=("Hunter Zhang", 1, 150, 40))
+        zhang["quests"].remove(30954)
+        vil["quests"].insert(0, 30954)
+        w.quests[30954]["entrega_npc"] = zhang["id"]
         # quest de outro NPC longe (mesma zona): o lote nao pode ir buscar
         w.add_quest_matar(30953, "Far Giver", 8703, "Black Wolf", 1, 70, -10, 3, npc_entrega=("Hunter Hun", 1, 400, 0))
         w.add_grupo(3, 8703, "Black Wolf", 1, 70, -10, raio=4, hp=120)
@@ -3280,11 +3315,11 @@ def rota_cadeia_e_lote_perto():
         c.lua("WBOT_QROTA[30953] = {5, 1, 99, 0, 9000, {}, %d, %d, {1, 70, -10, 3}}" % (hun["tipo"], hun["tipo"]))
         for n in (vil, zhang, hun):
             c.lua("WBOT_QROTA_NPC[%d] = {'%s', 1, %d, %d}" % (n["tipo"], n["nome"], n["x"], n["y"]))
-        c.lua("WBOT_QTIPO = WBOT_QTIPO or {}; WBOT_QTIPO[30952] = 1")      # elite
-        c.lua("WBOT_QUNICA = {[30952] = 1, [30953] = 1}; WBOT_QCADEIA = {[30952] = 1}")
+        c.lua("WBOT_QTIPO = WBOT_QTIPO or {}; WBOT_QTIPO[30952] = 1; WBOT_QTIPO[30954] = 11")      # elite / scenario
+        c.lua("WBOT_QUNICA = {[30952] = 1, [30953] = 1}; WBOT_QCADEIA = {[30952] = 1, [30954] = 1}")
         c.lua("WBOT_ZONAS = {{1, 1, -100, 100, 600, -100, 1, 60, 'Zone'}}")
         # elite desmarcado; "Next quests after delivery" ligado; a 30951 ja completa
-        c.lua("WBOT_SetCfg('WBotQRota', '1'); WBOT_SetCfg('WBotQPxO', '1'); WBOT_SetCfg('WBotQPxE', '0'); WBOT_SetCfg('WBotQProx', '1')")
+        c.lua("WBOT_SetCfg('WBotQRota', '1'); WBOT_SetCfg('WBotQPxO', '1'); WBOT_SetCfg('WBotQPxE', '0'); WBOT_SetCfg('WBotQPxS', '0'); WBOT_SetCfg('WBotQProx', '1')")
         c.dar_quest(30951, feito=3)
         c.lua("WBOT_QLigarDesligar(true)")
         sim.rodar(w, 40)
@@ -3292,6 +3327,7 @@ def rota_cadeia_e_lote_perto():
         r.checa(30951 in c.feitas, "entregou a 30951 (%s)" % c.entregues)
         r.checa(30952 in qs, "pegou a quest de cadeia (elite, tipo desmarcado) no mesmo NPC (%s)" % c.aceitas)
         r.checa(30953 not in qs, "o lote nao foi ao NPC longe (%s)" % c.aceitas)
+        r.checa(30954 not in qs, "nao pegou a cadeia scenario com Scenario desmarcado (%s)" % c.aceitas)
         checa_erros(r, [c])
     finally:
         w.fechar()
@@ -3517,5 +3553,5 @@ def quest_darkness_valley_ignorada():
         w.fechar()
     return r
 
-TODOS = [fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+TODOS = [quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

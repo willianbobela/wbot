@@ -139,7 +139,13 @@ function WBOT_QProxTipoOk(id, texto, noNpc)
 	if WBOT_QZonaIgnorada(id) then return false end   -- v2.79
 	if WBOT_QNivelOk(id) == false then return false end   -- v1.158
 	if WBOT_QEhColeta(id) then return false end   -- v2.19: quest de item no chao (a coleta nao funciona no oficial)
-	if noNpc and WBOT_QCadeia(id) then return true end   -- v2.89
+	-- v2.125 (print do usuario: pegou o Mysterious Altar (scenario) com Scenario desmarcado): a cadeia so passa por cima
+	-- do tipo comum/elite; scenario e myth desmarcados nunca entram
+	if noNpc and WBOT_QCadeia(id) then
+		local t = WBOT_QTipoDe(id, texto)
+		if (t ~= 11 and t ~= 2) or WBOT_QTipoMarcado(id, texto) then return true end
+		return false
+	end
 	-- v1.187: quest de troca (item que nao se consegue no caminho, ex. 50 Illustration para o Mount Admin) ou sem XP:
 	-- nem a rota nem o "Take next quests" pegam
 	if WBOT_QFORA and WBOT_QFORA[id] then return false end

@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.123, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.125, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,12 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.125
+- Quest route / "Next quests after delivery": Scenario and Myth quests are no longer taken when their box is unchecked (also for chain quests).
+
+Changes in v2.124
+- Quest mode: "Attack target if HP % >=" now works everywhere (not only in caves). Below that HP the bot waits before the next quest step and does not pull monsters; if attacked, it still fights back.
 
 Changes in v2.123
 - Auction: Read market now also searches by the name of each item in the Auction grid (the game returns at most 48 listings per search, so items like Medium Emerald were missed).

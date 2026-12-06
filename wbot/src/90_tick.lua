@@ -276,7 +276,7 @@ function WBOT_Tick()
 
 	if not vivo then
 		if WBOT.modoQuest and WBOT.semCaca then    -- v1.49: CAVE com HP abaixo da %: nao puxa monstro
-			WBOT_Estado("Cave: waiting HP to attack")
+			WBOT_Estado(WBOT.semCacaHp and WBOT.qHpTxt or "Cave: waiting HP to attack")
 			return
 		end
 		if agora >= WBOT.proxAlvo then   -- v1.131: TAB primeiro (o mais perto); por tipo so se o TAB pegar outro

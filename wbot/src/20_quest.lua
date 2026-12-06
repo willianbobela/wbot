@@ -1244,6 +1244,45 @@ function WBOT_QBossVigia(agora)
 	return true
 end
 
+-- v2.124 (print do usuario: Char64 com 12% de HP saindo para a quest e lutando): "Attack target if HP % >="
+-- (WBotCvHpOn + WBotCvHp, painel Quest) so valia dentro da rota da cave (v1.49). Agora vale no modo Quest em todo
+-- lugar: com o HP abaixo da %, nao vai ao proximo passo da quest (alvo, entrega, NPC) nem puxa monstro (TAB); fica
+-- parado esperando o HP subir (o descanso normal usa as pocoes de descanso). Apanhando, luta ("Fighting attackers
+-- first", como antes). Na rota da cave continua a regra da 30_cave.
+function WBOT_QHpAbaixo()
+	if WBOT_GetCfg("WBotCvHpOn") ~= "1" then return false end
+	local h, hm = uiGetMyInfo("Hp")
+	if not (h and hm and hm > 0) then return false end
+	local lim = tonumber(WBOT_GetCfg("WBotCvHp") or "") or 60
+	local php = h * 100 / hm
+	return php < lim, math.floor(php), lim
+end
+
+function WBOT_QHpEspera(agora)
+	local cc, cx, cy = WBOT_Posicao()
+	local naCave = cc and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cc]
+	local baixo, php, lim = WBOT_QHpAbaixo()
+	if naCave or not baixo or not cx or WBOT_Apanhando(agora) then
+		if WBOT.semCacaHp then WBOT.semCaca, WBOT.semCacaHp = false, nil end
+		WBOT.qHpEsperando = nil
+		return false
+	end
+	local lid, _, _, _, _, _, _, _, lhp = uiUserGetTargetInfo()
+	if WBOT.qLutaAntes and lid and lid ~= 0 and lhp and lhp > 0 and WBOT_EmBatalha(agora) then return false end
+	if lid and lid ~= 0 and lhp and lhp > 0 and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME) then
+		pcall(uiUserSetTarget, 0)       -- mob vivo que nao esta batendo: nao puxa com o HP baixo
+	end
+	if not WBOT.qHpEsperando then
+		WBOT.qHpEsperando = true
+		WBOT_IrFim()
+		if WBOT_Log then pcall(WBOT_Log, string.format("QUEST HP %d%% below %d%%: waiting before the next step", php, lim)) end
+	end
+	if not WBOT.descansando or WBOT.ini == nil or WBOT.ini[1] ~= cc then WBOT.ini = {cc, cx, cy} end
+	WBOT.semCaca, WBOT.semCacaHp = true, true
+	WBOT.qHpTxt = string.format("Waiting HP %d%% (attack at %d%%)", php, lim)
+	return true
+end
+
 function WBOT_Quest(agora)
 	WBOT.qAlvoNome = nil
 	if WBOT_FilaOcupada() then return true end
@@ -1254,6 +1293,7 @@ function WBOT_Quest(agora)
 	end
 	if WBOT_QConcluir(agora) then return true end
 	if WBOT_QReaceitar(agora) then return true end
+	if WBOT_QHpEspera(agora) then return false end   -- v2.124
 	-- v2.93: o lider indo a um NPC longe pegar quest nao passava pelas esperas do time
 	if WBOT.qProx and (WBOT_SyncLigado() or WBOT_TimeQuestLigado()) and WBOT_QProxLonge()
 			and not WBOT_Apanhando(agora) and WBOT_SyncPapel(agora) == "lider" then
