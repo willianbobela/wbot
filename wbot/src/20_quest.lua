@@ -1788,6 +1788,11 @@ function WBOT_Quest(agora)
 	else
 		WBOT.ini = {c, o[2], o[3]}
 	end
+	-- v2.131: lugar onde cacei esta quest (o lider volta para ca enquanto espera o time terminar)
+	if WBOT.ini and WBOT.ini[1] == c then
+		WBOT.qLugar = WBOT.qLugar or {}
+		WBOT.qLugar[q] = {WBOT.ini[1], WBOT.ini[2], WBOT.ini[3]}
+	end
 	if o[4] ~= "" and agora >= (WBOT.qSemFiltroAte or 0) then
 		WBOT.qAlvoNome = o[4]
 		WBOT.qAlvoNomes = a.nomes   -- monstros de todos os alvos que faltam: ataca qualquer um deles que aparecer

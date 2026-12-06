@@ -1026,13 +1026,8 @@ end
 function WBOT_BolsaIrAgora(fase)
 	local agora = WBOT_Agora()
 	local B = WBOT.bolsa
-	if B then
-		if B.so == fase then
-			WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[fase] .. ": cancelled", false)
-			WBOT_Estado(WBOT.ligado and "Running" or "Stopped")
-		else
-			WBOT_BolsaAviso(agora, "the bag is already busy (" .. tostring(B.fase or B.so or "bag full") .. ")", true)
-		end
+	if B then   -- v2.126: botao = Cancel enquanto qualquer ida (botao ou bolsa cheia) esta em andamento
+		WBOT_BolsaCancelar(agora)
 		return
 	end
 	local _, lst = WBOT_BolsaCheia()
@@ -1062,6 +1057,34 @@ function WBOT_BolsaIrAgora(fase)
 	WBOT.bolsaSemAte = nil
 	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase}
 	if WBOT_Log then pcall(WBOT_Log, "BAG go " .. WBOT_BOLSA_NOMES[fase] .. " (button): " .. table.getn(itens) .. " item(s)") end
+end
+
+-- v2.126 (pedido do usuario: "tem que ter um botao pra cancelar, cliquei sem querer e nao tem como voltar"):
+-- enquanto uma ida da bolsa (Go sell/warehouse/mail/auctioneer, Read market ou bolsa cheia) ou o Send pelo Post
+-- Officer esta em andamento, os botoes mostram "Cancel" e o clique para tudo e volta ao que fazia.
+WBOT_BOLSA_BOTOES = {btIrVender = "Go sell", btIrBanco = "Go warehouse", btIrCorreio = "Go mail",
+	btIrLeilao = "Go auctioneer", btLeMercado = "Read market"}
+
+function WBOT_BolsaCancelar(agora)
+	local B = WBOT.bolsa
+	if B == nil then return end
+	local nome = WBOT_BOLSA_NOMES[B.so or B.fase or ""] or "bag full"
+	WBOT_BolsaFim(agora, nome .. ": cancelled", false)
+	WBOT.bolsaSemAte = agora + WBOT_BOLSA_ESPERA   -- a bolsa cheia nao recomeca na hora
+	if WBOT_LeSt then pcall(WBOT_LeSt, nome .. ": cancelled") end
+	WBOT_Estado(WBOT.ligado and "Running" or "Stopped")
+	if WBOT_Log then pcall(WBOT_Log, "BAG cancelled by the user (" .. nome .. ")") end
+	WBOT_BolsaBotoes()
+end
+
+function WBOT_BolsaBotoes()
+	local ocupado = WBOT.bolsa ~= nil
+	for nome, txt in pairs(WBOT_BOLSA_BOTOES) do
+		local b = WBOT_Filho(nome)
+		if b then pcall(b.SetText, b, ocupado and "Cancel" or txt) end
+	end
+	local b = WBOT_Filho("btMailEnviar")
+	if b then pcall(b.SetText, b, WBOT.mailJob and "Cancel" or "Send") end
 end
 
 function WBOT_BolsaIrVenderClique() WBOT_BolsaIrAgora("vender") end
@@ -1186,6 +1209,12 @@ end
 
 function WBOT_MailEnviarClique()
 	local agora = WBOT_Agora()
+	if WBOT.mailJob then   -- v2.126: Send = Cancel indo ao Post Officer
+		WBOT_MailJobFim("Cancelled.", false)
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		WBOT_BolsaBotoes()
+		return
+	end
 	if WBOT.mailDireto and WBOT.mailDireto.res == nil then WBOT_MailSt("Wait: sending..."); return end
 	if WBOT.bolsa and WBOT.bolsa.mail then WBOT_MailSt("Wait: the bot is mailing (bag full)."); return end
 	local dest = WBOT_CorreioNome()
@@ -1215,7 +1244,6 @@ function WBOT_MailEnviarClique()
 		WBOT_MailSt("Not enough money (postage " .. post .. " copper).")
 		return
 	end
-	if WBOT.mailJob then WBOT_MailSt("Wait: going to the Post Officer..."); return end
 	local P = {tit = tit, dest = dest, txt = txt, oid = oid, din = din}
 	if WBOT_MailPeloNpc() and not WBOT_BolsaJanelaAberta("correio") then
 		WBOT_MailJobComecar(agora, P, "official server: only from the Post Officer")

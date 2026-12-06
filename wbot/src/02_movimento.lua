@@ -121,9 +121,10 @@ WBOT_PERSEGUIR_INTERVALO = 4
 WBOT_PERSEGUIR_MIN = 10
 WBOT_PERSEGUIR_PARADO = 2
 WBOT_PERSEGUIR_ESPERA = 4
+WBOT_PERSEGUIR_RAPIDO = 0.5
 
 -- true = pediu agora
-function WBOT_Perseguir(agora, fonte, cena, x, y)
+function WBOT_Perseguir(agora, fonte, cena, x, y, rapido)
 	if x == nil or y == nil then return false end
 	local c, mx, my = WBOT_Posicao()
 	if c == nil then return false end
@@ -136,8 +137,10 @@ function WBOT_Perseguir(agora, fonte, cena, x, y)
 	if not pedir and math.sqrt((P.x - mx) * (P.x - mx) + (P.y - my) * (P.y - my)) <= 3 and dmov > 2 then pedir = true end
 	-- perto (< 25) o intervalo e curto: andar curto nao sofre com o replanejamento; longe, WBOT_PERSEGUIR_INTERVALO
 	local intervalo = dmim < 25 and 1.5 or WBOT_PERSEGUIR_INTERVALO
+	-- v2.130: rapido (Follow na cave: andar reto, sem replanejar) = de novo a cada 0,5 s se ele andou 2
+	if rapido then intervalo = WBOT_PERSEGUIR_RAPIDO end
 	if not pedir and agora - P.quando >= intervalo then
-		if dmov > math.max(dmim < 25 and 3 or WBOT_PERSEGUIR_MIN, dmim * 0.25) then pedir = true end
+		if dmov > (rapido and 2 or math.max(dmim < 25 and 3 or WBOT_PERSEGUIR_MIN, dmim * 0.25)) then pedir = true end
 		-- parado: compara com onde eu estava ha WBOT_PERSEGUIR_ESPERA s
 		if agora - (P.marcaT or P.quando) >= WBOT_PERSEGUIR_ESPERA then
 			local andei = math.sqrt((mx - (P.marcaX or mx)) * (mx - (P.marcaX or mx)) + (my - (P.marcaY or my)) * (my - (P.marcaY or my)))

@@ -99,6 +99,7 @@ class Mundo:
         self.escala_dist = 1.0       # v2.10: escala do uiUserGetTargetDistance (desconhecida no jogo)
         self.portao_seleciona = True  # v2.40: no 003 o clique abriu o Ice Gate sem deixa-lo selecionado
         self.portao_tela = 6.0        # v2.39: raio (mapa) em que um clique na tela acerta o portao
+        self.duelos = []             # v2.127: (personagem, tipo) de cada duelo pedido
         self.esconder_tipos = set()  # v2.38: tipos que a lista de objetos por tipo nao devolve (Ice Gate no 003)
         self.portoes_abertos = 0
         self.portoes_cortados = 0
@@ -803,6 +804,9 @@ class Personagem:
                 elif f == "auction":                         # v2.120 (o auction_get vem antes, como no oficial)
                     itens.append('<Item text="Get items" hlink="String:auction_get:NA?NA=0"/>')
                     itens.append('<Item text="Auction" hlink="String:auction:NA?NA=0"/>')
+            dq = n.get("duelo")                           # v2.127: Nanmu Guard (quest 559): link do duelo
+            if dq and dq in L_ref.quests and L_ref.quests[dq]["feito"] < L_ref.quests[dq]["qtd"]:
+                itens.append('<Item text="Duel" hlink="String:NpcDialog:duel"/>')
             if n.get("saida"):                            # v2.97: NPC de saida da cave (RequestLeaveEctype)
                 itens.append('<Item text="Leave" hlink="String:RequestLeaveEctype:Cave?id=%d"/>' % n["cena"])
             if n.get("estacao"):                          # v2.87: links das linhas de teleporte
@@ -824,6 +828,14 @@ class Personagem:
 
         def post(link):
             link = str(link or "")
+            if link.startswith("NpcDialog:duel"):           # v2.127: o NPC vira inimigo de quem pediu
+                for n in mundo.npcs:
+                    if n.get("duelo") and n["cena"] == L_ref.cena and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 8:
+                        m = mundo.add_mob(n["tipo"], n["nome"], n["cena"], n["x"] + 1, n["y"], hp=250, dano=10)
+                        m.aggro = L_ref.nome
+                        mundo.duelos.append((L_ref.nome, n["tipo"]))
+                        break
+                return
             if link.startswith("npc_shop:sale"):            # v2.110
                 n = npc_func_perto("shop")
                 if n:

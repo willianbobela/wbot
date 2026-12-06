@@ -395,14 +395,8 @@ end
 function WBOT_LeilaoIr(fase)
 	local agora = WBOT_Agora()
 	local B = WBOT.bolsa
-	if B then
-		if B.so == fase then
-			WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[fase] .. ": cancelled", false)
-			WBOT_LeSt(WBOT_BOLSA_NOMES[fase] .. ": cancelled")
-			WBOT_Estado(WBOT.ligado and "Running" or "Stopped")
-		else
-			WBOT_LeSt("The bag is busy (" .. tostring(B.fase or B.so or "bag full") .. ").")
-		end
+	if B then   -- v2.126: botao = Cancel
+		WBOT_BolsaCancelar(agora)
 		return
 	end
 	if not WBOT_LeilaoFuncoes(fase) then

@@ -235,7 +235,9 @@ function WBOT_FollowAndar(agora, m, F)
 	end
 	F.apAgora = false
 	-- v2.2: sem repedir a cada 1 s (cada pedido replaneja a rota e, longe, o personagem nao saia do lugar)
-	if WBOT_Perseguir(agora, "follow", m.c, m.x, m.y) then F.dest = {m.c, m.x, m.y} end
+	-- v2.130: na cave com rota desenhada o andar e reto (sem replanejar): pede de novo bem mais rapido
+	local naCave = WBOT_CAVE_ROTA and c0 and WBOT_CAVE_ROTA[c0] ~= nil
+	if WBOT_Perseguir(agora, "follow", m.c, m.x, m.y, naCave) then F.dest = {m.c, m.x, m.y} end
 end
 -- ===== v2.33: seguir dentro da cave pela rota desenhada (WBOT_CAVE_ROTA). Antes (v1.179) so entrava na rota depois de
 -- 3 s travado com ELE parado; ele andando zerava a conta e, andando mais de 10, a rota era largada: o seguidor voltava
@@ -249,6 +251,9 @@ WBOT_FOLLOW_CAVE_CHEGOU = 3     -- distancia do ponto da rota para dar o ponto p
 WBOT_FOLLOW_CAVE_ENTRA = 6      -- mais longe que isso da rota = vai primeiro ao ponto da rota mais perto
 WBOT_FOLLOW_CAVE_PARADO = 3     -- s sem andar indo a um ponto = pede de novo; na 2a vez pula o ponto
 WBOT_FOLLOW_CAVE_ATALHO = 9     -- pontos da rota a ate isso um do outro se ligam (a rota passa de novo)
+WBOT_FOLLOW_CAVE_PRESO = 1.5    -- v2.130: s sem andar indo ate ele = reta bloqueada, vai pela rota
+WBOT_FOLLOW_CAVE_ANDOU = 1      -- andei mais que isso = nao travado
+WBOT_FOLLOW_CAVE_TEIMA = 8      -- travou de novo ate isso depois de largar a rota = rota ate o ponto dele
 
 function WBOT_FollowCaveRota(agora, m, F, c0)
 	local rota = WBOT_CAVE_ROTA and c0 and WBOT_CAVE_ROTA[c0]
@@ -266,20 +271,32 @@ function WBOT_FollowCaveRota(agora, m, F, c0)
 	end
 	local R = F.cr
 	if R == nil then
-		if dist <= WBOT_FOLLOW_CAVE_RETA and not F.ap then return false end
-		if agora < (F.crFimAte or 0) and not F.ap then return false end   -- acabou ha pouco (ele fora da rota): reta
+		-- v2.130 (usuario: "o follow dentro da BV esta muito ruim, priorize a linha reta, se nao der, pega rota"): log do
+		-- AKG12/13/15: com o seguido a 20 (reta livre) o modo rota entrava so pela distancia e levava para o norte
+		-- (580,202 -> 582,172) e de volta. Agora a rota so entra travado na reta: sem andar WBOT_FOLLOW_CAVE_PRESO s
+		-- indo ate ele (ou o auto path antigo, F.ap). Ele andando nao zera a conta (na cave a reta bate na pedra igual).
+		local CP = F.crPreso
+		if CP == nil or agora - CP.ult > 0.8 or dist <= WBOT_FOLLOW_CAVE_FIM or math.abs(mx - CP.mx) + math.abs(my - CP.my) > WBOT_FOLLOW_CAVE_ANDOU then
+			F.crPreso = {t = agora, ult = agora, mx = mx, my = my}
+		else
+			CP.ult = agora
+		end
+		local travado = F.crPreso and agora - F.crPreso.t >= WBOT_FOLLOW_CAVE_PRESO
+		if not travado and not F.ap then return false end
+		F.crPreso = nil
+		local teimoso = agora - (F.crSaiu or -999) < WBOT_FOLLOW_CAVE_TEIMA   -- travou logo depois de largar a rota
 		local i, di = perto(mx, my)
 		local j = perto(m.x, m.y)
 		local k = i
 		if di <= WBOT_FOLLOW_CAVE_ENTRA and i ~= j then k = WBOT_RotaGrafoProx(rota, i, j, WBOT_FOLLOW_CAVE_ATALHO) or i end
-		R = {k = k, pedido = 0, mx = mx, my = my, parado = agora, falhas = 0}
+		R = {k = k, pedido = 0, mx = mx, my = my, parado = agora, falhas = 0, teimoso = teimoso}
 		F.cr = R
 		F.ap, F.preso = nil, nil
-		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: from point %d (me %d,%d) to point %d (%s at %d,%d, dist %d)",
-			k, mx, my, j, m.nome, m.x, m.y, dist)) end
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: straight line blocked at %d,%d; from point %d to point %d (%s at %d,%d, dist %d)%s",
+			mx, my, k, j, m.nome, m.x, m.y, dist, teimoso and " (until his point)" or "")) end
 	end
 	if dist <= WBOT_FOLLOW_CAVE_FIM then          -- cheguei nele
-		F.cr = nil
+		F.cr, F.crSaiu = nil, agora
 		return false
 	end
 	local j = perto(m.x, m.y)
@@ -287,7 +304,14 @@ function WBOT_FollowCaveRota(agora, m, F, c0)
 	local dk = math.sqrt((mx - q[1]) * (mx - q[1]) + (my - q[2]) * (my - q[2]))
 	if dk <= WBOT_FOLLOW_CAVE_CHEGOU then
 		if R.k == j then                            -- no ponto da rota mais perto dele: daqui e reta
-			F.cr, F.crFimAte = nil, agora + 6
+			F.cr, F.crSaiu = nil, agora
+			return false
+		end
+		-- v2.130: a cada ponto alcancado, perto dele (<= WBOT_FOLLOW_CAVE_RETA) tenta a reta de novo; se travar logo
+		-- (WBOT_FOLLOW_CAVE_TEIMA s), a proxima rota vai ate o ponto dele sem largar
+		if not R.teimoso and dist <= WBOT_FOLLOW_CAVE_RETA then
+			F.cr, F.crSaiu = nil, agora
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: %s at %d, trying the straight line again", m.nome, dist)) end
 			return false
 		end
 		R.k = WBOT_RotaGrafoProx(rota, R.k, j, WBOT_FOLLOW_CAVE_ATALHO) or j
@@ -1121,7 +1145,7 @@ function WBOT_Follow(agora)
 	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
 	F.hp = m.hp
 	WBOT.followDist, WBOT.followDistT = nil, nil   -- v2.105: distancia ao seguido (a Fay nao segura o Follow longe dele)
-	local inimigo, posArq, teleArq, montArq, _, _, sitArq = WBOT_FollowLerLuta(agora, m.nome)
+	local inimigo, posArq, teleArq, montArq, _, apanhaArq, sitArq = WBOT_FollowLerLuta(agora, m.nome)
 	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
 	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
 	local emLuta = (inimigo ~= nil and inimigo ~= 0) or agora - (F.hpCaiu or -999) < WBOT_FOLLOW_LUTA
@@ -1232,6 +1256,7 @@ function WBOT_Follow(agora)
 	-- v2.52 fez para o membro do time no modo Quest)
 	if WBOT_FollowLootPendente() then
 		WBOT_FollowSt("Follow: looting the body")
+		WBOT.followSoAlvo = {ate = agora + 0.6}   -- v2.129: depois do loot nao puxa outro mob (TAB)
 		return cacaAqui()
 	end
 	-- v2.96: Sync Sit Down (X): ele sentado = sento junto e nao ataco
@@ -1242,6 +1267,12 @@ function WBOT_Follow(agora)
 		WBOT_FollowSt("Follow: " .. m.nome .. " offline")
 		return true
 	end
+	-- v2.127: quest de duelo (559 The Test of Green Scarp): o Nanmu Guard so luta com quem clicou nele; atacar o alvo
+	-- do seguido dava "Invalid target". Quem segue faz o proprio duelo (clique direito no NPC + link duel, WBOT_QDuelo)
+	local okD, rD = pcall(WBOT_FollowDuelo, agora, F, m, c, x, y, dist)
+	if not okD and WBOT_Log then pcall(WBOT_Log, "FOLLOW duel error: " .. tostring(rD)) end
+	if okD and rD == true then return true end
+	if okD and rD == false then return cacaAqui() end
 	-- v2.94: "Take leader's quests, deliver when he delivers"
 	if not emLuta or (WBOT.qProx and WBOT.qProx.follow) or (F.q and F.q.ent) then
 		local okQ, rQ = pcall(WBOT_FollowQuest, agora, F, m, c, x, y, dist)
@@ -1263,12 +1294,19 @@ function WBOT_Follow(agora)
 			return true
 		end
 		inimigo = WBOT_AlvoDeOutro(inimigo)   -- v1.188
+		-- v2.129 (usuario: "o seguido matou o alvo e os seguidores buscam outro, mas ele nao atacou mais ninguem"):
+		-- com o WBOT dele (arquivo), so ataco o alvo dele; procurar o inimigo mais perto (TAB) so se eu apanho ou ele
+		-- esta apanhando agora. Sem o arquivo dele (sem WBOT), o HP dele caindo continua valendo (como antes).
+		local livre = agora < (WBOT.hpCaiuAte or 0) or posArq == nil or apanhaArq == true
 		if inimigo ~= nil and inimigo ~= 0 and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, inimigo, 1.5,
 				"follow " .. m.nome) then   -- v2.0: arbitro (os filtros nao trocam o alvo)
 			WBOT_FollowSt("Follow: attacking " .. m.nome .. "'s target")
-		else
+		elseif livre then
 			WBOT_FollowSt("Follow: " .. m.nome .. " in battle (nearest enemy)")
+		else
+			WBOT_FollowSt("Follow: waiting for " .. m.nome .. "'s next target")
 		end
+		if not livre then WBOT.followSoAlvo = {ate = agora + 0.6, id = inimigo} end
 		return cacaAqui()
 	end
 	-- fora de batalha: segue
@@ -1337,6 +1375,7 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	F.q = FQ
 	local px = WBOT.qProx
 	if px and px.follow then
+		WBOT.followQPend = agora + 3
 		if WBOT_QProximas(agora) then
 			WBOT_FollowSt("Follow: taking " .. tostring(px.alvo) .. " like " .. m.nome)
 			return true
@@ -1349,6 +1388,7 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	-- e a quest so saiu da lista dele 25 s depois): o clique dele no link de entrega (wbot_link_<nome>.txt) ja conta
 	-- como entregue; entrego junto, sem esperar a quest sair da lista dele
 	FQ.ent2 = FQ.ent2 or {}
+	FQ.ac2 = FQ.ac2 or {}
 	local LR = WBOT_LinkLer(m.nome)
 	if (LR == nil or LR.seq == nil) and FQ.linkSeq == nil then FQ.linkSeq = 0 end   -- sem arquivo: o 1o clique vale
 	if LR and LR.seq then
@@ -1361,6 +1401,13 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 				if id and FQ.ent2[id] == nil then
 					FQ.ent2[id] = agora
 					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " clicked to deliver quest " .. id .. ": delivering mine now") end
+				end
+				-- v2.128: o clique dele no TryAccept ja conta como "pegou" (antes esperava a quest aparecer na lista dele)
+				local _, _, ia = string.find(l, "TryAccept%?id=(%d+)")
+				ia = tonumber(ia)
+				if ia and FQ.ac2[ia] == nil then
+					FQ.ac2[ia] = {agora, LR}
+					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " clicked to take quest " .. ia .. ": taking it now") end
 				end
 			end
 		end
@@ -1378,8 +1425,10 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 			local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[8]]
 			if e == nil and n then e = {n[2], n[3], n[4], n[1], r[8]} end
 			if e and (FQ.ent == q or (e[1] == c and WBOT_QDist(e) <= WBOT_FOLLOW_Q_PERTO)) then
+				WBOT.followQPend = agora + 3   -- v2.128: o encantar "depois de quest" nao segura o tick agora
 				if FQ.ent ~= q then
 					FQ.ent, FQ.entDesde = q, agora
+					WBOT.qTentativas = 0          -- v2.128: 1a tentativa = interacao pelo tipo (a que abre)
 					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " delivered quest " .. q .. ": delivering mine") end
 				end
 				if agora - FQ.entDesde > WBOT_FOLLOW_Q_ENTREGA_MAX then
@@ -1404,17 +1453,41 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 		end
 	end
 	if FQ.ent then FQ.ent = nil; WBOT.qEntregando = nil end
-	-- (2) pegar o que ele tem e eu nao (so perto dele)
+	-- (2) pegar o que ele tem e eu nao (so perto dele); v2.128: primeiro o que ele acabou de clicar para pegar
 	if dist > WBOT_FOLLOW_LONGE then return false end
+	-- v2.131 (log do AKG, quest 275: o lider esperou 120 s o AKG04 pegar a quest, mas o Sun Nan estava a 241 e quem
+	-- segue so pegava a ate WBOT_FOLLOW_Q_PERTO): o lider grava na linha 5 do qtem quem ele espera pegar qual quest;
+	-- sou eu = vou ao NPC que da a qualquer distancia (o caminho do modo Quest, com teleporte) e depois volto a seguir
+	local meu = WBOT_CfgNome and WBOT_CfgNome()
+	local pedida = meu and LT.pede and LT.pede[string.gsub(tostring(meu), "[,:]", "_")]
+	local cand, visto = {}, {}
+	if pedida then table.insert(cand, pedida); visto[pedida] = true end
+	for q, v in pairs(FQ.ac2) do
+		if agora - v[1] > WBOT_FOLLOW_Q_CLIQUE then FQ.ac2[q] = nil
+		else table.insert(cand, q); visto[q] = true end
+	end
 	for _, q in ipairs(LT.lista) do
+		if not visto[q] then table.insert(cand, q); visto[q] = true end
+	end
+	for _, q in ipairs(cand) do
 		local fim = uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q)
 		if not WBOT_QAceitaJa(q) and not fim and (FQ.tent[q] or 0) <= agora then
 			local npc = WBOT_QDadorLoc(q)   -- v2.113: tambem reputacao
-			if npc and npc[1] == c and WBOT_QDist(npc) <= WBOT_FOLLOW_Q_PERTO then
-				FQ.tent[q] = agora + WBOT_FOLLOW_Q_DENOVO
-				WBOT.qProx = {npc = npc, ate = agora + 90, falas = 0, proxFalar = agora, tentou = {}, alvo = q,
-					sync = true, follow = true}
-				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(npc[4])) end
+			local ac = FQ.ac2[q]
+			if npc == nil and ac and ac[2] and ac[2].cena and ac[2].nome then
+				-- sem dados de quem da: o NPC onde ele clicou
+				npc = {ac[2].cena, ac[2].x, ac[2].y, ac[2].nome, WBOT_TipoPorNome and WBOT_TipoPorNome(ac[2].nome)}
+			end
+			local longeNpc = npc and (npc[1] ~= c or WBOT_QDist(npc) > WBOT_FOLLOW_Q_PERTO)
+			if npc and (not longeNpc or q == pedida) then
+				FQ.tent[q] = agora + (longeNpc and 120 or WBOT_FOLLOW_Q_DENOVO)
+				WBOT.followQPend = agora + 3
+				WBOT.qTentativas = 0          -- v2.128: 1a tentativa = interacao pelo tipo (a que abre)
+				local dn = WBOT_QDist(npc)
+				WBOT.qProx = {npc = npc, ate = agora + 90 + (dn < 99999 and dn / 2 or 300), falas = 0, proxFalar = agora,
+					tentou = {}, alvo = q, sync = true, follow = true}
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " has quest " .. q .. ": taking it at " .. tostring(npc[4])
+					.. (longeNpc and string.format(" (%s is waiting for me, %d away)", m.nome, math.floor(dn)) or "")) end
 				WBOT_FollowSt("Follow: taking " .. q .. " like " .. m.nome)
 				return true
 			end
@@ -1424,6 +1497,41 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 end
 
 -- v2.104: loot pendente (o mesmo teste da v2.52 no 40_time)
+-- v2.127: duelo de quest no Follow. Quest de duelo aceita (WBOT_QDUELO) e ainda nao completa, com o NPC do duelo a
+-- ate WBOT_FOLLOW_DUELO_PERTO de mim e o seguido nao longe: o mesmo fluxo do modo Quest (anda ate o NPC, abre o
+-- dialogo como o clique direito, clica "duel" e luta). true = cuidando; false = lutar (a caca ataca o NPC); nil = nada
+WBOT_FOLLOW_DUELO_PERTO = 60
+
+function WBOT_FollowDuelo(agora, F, m, c, x, y, dist)
+	if WBOT_QDUELO == nil or c == nil then return nil end
+	if dist and dist > WBOT_FOLLOW_DUELO_PERTO * 2 and dist < 99999 then WBOT.qDuelo = nil; return nil end
+	local qd, md = nil, nil
+	for q, lst in pairs(WBOT_QDUELO) do
+		if WBOT_QAceitaJa(q) and uiTaskCanFinishTask(q) ~= true then
+			for _, v in ipairs(lst) do
+				if v[3] == c then
+					local d = math.sqrt((x - v[4]) * (x - v[4]) + (y - v[5]) * (y - v[5]))
+					if d <= WBOT_FOLLOW_DUELO_PERTO and (md == nil or d < md) then qd, md = q, d end
+				end
+			end
+		end
+	end
+	if qd == nil then
+		if WBOT.qDuelo and WBOT.qDuelo.follow then WBOT.qDuelo = nil end
+		return nil
+	end
+	if WBOT.qDuelo == nil or WBOT.qDuelo.q ~= qd then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW duel: quest " .. qd .. " not complete, doing my own duel") end
+	end
+	WBOT.followQAte = agora + 2          -- o WBOT_QEvento trata o dialogo (link duel)
+	WBOT.followMontadoAte = nil
+	local r = WBOT_QDuelo(agora, qd)
+	if WBOT.qDuelo then WBOT.qDuelo.follow = true end
+	if r == nil then return nil end
+	WBOT_FollowSt(r and ("Follow: duel for quest " .. qd) or ("Follow: dueling for quest " .. qd))
+	return r
+end
+
 function WBOT_FollowLootPendente()
 	if WBOT.loot then return true end
 	if not WBOT_LootLigado() then return false end

@@ -6,7 +6,7 @@
 -- dialogo e clica no Accept (clique real). A quest aceita entra marcada no painel. Tipo: WBOT_QTIPO (task.dat oficial)
 -- ou o sufixo do nome no link (" (elite)", " (scenario)", " (myth)", msg_task_dif_1..3).
 WBOT_QPROX_TEMPO = 90        -- s procurando quests novas depois de uma entrega
-WBOT_QPROX_FALAS = 6         -- vezes que abre o dialogo do NPC
+WBOT_QPROX_FALAS = 8         -- vezes que abre o dialogo do NPC
 WBOT_QPROX_ACEITAR = 15      -- s esperando uma quest entrar na lista depois do clique
 
 function WBOT_QProxLigado()
@@ -216,6 +216,7 @@ function WBOT_QProxLonge()
 	return WBOT_QDist(px.npc) > WBOT_ROTA_LOTE_NPC
 end
 
+WBOT_QPROX_REFALAR = 1.5     -- v2.128
 function WBOT_QProximas(agora)
 	local px = WBOT.qProx
 	if px == nil then return false end
@@ -286,10 +287,13 @@ function WBOT_QProximas(agora)
 		local f = uiGetglobal("layWorld.frmDialogerEx")
 		if f and f:getVisible() then f:Hide() end
 		WBOT.qProxFalar = 0
+		-- v2.128: a 1a tentativa de cada ida e a interacao pelo tipo (a que abre); o contador vinha da ida anterior e
+		-- a 1a podia ser o pacote WBOTI, que nao abre: 3 s perdidos. Nova tentativa em WBOT_QPROX_REFALAR (era 3 s)
+		if px.falas == 0 then WBOT.qTentativas = 0 end
 		WBOT_QFalar(agora, px.npc[4], px.npc[5])
 		px.falas = px.falas + 1
-		px.esperaDialogo, px.esperaAte = true, agora + 3
-		px.proxFalar = agora + 3
+		px.esperaDialogo, px.esperaAte = true, agora + WBOT_QPROX_REFALAR
+		px.proxFalar = agora + WBOT_QPROX_REFALAR
 	end
 	WBOT_Estado("Looking for next quests")
 	return true

@@ -1,6 +1,12 @@
 -- WBOT modulo 90_tick: Orquestrador: OnUpdate e WBOT_Tick.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
 
+-- v2.128: pegando ou entregando quest agora (modo Quest ou Follow): o encantar pedido nao segura o tick
+function WBOT_QuestOcupado(agora)
+	if WBOT.qProx or WBOT.qEntregando or WBOT.qConcluir or WBOT.qAceitar or WBOT.qClicarLink then return true end
+	return WBOT.followQPend ~= nil and agora < WBOT.followQPend
+end
+
 function WBOT_Tick()
 	local agora = WBOT_Agora()
 	if agora < WBOT.proxTick then return end
@@ -35,7 +41,8 @@ function WBOT_Tick()
 	end
 	-- v1.81: encantar pedido (energia cheia / depois de morrer / depois de quest): fica parado para o encantamento sair;
 	-- apanhando ou morto, segue normal
-	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true then
+	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true
+		and not WBOT_QuestOcupado(agora) then   -- v2.128: pegando/entregando quest, o encantar espera
 		WBOT_IrFim()
 		-- v2.91: um pedido de parar onde estou (o caminho pedido antes continuava e o encantamento nao saia)
 		if WBOT.enc.parouIni ~= WBOT.enc.forcarIni then
@@ -274,6 +281,20 @@ function WBOT_Tick()
 		end
 	end
 
+	-- v2.129: Follow so com o alvo do seguido: nao puxa mob novo (TAB) e solta alvo que ele nao ataca e que nao bate em
+	-- mim (nem ja em luta comigo)
+	local FS = WBOT.followSoAlvo
+	if FS and agora < FS.ate and agora >= (WBOT.hpCaiuAte or 0) then
+		if vivo and id ~= FS.id and not WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO) and not WBOT_EmBatalha(agora) then
+			pcall(uiUserSetTarget, 0)
+			WBOT.alvoId, WBOT.alvoHp = nil, nil
+			vivo = false
+		end
+		if not vivo then
+			WBOT_Estado("Follow: waiting for the leader's next target")
+			return
+		end
+	end
 	if not vivo then
 		if WBOT.modoQuest and WBOT.semCaca then    -- v1.49: CAVE com HP abaixo da %: nao puxa monstro
 			WBOT_Estado(WBOT.semCacaHp and WBOT.qHpTxt or "Cave: waiting HP to attack")
@@ -429,6 +450,10 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	end
 	-- oficial, depois de recarregar com -wbotr: o tick da carga anterior continua vivo; so conta o atual
 	if WBOT_TICK_OBJ and SAPI.Equal and not SAPI.Equal(self, WBOT_TICK_OBJ) then return end
+	if not WBOT.versaoLogada and uiGetMyInfo and (uiGetMyInfo("Role") or "") ~= "" then   -- v2.132: versao carregada no log
+		WBOT.versaoLogada = true
+		WBOT_Log("LOAD WBOT v" .. tostring(WBOT_VERSAO) .. " loaded")
+	end
 	if not self.WBotEventos then        -- eventos da bolsa para a extensao "Ext."
 		self.WBotEventos = true
 		self:RegisterScriptEventNotify("bag_item_added")
@@ -486,6 +511,9 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		local ok, r = pcall(WBOT_MailJobTick, WBOT.relogio)
 		if not ok then WBOT.mailJob = nil; if WBOT_Log then pcall(WBOT_Log, "BAG mail box error: " .. tostring(r)) end end
 	end
+	local ocup = (WBOT.bolsa ~= nil) and 1 or 0   -- v2.126: textos Cancel dos botoes da bolsa
+	if WBOT.mailJob then ocup = ocup + 2 end
+	if ocup ~= WBOT.bolsaBotEst then WBOT.bolsaBotEst = ocup; pcall(WBOT_BolsaBotoes) end
 	if WBOT.ligado then
 		WBOT_FilaTick()
 		WBOT_Tick()

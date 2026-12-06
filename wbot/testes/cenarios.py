@@ -110,6 +110,9 @@ def solo_caca():
         r.checa(d <= 45, "ficou no raio do ponto do Start (%.0f <= 45)" % d)
         n, par = vai_e_volta(c)
         r.checa(n <= 30, "sem vai-e-volta de estado (%d trocas %s em 60 s)" % (n, par))
+        log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Solo*"))
+        ver = str(c.L.eval("WBOT_VERSAO"))
+        r.checa(log.count("LOAD WBOT v" + ver + " loaded") == 1, "versao no log ao carregar (1 linha LOAD WBOT v%s)" % ver)
         checa_erros(r, [c])
     finally:
         w.fechar()
@@ -1341,6 +1344,15 @@ def bolsa_botoes_ir():
         c.dar_item(202)
         c.dar_item(202)
         r.checa(c.L.eval("not WBOT_BolsaCheia()"), "bolsa nao esta cheia")
+        # v2.126: clique sem querer: o botao vira Cancel e o 2o clique para tudo
+        c.lua("WBOT_BolsaIrVenderClique()")
+        sim.rodar(w, 2)
+        r.checa(c.L.eval('WBOT_Filho("btIrVender"):GetText()') == "Cancel", "Go sell em andamento: botao mostra Cancel (%s)" % c.L.eval('WBOT_Filho("btIrVender"):GetText()'))
+        c.lua("WBOT_BolsaIrVenderClique()")
+        sim.rodar(w, 20)
+        r.checa(c.L.eval("WBOT.bolsa == nil") and len(c.vendidos) == 0, "Cancel parou a ida sem vender (%d)" % len(c.vendidos))
+        r.checa(c.L.eval('WBOT_Filho("btIrVender"):GetText()') == "Go sell", "botao voltou a Go sell")
+        c.lua("WBOT.bolsaSemAte = nil")
         c.lua("WBOT_BolsaIrVenderClique()")
         sim.rodar(w, 60)
         r.checa(len(c.vendidos) == 3, "Go sell (bot parado) vendeu as 3 robes (%d)" % len(c.vendidos))
@@ -1591,6 +1603,83 @@ WBOT_LigarDesligar()
     return r
 
 
+def follow_pega_no_clique():
+    """v2.128 (usuario: "melhore o tempo de pegar e entregar quest de quem esta seguindo"; log do AKG13: o AKG11 clicou o
+    TryAccept da 101 as 01:28:00, o seguidor so viu a quest na lista dele as 01:28:07 e aceitou as 01:28:12; na 103 a
+    1a tentativa de abrir o dialogo foi o pacote WBOTI, que nao abre, e esperou 3 s). Agora o clique dele no TryAccept
+    ja conta, a 1a tentativa e a interacao pelo tipo e a nova tentativa sai em 1,5 s. Duas quests seguidas no mesmo NPC."""
+    r = Relatorio("Follow: pega a quest logo depois do clique do seguido")
+    w = sim.Mundo(228)
+    try:
+        w.add_quest_matar(30981, "Follow Quest A", 8981, "Grey Wolf", 1, 80, 0, 3, npc_entrega=("Elder", 1, 10, 0))
+        w.add_quest_matar(30982, "Follow Quest B", 8981, "Grey Wolf", 1, 80, 0, 3, npc_entrega=("Elder", 1, 10, 0))
+        npc = w.npcs[0]
+        guia = w.add_char("Guia", x=8, y=2, campos=CAMPOS)
+        cfg = {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"}
+        seg = w.add_char("Seguidor", x=6, y=-2, campos=CAMPOS, cfg=cfg)
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_QROTA = {}; WBOT_QROTA[30981] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 80, 0, 3}}; "
+                  "WBOT_QROTA[30982] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 80, 0, 3}}" % ((npc["tipo"],) * 4))
+            c.lua("WBOT_QROTA_NPC = {}; WBOT_QROTA_NPC[%d] = {'Elder', 1, 10, 0}" % npc["tipo"])
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        tempos = []
+        for q in (30981, 30982):
+            t0 = w.t
+            # o seguido clica no TryAccept (jogando na mao); a quest ainda nao aparece na lista dele
+            guia.lua("WBOT_LinkGuardar('task:TryAccept?id=%d&npc=%d')" % (q, npc["id"]))
+            sim.rodar(w, 12)
+            ac = {qq: t for t, qq in seg.aceitas}
+            tempos.append(round(ac[q] - t0, 1) if q in ac else None)
+        r.checa(all(t is not None and t <= 6 for t in tempos), "pegou cada quest em ate 6 s do clique dele (%s)" % tempos)
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_nao_puxa_depois():
+    """v2.129 (usuario: "ao seguido atacar um alvo, depois que mata, os seguidores buscam um novo alvo, mas o seguido
+    nao atacou mais ninguem"): o seguido (WBOT carregado, jogando na mao) mata um mob que bateu nele; depois fica parado.
+    Quem segue ajuda no alvo dele e nao puxa os outros mobs em volta."""
+    r = Relatorio("Follow: nao puxa outro mob depois que o alvo do seguido morre")
+    w = sim.Mundo(229)
+    try:
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS, dano=40)
+        seg = w.add_char("Seguidor", x=3, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        a = w.add_mob(8990, "Grey Wolf", 1, 5, 2, hp=400, dano=15)
+        outros = [w.add_mob(8990, "Grey Wolf", 1, 9, -4, hp=400), w.add_mob(8990, "Grey Wolf", 1, 11, 5, hp=400)]
+        for c in (guia, seg):
+            c.carregar()
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        guia.alvo = a.id
+        a.aggro = "Guia"
+        for _ in range(int(40 / 0.2)):
+            if a.vivo:
+                guia.atacar()
+            w.passo(0.2)
+        r.checa(not a.vivo, "o alvo do seguido morreu")
+        r.checa(a.dano_de.get("Seguidor", 0) > 0, "quem segue ajudou no alvo dele (%s)" % a.dano_de)
+        guia.alvo = 0
+        t_morte = w.t
+        sim.rodar(w, 25)
+        ids = set(m.id for m in outros)
+        mirou = [round(t, 1) for (t, _x, _y, al, _m, _h) in seg.amostras if t > t_morte + 1 and al in ids]
+        r.checa(not mirou, "nao selecionou outro mob depois da morte (%d amostras, desde %s)" % (len(mirou), mirou[:1]))
+        bateu = [m.dano_de.get("Seguidor", 0) for m in outros]
+        r.checa(all(b == 0 for b in bateu) and all(m.vivo and m.hp == m.maxhp for m in outros),
+                "nao puxou os outros mobs (dano %s)" % bateu)
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
 def follow_entrega_no_clique():
     """v2.114 (usuario: "demorando muito pros membros que seguem entregarem a quest"; log: o AKG clicou o TryFinish as
     22:29:16 e os membros so entregaram as 22:29:55, quando a quest saiu da lista dele): o clique do seguido no link de
@@ -1619,6 +1708,38 @@ def follow_entrega_no_clique():
         ent = {q: t for t, q in seg.entregues}
         r.checa(30963 in ent and ent[30963] - t0 < 15,
                 "entregou logo depois do clique dele, com a quest ainda na lista dele (t=%s, clique t=%.1f)" % (ent.get(30963), t0))
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_duelo_nanmu():
+    """v2.127 (print do usuario, quest 559 The Test of Green Scarp): no Follow, quem segue com a quest de duelo ainda
+    incompleta ficava "attacking leader's target" (Invalid target) e nunca completava. Agora fala com o Nanmu Guard
+    (interacao = clique direito), clica "duel", luta o proprio duelo e completa."""
+    r = Relatorio("Follow: faz o proprio duelo (Nanmu Guard, quest 559)")
+    w = sim.Mundo(127)
+    try:
+        g = w.add_npc(3104, "Nanmu Guard", 1, 40, 0)
+        g["duelo"] = 30559
+        w.add_quest_matar(30559, "The Test of Green Scarp", 3104, "Nanmu Guard", 1, 40, 0, 1, npc_entrega=("Nanmu Guard", 1, 40, 0))
+        guia = w.add_char("Guia", x=36, y=4, campos=CAMPOS)
+        seg = w.add_char("Seguidor", x=30, y=-2, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_QDUELO = {}; WBOT_QDUELO[30559] = {{3104, 'Nanmu Guard', 1, 40, 0}}")
+        guia.dar_quest(30559, feito=1, marcar=False)     # o lider ja completou
+        seg.dar_quest(30559, feito=0, marcar=False)
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 60)
+        q = seg.quests.get(30559)
+        r.checa(("Seguidor", 3104) in w.duelos, "o seguidor pediu o duelo (%s)" % w.duelos)
+        r.checa(q is not None and q["feito"] >= 1, "completou o duelo (%s)" % (q and q["feito"]))
+        ruim = [e for t, e in seg.estados if "leader's target" in e or "Guia's target" in e]
+        r.checa(not ruim, "nao ficou atacando o alvo do lider (%d)" % len(ruim))
         checa_erros(r, [seg])
     finally:
         w.fechar()
@@ -1694,6 +1815,108 @@ def follow_anda_junto():
         r.checa(f >= 0.8, "seguidor a <= 15 do seguido em %.0f%% do tempo" % (f * 100))
         n, par = vai_e_volta(seg)
         r.checa(n <= 30, "sem loop de estado (%d trocas %s)" % (n, par))
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_busca_quest_longe():
+    """v2.131 (log do AKG, quest 275): o lider no modo Quest esperava o AKG04 (Follow + "Take leader's quests") pegar a
+    quest, mas o Sun Nan estava a 241 e quem segue so pegava a ate 60; depois o lider entregou e esperou ao lado do NPC,
+    longe dos Guards. Agora quem segue vai buscar a quest pedida a qualquer distancia e o lider espera no lugar da caca."""
+    r = Relatorio("Follow: busca a quest longe que o lider espera; lider espera no lugar da caca")
+    cfg = {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"}
+    for parte in (1, 2):
+        w = sim.Mundo(131 + parte)
+        try:
+            sun = ("Sun Nan", 1, 0, 0)
+            w.add_quest_matar(30131, "Fight for Justice", 8131, "Bandit", 1, 200, 0, 3, npc_entrega=sun)
+            w.add_quest_matar(30132, "Other", 8132, "Wolf", 1, -300, 0, 3, npc_entrega=("Elder", 1, -320, 0))
+            npc = w.npcs[0]
+            if parte == 2:
+                w.add_grupo(6, 8131, "Bandit", 1, 200, 0, raio=8, hp=120)
+            lider = w.add_char("Lider", x=196, y=2, campos=CAMPOS, hp=90000, dano=100)
+            seg = w.add_char("Seguidor", x=192, y=-2, campos=CAMPOS, cfg=cfg, hp=90000)
+            w.formar_time("Lider", ["Lider", "Seguidor"])
+            for c in (lider, seg):
+                c.carregar()
+                if parte == 2 and c is seg:
+                    continue                                    # sem os dados de quem da: o lider nao espera ele pegar
+                c.lua("WBOT_QROTA = {}; WBOT_QROTA[30131] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 200, 0, 3}}" % (npc["tipo"], npc["tipo"]))
+                c.lua("WBOT_QROTA_NPC = {}; WBOT_QROTA_NPC[%d] = {'Sun Nan', 1, 0, 0}" % npc["tipo"])
+            if parte == 2:
+                lider.dar_quest(30132, feito=3)                 # outra quest pronta (o lider nao sai do modo Quest)
+                seg.dar_quest(30132, feito=3, marcar=False)
+            lider.dar_quest(30131)
+            seg.lua("WBOT_LigarDesligar()")
+            lider.lua("WBOT_QLigarDesligar(true)")
+            if parte == 1:
+                sim.rodar(w, 90)
+                r.checa(30131 in seg.quests, "quem segue foi ao Sun Nan (195 longe) e pegou a quest (%s)" % seg.aceitas)
+                t_ac = seg.aceitas[0][0] if seg.aceitas else w.t
+                xs = [q[1] for q in lider.amostras if q[0] <= t_ac]
+                r.checa(xs and min(xs) > 150, "o lider esperou no lugar dele ate quem segue pegar (x min %s)" % (round(min(xs)) if xs else None))
+            else:
+                for _ in range(800):
+                    sim.rodar(w, 0.5)
+                    if 30131 in lider.feitas:
+                        break
+                r.checa(30131 in lider.feitas, "lider completou e entregou")
+                seg.dar_quest(30131, marcar=False)              # quem segue pega depois (como o AKG04) e nao completa
+                seg.quests[30131]["qtd"] = 99
+                t1 = w.t
+                sim.rodar(w, 70)
+                xs = [s[1] for s in lider.amostras if s[0] >= t1 + 40]
+                r.checa(xs and min(xs) > 150, "lider esperou no lugar da caca, nao no NPC (x de %s a %s)" % (
+                    round(min(xs)) if xs else None, round(max(xs)) if xs else None))
+            checa_erros(r, [lider, seg])
+        finally:
+            w.fechar()
+    return r
+
+
+def follow_cave_reta():
+    """v2.130 (usuario: "o follow dentro da BV esta muito ruim, priorize a linha reta, se nao der, pega rota; o seguidor
+    nao pode ficar para tras"): log do AKG12/13/15 na Bamboo Valley: com o seguido a 20 e a reta livre, o modo rota
+    entrava so pela distancia e ia para o lado contrario. Cave aberta com a rota dando a volta pelo leste; o seguido
+    anda para oeste e sul. O seguidor vai reto, chega logo e nao sai para o leste."""
+    r = Relatorio("Follow: na cave vai em linha reta (rota so se travar)")
+    w = sim.Mundo(230)
+    try:
+        guia = w.add_char("Guia", x=-25, y=0, campos=CAMPOS)
+        seg = w.add_char("Seguidor", x=0, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        pts = [(0, 0), (10, 0), (20, 0), (30, 0), (30, 10), (30, 20), (30, 30), (20, 30), (10, 30), (0, 30),
+               (-10, 30), (-20, 30), (-30, 30), (-30, 20), (-30, 10), (-30, 0)]
+        rota = "{" + ",".join("{%d,%d,0,5}" % p for p in pts) + "}"
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_CAVE_ROTA[1] = %s; if WBOT_CAVE_ACAO then WBOT_CAVE_ACAO[1] = nil end" % rota)
+        seg.lua("WBOT_LigarDesligar()")
+        chegou = None
+        for _ in range(int(12 / 0.2)):
+            w.passo(0.2)
+            if chegou is None and math.hypot(guia.x - seg.x, guia.y - seg.y) <= 8:
+                chegou = w.t
+        r.checa(chegou is not None and chegou <= 8, "chegou perto dele em linha reta (t=%s)" % (
+            "%.1f" % chegou if chegou else "nunca"))
+        maxx = max(a[1] for a in seg.amostras)
+        r.checa(maxx <= 3, "nao foi pela rota do leste (x maximo %.1f)" % maxx)
+        # o seguido anda; o seguidor fica junto
+        for dest in [(-25, -25), (-5, -30), (-28, -8)]:
+            guia.destino = (1, dest[0], dest[1])
+            for _ in range(int(15 / 0.2)):
+                w.passo(0.2)
+                if guia.destino is None:
+                    break
+        t0 = w.t
+        sim.rodar(w, 6)
+        f = frac_perto(guia, seg, 10, desde=t0 - 30)
+        r.checa(f >= 0.7, "ficou a <= 10 dele enquanto ele andava (%.0f%% do tempo)" % (f * 100))
+        maxx = max(a[1] for a in seg.amostras)
+        r.checa(maxx <= 3, "nunca foi para o leste (x maximo %.1f)" % maxx)
         checa_erros(r, [seg])
     finally:
         w.fechar()
@@ -3553,5 +3776,5 @@ def quest_darkness_valley_ignorada():
         w.fechar()
     return r
 
-TODOS = [quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+TODOS = [follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

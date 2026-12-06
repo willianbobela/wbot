@@ -266,12 +266,13 @@ end
 -- {lista = {ids na ordem}, tem = {[id] = true}, nao = {[id] = true}} ou nil
 function WBOT_QTemLer(nome)
 	if io == nil or io.open == nil or nome == nil then return nil end
-	local ls = WBOT_LerLinhas(WBOT_QTemArq(nome), 4)   -- v2.85
+	local ls = WBOT_LerLinhas(WBOT_QTemArq(nome), 5)   -- v2.85
 	if ls == nil then return nil end
 	local l1 = ls[1] or ""
 	local l2 = ls[2] or ""
 	local l3 = ls[3] or ""
-	local r = {lista = {}, tem = {}, nao = {}, pronta = {}, feita = {}}
+	local r = {lista = {}, tem = {}, nao = {}, pronta = {}, feita = {}, pede = {}}
+	for nm, id in WBOT_Itera(ls[5] or "", "([^,:]+):(%d+)") do r.pede[nm] = tonumber(id) end   -- v2.131
 	for id in WBOT_Itera(ls[4] or "", "(%d+)") do r.feita[tonumber(id)] = true end   -- v2.93
 	for id in WBOT_Itera(l1, "(%d+)") do
 		local n = tonumber(id)
@@ -321,10 +322,14 @@ function WBOT_QTemGravar(agora, me, sempre)
 			if not temSet[q] and WBOT_QTemNaoPosso(agora, q) then table.insert(nao, q) end
 		end
 	end
+	-- v2.131: linha 5 = "membro:quest" que o lider esta esperando pegar
+	local pede = ""
+	local P = WBOT.qTemPede
+	if P and agora < P[3] then pede = string.gsub(tostring(P[1]), "[,:]", "_") .. ":" .. P[2] end
 	local ok, f = pcall(io.open, WBOT_QTemArq(me), "w")
 	if ok and f then
 		f:write(table.concat(tem, ",") .. "\n" .. table.concat(nao, ",") .. "\n" .. table.concat(pronta, ",") .. "\n"
-			.. table.concat(feita, ",") .. "\n")
+			.. table.concat(feita, ",") .. "\n" .. pede .. "\n")
 		f:close()
 	end
 end
@@ -937,9 +942,17 @@ function WBOT_SyncQuest(agora)
 		if WBOT_EsperaTimeLigado() and (WBOT.qProx == nil or WBOT_QProxLonge()) then
 			local quem2, q2 = WBOT_QFimFalta(agora, membros)
 			if quem2 then
-				if not lutando then WBOT_IrFim() end
-				WBOT.ini = {c, x, y}
-				if not lutando then WBOT_Estado(string.format("Team: waiting %s to finish quest %d", quem2, q2)) end
+				-- v2.131 (log do AKG, quest 275: o lider entregou no Sun Nan e esperou ali 300 s o AKG04 terminar; os
+				-- Guards ficam longe): espera cacando no lugar onde cacou essa quest
+				local lg = WBOT.qLugar and WBOT.qLugar[q2]
+				if lg and lg[1] == c then
+					WBOT.ini = {lg[1], lg[2], lg[3]}
+				else
+					lg = nil
+					if not lutando then WBOT_IrFim() end
+					WBOT.ini = {c, x, y}
+				end
+				if not lutando then WBOT_Estado(string.format("Team: waiting %s to finish quest %d%s", quem2, q2, lg and " (at the quest place)" or "")) end
 				local k = quem2 .. ":fim:" .. q2
 				if WBOT.qTemLog ~= k then
 					WBOT.qTemLog = k
@@ -993,6 +1006,7 @@ function WBOT_SyncQuest(agora)
 		if WBOT_EsperaTimeLigado() and (WBOT.qProx == nil or WBOT_QProxLonge()) then
 			local quem, q = WBOT_QTemFalta(agora, membros)
 			if quem then
+				WBOT.qTemPede = {quem, q, agora + 3}   -- v2.131: linha 5 do qtem (quem segue vai buscar a quest)
 				WBOT_IrFim()
 				WBOT.ini = {c, x, y}
 				WBOT_Estado(string.format("Team: waiting %s to take quest %d", quem, q))

@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.125, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.132, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,29 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.132
+- WBOT now writes "LOAD WBOT vX.Y loaded" to the log each time it is loaded or reloaded (-wbotr), so you can see which version each client runs.
+
+Changes in v2.131
+- Follow ("Take leader's quests"): when the leader waits for you to take a quest, you go to the quest NPC even when it is far, then follow again.
+- Leader waiting for the team to finish a quest now waits at the quest's hunting place, not next to the NPC.
+
+Changes in v2.130
+- Follow inside caves: the follower walks in a straight line to the leader and only uses the cave route when the straight line is blocked; it reacts faster when the leader moves.
+
+Changes in v2.129
+- Follow is more careful: after the leader's target dies, followers no longer look for a new target unless the leader attacks again or someone is being hit.
+
+Changes in v2.128
+- Follow: followers take the leader's quest right after he clicks Accept (no more waiting for it to show in his list).
+- Taking quests is faster: first try opens the NPC dialog directly, retries every 1.5 s, and auto-enhance waits until quest taking/delivery is done.
+
+Changes in v2.127
+- Follow: followers with a duel quest (Nanmu Guard, quest 559) now talk to the NPC, start their own duel and complete it.
+
+Changes in v2.126
+- Loot tab (Auto sell, Warehouse, Mail, Auction): while the bot is going to an NPC, the Go buttons (and Send) show "Cancel"; click it to stop and go back to what it was doing.
 
 Changes in v2.125
 - Quest route / "Next quests after delivery": Scenario and Myth quests are no longer taken when their box is unchecked (also for chain quests).
