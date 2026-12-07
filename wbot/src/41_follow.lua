@@ -102,9 +102,11 @@ function WBOT_FollowGravar(agora)
 		-- v2.32: campo 12 = apanhando agora (HP caindo; o time na cave para e ajuda mesmo sem saber o alvo)
 		-- v2.96: campo 13 = sentado (1 sim, 0 nao, 9 = nao sei: WBOT.bat fechado)
 		-- v2.107: campo 14 = encantando (a guarda do time vem para perto)
-		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+		-- v2.135: campos 15-16 = ida da bolsa (seq, fase 1 vender / 2 armazem / 3 correio) para quem me segue
+		local ba = WBOT.bolsaAnuncio or {0, 0}
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
 			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, apanhando and 1 or 0, sit,
-			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0))   -- v1.172: campo 9 = montado
+			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0, ba[1], ba[2]))   -- v1.172: campo 9 = montado
 		f:close()
 	end
 end
@@ -140,7 +142,10 @@ function WBOT_FollowLerLuta(agora, nome)
 	local sentado
 	if st == "1" then sentado = true elseif st == "0" then sentado = false end
 	local _, _, en = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.107
-	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1"
+	local _, _, bq, bf = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+) (%d+)")   -- v2.135
+	local bolsa
+	if bq then bolsa = {tonumber(bq), tonumber(bf)} end
+	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1", bolsa
 end
 
 -- v1.163: estou numa cave/instancia (ali a posicao do time no mapa nao vale)
@@ -828,6 +833,14 @@ end
 function WBOT_FollowNpcV(agora, F, c, x, y)
 	local V = F.npcV
 	local r = V.r
+	-- v2.137: repeticao comecada antes/durante a minha ida da bolsa, ou com link de loja/quest = larga
+	local ruim = WBOT.bolsaFimT ~= nil and V.ini <= WBOT.bolsaFimT
+	for _, l in ipairs(r.links or {}) do if WBOT_LinkNaoSegue(l, true) then ruim = true end end
+	if ruim then
+		F.npcV = nil
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW repeat dropped (bag trip / shop link) at " .. tostring(r.nome)) end
+		return false
+	end
 	if V.pos0 == nil then V.pos0 = {c, x, y} end
 	-- pulei (outro mapa ou longe de onde estava): pronto
 	if V.clicou and (c ~= V.pos0[1] or math.abs(x - V.pos0[2]) + math.abs(y - V.pos0[3]) > WBOT_FOLLOW_PULO) then
@@ -1125,6 +1138,44 @@ function WBOT_FollowScClique(self, n)
 end
 
 -- true = o tick para aqui (seguindo / esperando); false = a caca normal ataca (WBOT.ini = minha posicao)
+-- v2.142: colega do time apanhando perto de mim (campo de visao): {nome, inimigo (id ou nil), d} do mais perto
+WBOT_FOLLOW_DEFESA = 35        -- distancia (campo de visao) para defender um colega
+WBOT_FOLLOW_DEFESA_HP = 4      -- s depois do HP de um colega sem WBOT cair = ainda apanhando
+function WBOT_FollowDefesa(agora, c, x, y)
+	if uiTeamGetMemberInfo == nil or c == nil or x == nil then return nil end
+	WBOT.timeHpVisto = WBOT.timeHpVisto or {}
+	local me = WBOT_CfgNome()
+	local melhor
+	for i = 1, 4 do
+		local ok, _, _, _, _, online, _, nome, _, _, hp = pcall(uiTeamGetMemberInfo, i)
+		nome = (ok and nome ~= nil) and tostring(nome) or ""
+		if nome ~= "" and nome ~= me and online then
+			local luta, pos, _, _, _, ap = WBOT_FollowLerLuta(agora, nome)
+			local mc, mx, my, atacado, inimigo
+			hp = tonumber(hp)
+			local v = WBOT.timeHpVisto[nome] or {}
+			if hp and v.hp and hp < v.hp then v.caiu = agora end
+			v.hp = hp
+			WBOT.timeHpVisto[nome] = v
+			if pos then
+				mc, mx, my = pos[1], pos[2], pos[3]
+				atacado = ap == true
+				inimigo = WBOT_AlvoDeOutro(luta)
+			else
+				atacado = agora - (v.caiu or -999) < WBOT_FOLLOW_DEFESA_HP
+				if atacado then mc, mx, my = WBOT_FayPosMembro(agora, {nome = nome}) end
+			end
+			if atacado and mc == c and mx then
+				local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
+				if d <= WBOT_FOLLOW_DEFESA and (melhor == nil or d < melhor.d) then
+					melhor = {nome = nome, inimigo = inimigo, d = d}
+				end
+			end
+		end
+	end
+	return melhor
+end
+
 function WBOT_Follow(agora)
 	if not WBOT_FollowLigado() then return false end
 	local n = WBOT_FollowAlvoN()
@@ -1145,7 +1196,7 @@ function WBOT_Follow(agora)
 	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
 	F.hp = m.hp
 	WBOT.followDist, WBOT.followDistT = nil, nil   -- v2.105: distancia ao seguido (a Fay nao segura o Follow longe dele)
-	local inimigo, posArq, teleArq, montArq, _, apanhaArq, sitArq = WBOT_FollowLerLuta(agora, m.nome)
+	local inimigo, posArq, teleArq, montArq, _, apanhaArq, sitArq, _, bolsaArq = WBOT_FollowLerLuta(agora, m.nome)
 	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
 	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
 	local emLuta = (inimigo ~= nil and inimigo ~= 0) or agora - (F.hpCaiu or -999) < WBOT_FOLLOW_LUTA
@@ -1160,6 +1211,7 @@ function WBOT_Follow(agora)
 	local dist = 99999
 	if c and m.c and c == m.c then dist = math.sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y)) end
 	WBOT.followDist, WBOT.followDistT = dist, agora
+	pcall(WBOT_FollowBolsa, agora, F, m, dist, bolsaArq)   -- v2.135
 	-- v1.167: ele estava do meu lado e "pulou" (outro mapa ou mais de WBOT_FOLLOW_PULO de uma vez) = pegou um
 	-- teleporte: uso a mesma linha (estacao perto de onde ele estava -> estacao perto de onde ele apareceu). Sem linha
 	-- conhecida (ou eu nao estava perto) = planeja de novo na hora (o plano escolhe teleporte ou andar).
@@ -1238,6 +1290,34 @@ function WBOT_Follow(agora)
 		WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = false, false, false
 		return false
 	end
+	-- v2.142 (pedido do usuario: "nao atacar se o seguido nao atacar, mas qualquer membro do time tem que defender
+	-- quem esta sendo atacado perto, no campo de visao"): colega do time (o seguido ou outro) apanhando a ate
+	-- WBOT_FOLLOW_DEFESA de mim = luto ali: com o WBOT dele, o alvo dele; sem, a caca da TAB perto
+	local okDf, def = pcall(WBOT_FollowDefesa, agora, c, x, y)
+	if okDf and def then
+		WBOT.followSoAlvo = nil
+		if WBOT.qProx and WBOT.qProx.follow then   -- como a v2.140: colega em luta = largo a ida ao NPC e ajudo
+			local q = WBOT.qProx.alvo
+			F.q = F.q or {tent = {}}
+			if q then F.q.tent[q] = agora + WBOT_FOLLOW_Q_LUTA end
+			WBOT.qProx = nil
+			WBOT_IrFim()
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. def.nome .. " in battle: dropping the trip to take quest " .. tostring(q) .. ", going to help") end
+		end
+		WBOT.followMontadoAte = nil
+		if def.inimigo and def.inimigo ~= 0 and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, def.inimigo, 1.5,
+				"defend " .. def.nome) then
+			WBOT_FollowSt("Follow: defending " .. def.nome)
+		else
+			WBOT_FollowSt("Follow: defending " .. def.nome .. " (nearest enemy)")
+		end
+		if WBOT_Log and agora >= (F.defLog or 0) then
+			F.defLog = agora + 10
+			pcall(WBOT_Log, string.format("FOLLOW defending %s (under attack %d away, enemy %s)", def.nome, math.floor(def.d),
+				tostring(def.inimigo)))
+		end
+		return cacaAqui()
+	end
 	-- v1.168: montaria: fora de batalha (ou longe dele) nunca desce; o WBOT_Desmontar respeita WBOT.followMontadoAte
 	local pertoDele = dist <= WBOT_FOLLOW_LONGE
 	if not (pertoDele and (emLuta or agora < (WBOT.hpCaiuAte or 0))) then
@@ -1273,6 +1353,16 @@ function WBOT_Follow(agora)
 	if not okD and WBOT_Log then pcall(WBOT_Log, "FOLLOW duel error: " .. tostring(rD)) end
 	if okD and rD == true then return true end
 	if okD and rD == false then return cacaAqui() end
+	-- v2.140 (log do AKG11: os 4 seguidores iam ao Fellow Liao Yi pegar quest enquanto o lider lutava sozinho com o
+	-- boss e morria): ele em luta = largo a ida ao NPC (tento de novo depois) e vou ajudar
+	if emLuta and WBOT.qProx and WBOT.qProx.follow then
+		local q = WBOT.qProx.alvo
+		F.q = F.q or {tent = {}}
+		if q then F.q.tent[q] = agora + WBOT_FOLLOW_Q_LUTA end
+		WBOT.qProx = nil
+		WBOT_IrFim()
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " in battle: dropping the trip to take quest " .. tostring(q) .. ", going to help") end
+	end
 	-- v2.94: "Take leader's quests, deliver when he delivers"
 	if not emLuta or (WBOT.qProx and WBOT.qProx.follow) or (F.q and F.q.ent) then
 		local okQ, rQ = pcall(WBOT_FollowQuest, agora, F, m, c, x, y, dist)
@@ -1346,6 +1436,17 @@ end
 -- no Accept). Nao entrega antes dele. Cada quest e tentada de novo so depois de WBOT_FOLLOW_Q_DENOVO s.
 WBOT_FOLLOW_Q_PERTO = 60
 WBOT_FOLLOW_Q_DENOVO = 300
+WBOT_FOLLOW_Q_RECUSA = 1800   -- v2.140: quest que o NPC nao ofereceu
+WBOT_FOLLOW_Q_LUTA = 30       -- v2.140: ida ao NPC largada porque ele entrou em luta
+
+-- v2.140 (log do AKG14: "NPC did not offer it" na 183 a cada 5 min, saindo de perto do lider): quest que o NPC nao
+-- ofereceu = WBOT_FOLLOW_Q_RECUSA s sem tentar
+function WBOT_FollowRecusa(q)
+	WBOT.followRecusa = WBOT.followRecusa or {}
+	if (WBOT.followRecusa[q] or 0) > WBOT_Agora() then return end
+	WBOT.followRecusa[q] = WBOT_Agora() + WBOT_FOLLOW_Q_RECUSA
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW quest " .. q .. " not offered by the NPC: not trying again for " .. WBOT_FOLLOW_Q_RECUSA .. " s") end
+end
 WBOT_FOLLOW_Q_ENTREGA_MAX = 60
 WBOT_FOLLOW_Q_RESPOSTA = 4     -- v2.104
 WBOT_FOLLOW_Q_CLIQUE = 90      -- v2.114: s que o clique dele no TryFinish vale como "entregou"
@@ -1381,6 +1482,8 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 			return true
 		end
 		if WBOT.qProx == px then WBOT.qProx = nil end
+		-- v2.140 (log do AKG14: "NPC did not offer it" a cada 5 min na 183): nao oferecida = 30 min sem tentar
+		if px.alvo and (px.falas or 0) >= WBOT_QPROX_FALAS then WBOT_FollowRecusa(px.alvo) end
 	end
 	local LT = WBOT_QTemLer(m.nome)
 	if LT == nil then return false end
@@ -1471,7 +1574,8 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	end
 	for _, q in ipairs(cand) do
 		local fim = uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q)
-		if not WBOT_QAceitaJa(q) and not fim and (FQ.tent[q] or 0) <= agora then
+		local recusa = WBOT.followRecusa and (WBOT.followRecusa[q] or 0) > agora   -- v2.140
+		if not WBOT_QAceitaJa(q) and not fim and not recusa and (FQ.tent[q] or 0) <= agora then
 			local npc = WBOT_QDadorLoc(q)   -- v2.113: tambem reputacao
 			local ac = FQ.ac2[q]
 			if npc == nil and ac and ac[2] and ac[2].cena and ac[2].nome then
@@ -1572,6 +1676,10 @@ function WBOT_FollowCarregar()
 	end
 	local cq = WBOT_Filho("cbFollowQuest")   -- v2.94
 	if cq then cq:SetChecked(WBOT_GetCfg("WBotFollowQuest") == "1") end
+	for _, it in ipairs(WBOT_FOLLOW_BOLSA_CX) do   -- v2.135
+		local cb = WBOT_Filho(it[1])
+		if cb then cb:SetChecked(WBOT_GetCfg(it[2]) == "1") end
+	end
 	local cs2 = WBOT_Filho("cbFollowSit")   -- v2.96
 	if cs2 then cs2:SetChecked(WBOT_FollowSitLigado()) end
 	local cm = WBOT_Filho("cbFollowMonta")   -- v1.172
@@ -1725,4 +1833,51 @@ function WBOT_FollowSit(agora, F, m, dist, sentadoDele)
 	end
 	WBOT_FollowSt("Follow: " .. m.nome .. " sat down, sitting")
 	return true
+end
+
+-- ===== v2.135 (pedido do usuario): Follow, "Sell / Warehouse / Mail items with followed". So com o Follow ligado:
+-- o seguido comeca uma ida da bolsa (botao Go ou bolsa cheia) e grava seq + fase nos campos 15-16 do arquivo dele;
+-- quem segue, perto dele e sem outra ida em andamento, faz a mesma ida com os PROPRIOS itens (Auto sell / grade
+-- Warehouse / grade Mail dele), pelo mesmo caminho do botao Go.
+WBOT_FOLLOW_BOLSA_CX = {
+	{"cbFollowVende", "WBotFollowVende", "vender"},
+	{"cbFollowBanco", "WBotFollowBanco", "banco"},
+	{"cbFollowCorreio", "WBotFollowCorreio", "correio"},
+}
+WBOT_FOLLOW_BOLSA_PERTO = 60   -- so vai junto se estiver a ate isto do seguido
+
+function WBOT_FollowBolsaLigado(fase)
+	for _, it in ipairs(WBOT_FOLLOW_BOLSA_CX) do
+		if it[3] == fase then return WBOT_GetCfg(it[2]) == "1" end
+	end
+	return false
+end
+
+function WBOT_FollowBolsaClique(self, n)
+	local it = WBOT_FOLLOW_BOLSA_CX[n]
+	if it == nil then return end
+	WBOT_SetCfg(it[2], (self:getChecked() == true) and "1" or "0")
+	WBOT_FollowCarregar()
+end
+
+function WBOT_FollowBolsa(agora, F, m, dist, bolsa)
+	if bolsa == nil then return end
+	if F.bolsaSeqVisto == nil then F.bolsaSeqVisto = bolsa[1]; return end   -- 1a leitura: so guarda
+	if F.bolsaSeqVisto == bolsa[1] then return end
+	F.bolsaSeqVisto = bolsa[1]
+	local fase = WBOT_BOLSA_DE_COD and WBOT_BOLSA_DE_COD[bolsa[2] or 0]
+	if fase == nil or bolsa[1] <= 0 then return end
+	if not WBOT_FollowBolsaLigado(fase) then return end
+	local nomeF = (WBOT_BOLSA_NOMES and WBOT_BOLSA_NOMES[fase]) or fase
+	if WBOT.bolsa ~= nil then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW bag: " .. m.nome .. " went " .. nomeF .. ", I am already busy with the bag") end
+		return
+	end
+	if dist > WBOT_FOLLOW_BOLSA_PERTO then
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW bag: %s went %s, but I am too far (%d)", m.nome, nomeF, math.floor(dist))) end
+		return
+	end
+	WBOT.bolsaPedido = nil   -- v2.138: o seguido atendeu (ou foi sozinho)
+	local foi = WBOT_BolsaIrAgora(fase, {quiet = true})
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW bag: " .. m.nome .. " went " .. nomeF .. (foi and ": going too" or ": nothing of mine for it, just following")) end
 end

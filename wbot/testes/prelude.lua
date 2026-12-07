@@ -39,7 +39,7 @@ function SIM_CAMPO(nome, texto) SIM_WIDGET(nome)._texto = texto end
 -- nomes dos widgets que o Lua deixou visiveis (Show)
 function SIM_VISIVEIS()
 	local t = {}
-	for n, w in pairs(WIDGETS) do if w._visivel then table.insert(t, n) end end
+	for n, w in pairs(WIDGETS) do if rawget(w, "_visivel") == true then table.insert(t, n) end end   -- v2.142: rawget (o __index devolve funcao)
 	return t
 end
 
@@ -90,6 +90,9 @@ function uiUserGetTargetInfo() return PY.alvo_info() end
 function uiUserSetTarget(id) PY.set_alvo(id or 0) end
 function uiUserGetTargetDistance() return PY.alvo_dist() end
 function uiUserIsDead() return PY.morto() end
+function uiUserCanRevive() return PY.morto() end   -- v2.140
+function uiUserRevive() PY.reviver() end
+function uiGetCanReviveTimeLeft() return 0 end
 function uiSkill_NormalAttack() PY.atacar() end
 EV_UI_SHORTCUT_OBJECTID_MISC_SIT = 1
 function uiSkill_MiscAction(n) if n == EV_UI_SHORTCUT_OBJECTID_MISC_SIT then PY.sentar() end end   -- v2.96: X
@@ -180,6 +183,12 @@ function SIM_LIGAR_BOLSA()
 	uiBusinessGetSaleItems = function() return PY.carrinho() end
 	uiBusinessAddSaleItem = function(oid) return PY.por_venda(oid) end
 	uiBusinessSale = function(npc) return PY.vender(npc) end
+	-- v2.142: loja de compra (pocoes) e pet
+	uiBusinessGetNpcShopInfo = function(i, o) return PY.shop_info(i, o) end
+	uiBusinessGetItemInfo = function(i, o, t, n) return PY.shop_item(i, o, t, n) end
+	uiBusinessAddBuyItem = function(i, o, t, n) return PY.por_compra(i, o, t, n) end
+	uiBusinessBuy = function(o) return PY.comprar(o) end
+	uiUserGetCurrentCombatPetData = function() return PY.pet_dados() end
 	uiBank_GetBankDefaultLineCol = function() return PY.banco_dim() end
 	uiBank_GetBankItemInfoByLineCol = function(i, j) return PY.banco_item(i, j) end
 	uiBank_ItemPutInDefaultBank = function(oid, i, j, npc) PY.guardar(oid, i, j, npc) end
@@ -198,4 +207,10 @@ function SIM_LIGAR_BOLSA()
 	uiAuctionGetItemInfo = function() return PY.le_n(), 0, 0 end
 	uiAuctionGetBrowseItemInfo = function(i) return PY.le_info(i) end
 	uiAuctionGetItemInfoByObjectId = function(oid) return PY.le_obj(oid) end
+end
+
+-- v2.142: usar item da bolsa (racao do pet) so nos cenarios que chamam
+function SIM_LIGAR_USO()
+	Local_Item_UseItemDispatcher = {Use = function(self, oid) PY.usar_oid(oid) end, IsProcessing = function() return false end,
+		Target = function() end}
 end

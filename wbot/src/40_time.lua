@@ -351,6 +351,7 @@ end
 -- Espera ate WBOT_QFIM_ESPERA s por membro e quest; enquanto isso caca ali (ajuda nos mobs). O membro que falta faz o
 -- objetivo dele sozinho (WBOT_QFimMinha).
 WBOT_QFIM_ESPERA = 300
+WBOT_QESPERA_ESQUECE = 1800   -- v2.133: espera vencida so recomeca depois de 30 min sem conferir
 WBOT_QFEITA_VALE = 900   -- v2.93: s em que a quest que entreguei ainda e conferida nos outros
 
 -- lider: membro com uma quest que eu ja completei e ele nao -> nome, quest
@@ -374,9 +375,15 @@ function WBOT_QFimFalta(agora, membros)
 					if M.tem[q] and (feitas[q] or not M.pronta[q]) then
 						local k = m.nome .. ":" .. q
 						local e = WBOT.qFimEsp[k]
-						if e == nil or agora - e.ult > 10 then e = {desde = agora}; WBOT.qFimEsp[k] = e end
+						-- v2.133 (log do AKG11: 1h10 esperando o AKG14 terminar a 112): antes um intervalo de 10 s sem
+						-- conferir (luta, entrega) recomecava a conta dos 300 s; agora so esquece depois de 30 min
+						if e == nil or agora - e.ult > WBOT_QESPERA_ESQUECE then e = {desde = agora}; WBOT.qFimEsp[k] = e end
 						e.ult = agora
 						if agora - e.desde < WBOT_QFIM_ESPERA then return m.nome, q end
+						if not e.avisou then
+							e.avisou = true
+							WBOT_Log("QUEST team: gave up waiting " .. m.nome .. " to finish quest " .. q .. " (" .. WBOT_QFIM_ESPERA .. " s)")
+						end
 					end
 				end
 			end
@@ -433,9 +440,13 @@ function WBOT_QTemFalta(agora, membros)
 					if not M.tem[q] and not M.nao[q] then
 						local k = m.nome .. ":" .. q
 						local e = WBOT.qTemEsp[k]
-						if e == nil or agora - e.ult > 10 then e = {desde = agora}; WBOT.qTemEsp[k] = e end
+						if e == nil or agora - e.ult > WBOT_QESPERA_ESQUECE then e = {desde = agora}; WBOT.qTemEsp[k] = e end
 						e.ult = agora
 						if agora - e.desde < WBOT_QTEM_ESPERA then return m.nome, q end
+						if not e.avisou then
+							e.avisou = true
+							WBOT_Log("QUEST team: gave up waiting " .. m.nome .. " to take quest " .. q .. " (" .. WBOT_QTEM_ESPERA .. " s)")
+						end
 					end
 				end
 			end

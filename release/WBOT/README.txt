@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.132, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.142, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,45 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.142
+
+
+Changes in v2.141
+
+
+Changes in v2.140
+- Quests: dying 2 times on the same quest in 10 min sets the quest aside for 30 min. Bosses are also recognized by the Bestiary.
+- Follow: when the followed character starts a fight, followers stop going to an NPC to take a quest and go help. A quest the NPC did not offer is not tried again for 30 min.
+- After reviving, the bot no longer thinks it arrived halfway to the quest target.
+
+Changes in v2.139
+- Enhance: works while hunting. When the energy fills, the bot finishes the current fight, stops, enhances and goes back (before, it took the weapon off and put it back without enhancing).
+- Enhance tab reorganized: "Auto enhance" on top; 1. What (equipped weapon, equipped assistants, 6 extra items, anything in the bag when all are full); 2. When (energy at least %, after dying, after a quest, away 5 min); 3. After.
+
+Changes in v2.138
+- Team bag trip: a follower with a full bag and "... items with followed" checked asks the followed player, who goes to the NPC (even with nothing to sell) and waits there for the team. Unchecked (or no answer in 30 s) = as before.
+- Enhance: the item is found by type (equipped or in the bag) when its object id changed (after relog): no more "item not found" and 30 min without enhancing.
+- Enhance: energy full retries every 15 s (was 2 min), waits for the fight to end, needs only 2 s standing still.
+- Enhance tab: 5 more item boxes (used in order when the one above is full) and "All full: enhance any item in the bag".
+
+Changes in v2.137
+- Follow: after selling together with the followed character, followers no longer repeat his shop clicks (this opened the Buy window).
+- Shop, warehouse, mail, auction and quest links are never copied by Follow.
+
+Changes in v2.136
+- Going to sell / store / mail (button or bag full): no longer goes back to help the team (Follow, Fay, Defend, Gather, Quest wait); if attacked on the way it fights there and then goes on.
+- Includes v2.135: manual Cancel = no wait, done but still full = 2 min; Team > Follow: Sell / Warehouse / Mail items with followed.
+
+Changes in v2.135
+- Bag: manual Cancel = no wait; done but bag still full = 2 min; failure = 10 min.
+- Team > Follow: "Sell / Warehouse / Mail items with followed": when the followed goes to sell/store/mail, you go too with your own items (Follow must be on).
+
+Changes in v2.134
+- Quest tab: new "QUEST OBJECTIVES" list. Check which quest types the bot may do (kill, items from monsters, items from NPC talk, use item, duel). Ground objects is in testing. Escort, capture and sneak are not supported yet and cannot be checked.
+
+Changes in v2.133
+- Team (Quest mode): the leader no longer waits forever for a member who never finishes a quest. The wait now really ends after 300 s (before, any pause of more than 10 s restarted it).
 
 Changes in v2.132
 - WBOT now writes "LOAD WBOT vX.Y loaded" to the log each time it is loaded or reloaded (-wbotr), so you can see which version each client runs.

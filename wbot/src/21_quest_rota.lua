@@ -44,6 +44,97 @@ function WBOT_QEhColeta(id)
 	return id ~= nil and WBOT_QCOLETA ~= nil and WBOT_QCOLETA[id] ~= nil
 end
 
+-- ===== v2.134 (pedido do usuario): secao "QUEST OBJECTIVES" do painel Quest = que tipos de objetivo o bot pode ir fazer.
+-- faz = o bot faz; teste = em testes (deixa marcar, avisa); nao = o bot ainda nao faz (nao deixa marcar).
+-- Quest com algum objetivo de tipo desmarcado (ou que o bot nao faz) fica fora da rota e do "Take next quests" e,
+-- marcada no painel, fica de lado.
+WBOT_QOBJ = {
+	{k = "kill",    cb = "cbQoKill",    chave = "WBotQoKill",    nome = "Kill monsters"},
+	{k = "drop",    cb = "cbQoDrop",    chave = "WBotQoDrop",    nome = "Items from monsters"},
+	{k = "fala",    cb = "cbQoFala",    chave = "WBotQoFala",    nome = "Items from NPC talk"},
+	{k = "usar",    cb = "cbQoUsar",    chave = "WBotQoUsar",    nome = "Use item at a place"},
+	{k = "duelo",   cb = "cbQoDuelo",   chave = "WBotQoDuelo",   nome = "Duel / challenge"},
+	{k = "chao",    cb = "cbQoChao",    chave = "WBotQoChao",    nome = "Pick up ground objects", teste = true},
+	{k = "escolta", cb = "cbQoEscolta", chave = "WBotQoEscolta", nome = "Escort / protect", nao = true},
+	{k = "captura", cb = "cbQoCaptura", chave = "WBotQoCaptura", nome = "Capture / special hunt", nao = true},
+	{k = "sneak",   cb = "cbQoSneak",   chave = "WBotQoSneak",   nome = "Sneak", nao = true},
+}
+
+function WBOT_QObjDef(k)
+	for _, o in ipairs(WBOT_QOBJ) do
+		if o.k == k or o.cb == k then return o end
+	end
+	return nil
+end
+
+function WBOT_QObjLigado(k)
+	local o = WBOT_QObjDef(k)
+	if o == nil then return true end
+	if o.nao then return false end
+	local v = WBOT_GetCfg(o.chave)
+	if o.teste then return v == "1" end
+	return v ~= "0"
+end
+
+-- tipos de objetivo da quest (lista de chaves de WBOT_QOBJ; "semdados" = duelo sem os dados do NPC)
+function WBOT_QObjTipos(id)
+	local t, viu = {}, {}
+	local function por(k) if not viu[k] then viu[k] = true; table.insert(t, k) end end
+	if id == nil then return t end
+	local rel = WBOT_QRELAC and WBOT_QRELAC[id]
+	if rel == 2 then por("escolta") elseif rel == 3 then por("captura") elseif rel == 5 then por("sneak") end
+	if (WBOT_QDUELO and WBOT_QDUELO[id]) then por("duelo") elseif rel == 4 then por("semdados") end
+	if WBOT_QCOLETA and WBOT_QCOLETA[id] then por("chao") end
+	if WBOT_QFALAR and WBOT_QFALAR[id] then por("fala") end
+	for _, lst in pairs(WBOT_CAVE_FALAR or {}) do
+		for _, e in ipairs(lst) do if e[1] == id then por("fala") end end
+	end
+	if WBOT_QUSAR and WBOT_QUSAR[id] then por("usar") end
+	local mobs = WBOT_QMOBS and WBOT_QMOBS[id]
+	local dq = WBOT_QDADOS and WBOT_QDADOS[id]
+	if (mobs and table.getn(mobs) > 0) or (dq and dq.m) then por("kill") end
+	if dq and dq.i then
+		for _, it in ipairs(dq.i) do
+			if it[9] == 1 then por("chao") elseif not viu["fala"] then por("drop") end
+		end
+	end
+	return t
+end
+
+-- nome do primeiro tipo desmarcado (ou que o bot nao faz) da quest, e se e "nao faz"; nil = pode
+function WBOT_QObjBloqueado(id)
+	for _, k in ipairs(WBOT_QObjTipos(id)) do
+		if k == "semdados" then return "Duel (no NPC data)", true end
+		if not WBOT_QObjLigado(k) then
+			local o = WBOT_QObjDef(k)
+			return o.nome, o.nao
+		end
+	end
+	return nil
+end
+
+function WBOT_QObjCarregar()
+	for _, o in ipairs(WBOT_QOBJ) do
+		local cb = WBOT_QFilho(o.cb)
+		if cb then cb:SetChecked(WBOT_QObjLigado(o.k)) end
+	end
+end
+
+function WBOT_QObjClique(cb, k)
+	local o = WBOT_QObjDef(k)
+	if o == nil or cb == nil then return end
+	if o.nao then
+		cb:SetChecked(false)
+		uiClientMsg("WBOT: " .. o.nome .. " quests are not supported yet.", false)
+		return
+	end
+	local v = (cb:getChecked() == true) and "1" or "0"
+	WBOT_SetCfg(o.chave, v)
+	if o.teste and v == "1" then
+		uiClientMsg("WBOT: " .. o.nome .. " is in testing, it may fail.", false)
+	end
+end
+
 -- ===== v2.79 (pedido do usuario, print do M da Golden Peak Mountain): zonas cujas quests o bot ignora. Quest com quem
 -- da, quem recebe, alvo ou entrega dentro de uma delas: a rota e o "Take next quests" nao pegam e, marcada, fica de lado.
 -- Ids do map_zone (WBOT_ZONAS): 11 = Golden Peak Mountain (mapa principal, -108..140 x 902..1434).
@@ -138,7 +229,7 @@ end
 function WBOT_QProxTipoOk(id, texto, noNpc)
 	if WBOT_QZonaIgnorada(id) then return false end   -- v2.79
 	if WBOT_QNivelOk(id) == false then return false end   -- v1.158
-	if WBOT_QEhColeta(id) then return false end   -- v2.19: quest de item no chao (a coleta nao funciona no oficial)
+	if WBOT_QObjBloqueado(id) then return false end   -- v2.134: tipo de objetivo desmarcado (antes v2.19: item no chao sempre fora)
 	-- v2.125 (print do usuario: pegou o Mysterious Altar (scenario) com Scenario desmarcado): a cadeia so passa por cima
 	-- do tipo comum/elite; scenario e myth desmarcados nunca entram
 	if noNpc and WBOT_QCadeia(id) then
@@ -612,7 +703,7 @@ end
 -- zona ignorada, item no chao, nivel alto e tipo desmarcado na QUEST ROUTE.
 function WBOT_QMesmoNpcOk(id, tx)
 	if WBOT_QUNICA == nil or WBOT_QUNICA[id] == nil then return false end
-	if WBOT_QZonaIgnorada(id) or WBOT_QEhColeta(id) then return false end
+	if WBOT_QZonaIgnorada(id) or WBOT_QObjBloqueado(id) then return false end
 	if WBOT_QNivelOk(id) == false then return false end
 	if WBOT_QCadeia(id) then return true end   -- v2.89
 	return WBOT_QTipoMarcado(id, tx)
@@ -651,6 +742,7 @@ function WBOT_RotaQDialogo(px, texto)
 		px.semAlvo = (px.semAlvo or 0) + 1
 		if px.semAlvo >= 2 then
 			WBOT_RotaQPular(id, "not offered")
+			if px.follow and WBOT_FollowRecusa then WBOT_FollowRecusa(id) end   -- v2.140
 			-- v2.93: com quest pronta por entregar (pode ser o pre-requisito) tenta de novo logo
 			if px.sync and WBOT.syncPular then
 				for _, v in ipairs(WBOT_QLista()) do

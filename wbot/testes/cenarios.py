@@ -359,6 +359,88 @@ def time_lider_espera_terminar():
     return r
 
 
+def quest_objetivos():
+    """v2.134 (pedido do usuario): secao QUEST OBJECTIVES no painel Quest. Os tipos que o bot faz vem marcados, o de item no
+    chao (em testes) desmarcado e da para marcar, e os que o bot nao faz (escolta, captura, sneak) nao deixam marcar.
+    Quest com tipo desmarcado fica fora."""
+    r = Relatorio("Quest: tipos de objetivo (QUEST OBJECTIVES)")
+    w = sim.Mundo(134)
+    try:
+        c = w.add_char("Quester", campos=CAMPOS)
+        c.carregar()
+        c.lua("""
+            WBOT_QCOLETA = {[9001] = {{5025, "Chest", 1, {0, 0}, 1}}}
+            WBOT_QRELAC = {[9002] = 2, [9003] = 3, [9004] = 5, [9005] = 4}
+            WBOT_QDUELO = {[9006] = {{3104, "Nanmu Guard", 1, 0, 0}}}
+            WBOT_QMOBS = {[9007] = {{101, "Little Rabbit"}}}
+            WBOT_QDADOS = {[9008] = {i = {{414, "Wolf Tail", 15, 350, "Timber Wild Wolf", 1, 0, 0, 0}}}}
+            function SIM_B(id) local b, n = WBOT_QObjBloqueado(id); return (b or "-") .. "|" .. tostring(n) end
+            SIM_CB = {}
+            function SIM_CLICA(k, marcar)
+                local cb = {v = marcar, SetChecked = function(self, x) self.v = x end, getChecked = function(self) return self.v end}
+                WBOT_QObjClique(cb, k); SIM_CB[k] = cb.v
+            end
+        """)
+        b = lambda q: str(c.L.eval("SIM_B(%d)" % q))
+        r.checa(b(9007) == "-|nil" and b(9008) == "-|nil" and b(9006) == "-|nil",
+                "kill, drop e duelo liberados por padrao (%s %s %s)" % (b(9007), b(9008), b(9006)))
+        r.checa(b(9001).startswith("Pick up ground objects|"), "item no chao fora por padrao (%s)" % b(9001))
+        r.checa(b(9002) == "Escort / protect|true" and b(9003).startswith("Capture") and b(9004).startswith("Sneak"),
+                "escolta, captura e sneak: o bot nao faz (%s, %s, %s)" % (b(9002), b(9003), b(9004)))
+        r.checa(b(9005).startswith("Duel (no NPC data)"), "duelo sem dados do NPC fica fora (%s)" % b(9005))
+        c.lua('SIM_CLICA("escolta", true)')
+        r.checa(str(c.L.eval("tostring(SIM_CB.escolta)")) == "false" and b(9002).startswith("Escort"),
+                "nao deixa marcar escolta")
+        c.lua('SIM_CLICA("chao", true)')
+        r.checa(b(9001) == "-|nil", "item no chao marcado = liberado (%s)" % b(9001))
+        c.lua('SIM_CLICA("kill", false)')
+        r.checa(b(9007).startswith("Kill monsters|"), "kill desmarcado = quest de matar fora (%s)" % b(9007))
+        r.checa(str(c.L.eval("tostring(WBOT_QProxTipoOk(9007, ''))")) == "false", "a rota nao pega quest de tipo desmarcado")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def time_espera_vence_com_intervalos():
+    """v2.133 (log do AKG11: 1h10 em "Team: waiting AKG14 to finish quest 112"): um intervalo de mais de 10 s sem conferir
+    (luta, entrega, morte) recomecava a conta dos 300 s e o lider esperava para sempre um membro (em Follow) que nunca
+    termina o objetivo. Agora a espera vence em 300 s somados e so recomeca depois de 30 min sem conferir."""
+    r = Relatorio("Time no modo Quest: espera pelo membro vence mesmo com intervalos")
+    w = sim.Mundo(133)
+    try:
+        c = w.add_char("Lider", campos=CAMPOS)
+        c.carregar()
+        c.lua("""
+            WBOT_QLista = function() return {{112}} end
+            uiTaskCanFinishTask = function(q) return q == 112 end
+            WBOT_TimeDesligadas = function() return {} end
+            WBOT_SyncLer = function() return {} end
+            WBOT_QTemLer = function() return {tem = {[112] = true}, pronta = {}, feita = {}, nao = {}} end
+            WBOT.qEntregueAgora = {}
+            SIM_ESP = {}
+            local t = 1000
+            for i = 1, 60 do
+                local quem = WBOT_QFimFalta(t, {{nome = "AKG14"}})
+                table.insert(SIM_ESP, quem and 1 or 0)
+                t = t + 15   -- confere a cada 15 s (mais que os 10 s antigos)
+            end
+            SIM_ESP_FIM = WBOT_QFimFalta(t + 1900, {{nome = "AKG14"}}) and 1 or 0
+        """)
+        esp = [int(c.L.eval("SIM_ESP[%d]" % (i + 1))) for i in range(60)]
+        ultimo = max([i for i, v in enumerate(esp) if v == 1] or [-1])
+        r.checa(esp[0] == 1, "no comeco espera o membro")
+        r.checa(0 <= ultimo <= 20, "para de esperar depois de ~300 s (ultima espera na conferencia %d de 60, a cada 15 s)" % (ultimo + 1))
+        r.checa(sum(esp[25:]) == 0, "nao volta a esperar enquanto continua conferindo")
+        r.checa(int(c.L.eval("SIM_ESP_FIM")) == 1, "depois de 30 min sem conferir, espera de novo")
+        log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Lider*"))
+        r.checa("gave up waiting AKG14 to finish quest 112" in log, "log da desistencia")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
 def time_membro_pega_teleporte():
     """v2.87 (log: o lider Char11 pegou a Transport Fay 53->13 de Green Scarp a Sky Village e os membros andaram 630 atras
     dele): na mesma cena, longe do lider, o membro usa as estacoes de teleporte como o lider."""
@@ -602,7 +684,7 @@ def encantar_item_sumido():
         c.lua("WBOT_SetCfg('WBotEnc', '1'); WBOT_SetCfg('WBotEncCheia', '1'); WBOT_SetCfg('WBotEncOid', '77'); WBOT_SetCfg('WBotEncCls', '5')")
         c.lua("local o = uiGetMyInfo; uiGetMyInfo = function(k) if k == 'Np' then return 10, 10 end; return o(k) end; "
               "uiItemUpdate_GetItemInfo = function() return nil end; "
-              "local a = WBOT_EncAviso; SIM_NAO = 0; WBOT_EncAviso = function(t) if string.find(t, 'not found') then SIM_NAO = SIM_NAO + 1 end; return a(t) end")
+              "local a = WBOT_EncAviso; SIM_NAO = 0; WBOT_EncAviso = function(t) if string.find(t, 'nothing to enhance') then SIM_NAO = SIM_NAO + 1 end; return a(t) end")
         sim.rodar(w, 500)
         r.checa(int(c.L.eval("SIM_NAO")) == 1, "avisou uma vez so (%s)" % c.L.eval("SIM_NAO"))
         antes = int(c.L.eval("SIM_NAO"))
@@ -1319,6 +1401,116 @@ def leilao_precos():
         r.checa(302 in lst2, "Jade Ring (2000 acima da taxa) anunciado")
         r.checa(c.L.eval("string.find(WBOT.leSt or '', 'skipped') ~= nil"), "status avisa o pulado (%s)" % c.L.eval("WBOT.leSt"))
         checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_bolsa_junto():
+    """v2.135 (pedido do usuario): espera da bolsa: cancelar a mao = sem espera; deu certo e a bolsa continua cheia =
+    2 min; falhou = 10 min. Follow: "Sell / Warehouse / Mail items with followed": o seguido vai vender (Go sell) e
+    quem segue, com a caixa marcada e perto, vai vender os proprios itens; com a caixa desmarcada nao vai."""
+    r = Relatorio("Follow: vende junto com o seguido + esperas da bolsa")
+    w = sim.Mundo(235)
+    try:
+        w.add_item(101, "White Robe", 3)
+        loja = w.add_npc(9500, "Grocer", 1, 60, 0)
+        loja["func"] = ["shop"]
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS, cfg={"WBotVendeK": "3:0"})
+        seg = w.add_char("Seguidor", x=3, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0",
+                              "WBotVendeK": "3:0", "WBotFollowVende": "1"})
+        out = w.add_char("Outro", x=-3, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0",
+                              "WBotVendeK": "3:0", "WBotFollowVende": "0"})
+        w.formar_time("Guia", ["Guia", "Seguidor", "Outro"])
+        for c in (guia, seg, out):
+            c.carregar()
+            c.lua(w.lua_bolsa_dados())
+            for _ in range(2):
+                c.dar_item(101, cor=0)
+        r.checa(seg.L.eval('WBOT_Filho("cbFollowVende") ~= nil and WBOT_Filho("cbFollowCorreio") ~= nil'), "caixas novas no painel Team")
+        # esperas
+        guia.lua("WBOT_BolsaIrVenderClique()")
+        sim.rodar(w, 1)
+        guia.lua("WBOT_BolsaIrVenderClique()")
+        r.checa(guia.L.eval("WBOT.bolsa == nil and WBOT.bolsaSemAte == nil"), "cancelado a mao: sem espera")
+        guia.lua("WBOT_BOLSA_CHEIA_ORIG = WBOT_BolsaCheia; WBOT_BolsaCheia = function() return true, {} end")
+        guia.lua("WBOT.bolsa = {inicio = WBOT_Agora()}; WBOT_BolsaFim(WBOT_Agora(), 'selling: done', false)")
+        d = guia.L.eval("WBOT.bolsaSemAte - WBOT_Agora()")
+        r.checa(d and 115 <= d <= 125, "deu certo e continua cheia: 2 min (%s)" % d)
+        guia.lua("WBOT.bolsa = {inicio = WBOT_Agora()}; WBOT_BolsaFim(WBOT_Agora(), 'selling: failed', true)")
+        d = guia.L.eval("WBOT.bolsaSemAte - WBOT_Agora()")
+        r.checa(d and 595 <= d <= 605, "falhou: 10 min (%s)" % d)
+        guia.lua("WBOT_BolsaCheia = WBOT_BOLSA_CHEIA_ORIG; WBOT.bolsaSemAte = nil")
+        # follow
+        seg.lua("WBOT_LigarDesligar()")
+        out.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        guia.lua("WBOT_BolsaIrVenderClique()")
+        sim.rodar(w, 22)
+        guia.x += 100   # v2.137: o seguido pula logo depois de vender (o Follow repetia os links da loja dele)
+        sim.rodar(w, 48)
+        r.checa(len(guia.vendidos) == 2, "o seguido vendeu (%d)" % len(guia.vendidos))
+        r.checa(len(seg.vendidos) == 2, "quem segue com a caixa marcada vendeu os dele (%d)" % len(seg.vendidos))
+        r.checa(len(out.vendidos) == 0, "com a caixa desmarcada nao vendeu (%d)" % len(out.vendidos))
+        # v2.137 (log do Char11): depois de vender, quem segue repetia o link da loja do seguido e abria a compra
+        r.checa(w.compras_abertas == [], "ninguem abriu a janela de compra depois de vender (%s)" % w.compras_abertas)
+        r.checa(seg.L.eval("WBOT.follow == nil or WBOT.follow.npcV == nil"), "quem segue nao ficou repetindo o link da loja")
+        import os
+        logs = "".join(open(os.path.join(w.dir, f), encoding="latin-1").read() for f in os.listdir(w.dir)
+                       if f.startswith("wbot_follow_Seg"))
+        r.checa("clicked npc_shop" not in logs and "FOLLOW repeat npc_shop" not in logs,
+                "quem segue nao pegou os links da loja do seguido para repetir")
+        checa_erros(r, [guia, seg, out])
+    finally:
+        w.fechar()
+    return r
+
+
+def bolsa_nao_volta_ao_time():
+    """v2.136 (log do AKG13: bolsa cheia, saiu para vender, o seguido entrou em luta e o Follow o trouxe de volta;
+    morreu e so depois vendeu): com a ida da bolsa em andamento quem segue nao volta para ajudar o time."""
+    r = Relatorio("Bolsa cheia: indo vender nao volta para ajudar o time")
+    w = sim.Mundo(236)
+    try:
+        w.add_item(101, "White Robe", 3)
+        loja = w.add_npc(9500, "Grocer", 1, 100, 0)
+        loja["func"] = ["shop"]
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS, dano=10)
+        seg = w.add_char("Seguidor", x=3, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotVendeK": "3:0"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+        seg.lua(w.lua_bolsa_dados())
+        for _ in range(10):
+            seg.dar_item(101, cor=0)
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        r.checa(seg.L.eval("WBOT.bolsa ~= nil"), "comecou a ida da bolsa")
+        a = w.add_mob(8990, "Grey Wolf", 1, -2, 2, hp=5000, dano=5)
+        guia.alvo = a.id
+        a.aggro = "Guia"
+        b = w.add_mob(8990, "Grey Wolf", 1, seg.x + 2, seg.y + 1, hp=150, dano=5, vel=7)
+        b.aggro = "Seguidor"
+        xmax = seg.x
+        volta = 0.0
+        for _ in range(int(60 / 0.2)):
+            if a.vivo:
+                guia.atacar()
+            w.passo(0.2)
+            if seg.x < xmax - 8:
+                volta = max(volta, xmax - seg.x)
+            xmax = max(xmax, seg.x)
+            if len(seg.vendidos) >= 10:
+                break
+        mirou_b = any(al == b.id for (_t, _x, _y, al, _m, _h) in seg.amostras)
+        r.checa(mirou_b, "se defendeu: mirou o mob que o atacou no caminho")
+        r.checa(a.dano_de.get("Seguidor", 0) == 0, "nao voltou para bater no mob do time (dano %s)" % a.dano_de.get("Seguidor", 0))
+        r.checa(volta == 0, "nao andou de volta para o seguido (%.0f)" % volta)
+        r.checa(len(seg.vendidos) == 10, "vendeu os 10 itens (%d)" % len(seg.vendidos))
+        checa_erros(r, [guia, seg])
     finally:
         w.fechar()
     return r
@@ -3776,5 +3968,458 @@ def quest_darkness_valley_ignorada():
         w.fechar()
     return r
 
-TODOS = [follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+
+def bolsa_time_vai_junto():
+    """v2.138 (pedido do usuario): "quando algum do time estiver com a caixa lotada, todos seguem o lider para ir a
+    venda; somente se as caixas estiverem marcadas; com a caixa desmarcada segue igual (vende sozinho so com a opcao
+    de bolsa cheia ligada)". O lider nao tem nada para vender e vai mesmo assim, espera no NPC e o time vende."""
+    r = Relatorio("Time: bolsa cheia de quem segue = o lider vai vender junto")
+    for marcada in (True, False):
+        w = sim.Mundo(238 if marcada else 239)
+        try:
+            w.add_item(101, "White Robe", 3)
+            loja = w.add_npc(9500, "Grocer", 1, 80, 0)
+            loja["func"] = ["shop"]
+            guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS, cfg={"WBotVendeK": "3:0"})
+            seg = w.add_char("Seguidor", x=3, y=0, campos=CAMPOS,
+                             cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0",
+                                  "WBotVendeK": "3:0", "WBotFollowVende": "1" if marcada else "0"})
+            out = w.add_char("Outro", x=-3, y=0, campos=CAMPOS,
+                             cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0",
+                                  "WBotVendeK": "3:0", "WBotFollowVende": "1"})
+            w.formar_time("Guia", ["Guia", "Seguidor", "Outro"])
+            for c in (guia, seg, out):
+                c.carregar()
+                c.lua(w.lua_bolsa_dados())
+            for _ in range(10):
+                seg.dar_item(101, cor=0)
+            for c in (guia, seg, out):
+                c.lua("WBOT_LigarDesligar()")
+            gmin = 999.0
+            omin = 999.0
+            for _ in range(int(120 / 0.2)):
+                w.passo(0.2)
+                gmin = min(gmin, abs(guia.x - 80) + abs(guia.y))
+                omin = min(omin, abs(out.x - 80) + abs(out.y))
+                if len(seg.vendidos) >= 10 and guia.L.eval("WBOT.bolsa == nil"):
+                    break
+            import os
+            log = "".join(open(os.path.join(w.dir, f), encoding="latin-1").read() for f in os.listdir(w.dir)
+                          if f.startswith("wbot_follow_Seg"))
+            if marcada:
+                r.checa("asking Guia" in log, "quem segue pediu ao lider")
+                r.checa(gmin < 8, "o lider (sem nada para vender) foi ao NPC (%.0f)" % gmin)
+                r.checa(len(seg.vendidos) == 10, "quem segue vendeu os 10 (%d)" % len(seg.vendidos))
+                r.checa(len(guia.vendidos) == 0, "o lider nao vendeu nada (%d)" % len(guia.vendidos))
+                r.checa(omin < 20, "o outro seguidor foi junto (%.0f)" % omin)
+            else:
+                r.checa("asking Guia" not in log, "caixa desmarcada: nao pediu ao lider")
+                r.checa(len(seg.vendidos) == 10, "caixa desmarcada: vendeu sozinho (bolsa cheia ligada) (%d)" % len(seg.vendidos))
+                r.checa(gmin > 30, "caixa desmarcada: o lider nao foi ao NPC (%.0f)" % gmin)
+            checa_erros(r, [guia, seg, out])
+        finally:
+            w.fechar()
+    return r
+
+
+def encantar_campos():
+    """v2.138 (pedido do usuario: perdendo energia, nao responde cacando; mais campos de armas; todos cheios =
+    encantar o que der na bolsa): (1) o id do objeto muda ao relogar e a arma equipada nao era achada ("item not
+    found" e 30 min parado); (2) campo cheio = o proximo; todos cheios + caixa = item da bolsa."""
+    r = Relatorio("Encantar: varios campos, id novo e item da bolsa")
+    w = sim.Mundo(138)
+    try:
+        c = w.add_char("Enc", campos=CAMPOS)
+        c.carregar()
+        c.lua("WBOT_SetCfg('WBotEnc', '1'); WBOT_SetCfg('WBotEncCheia', '1'); WBOT_SetCfg('WBotEncOid', '77'); WBOT_SetCfg('WBotEncCls', '550');"
+              "WBOT_SetCfg('WBotEnc2Oid', '55'); WBOT_SetCfg('WBotEnc2Cls', '630')")
+        c.lua("""local o = uiGetMyInfo; SIM_NP = 10; uiGetMyInfo = function(k) if k == 'Np' then return SIM_NP, 10 end; return o(k) end
+            EV_EQUIP_PART_MAINTRUMP = 30; SIM_EQ = 1077; SIM_BOLSA = {}; SIM_START = {}; SIM_NAO = 0
+            SIM_CHEIO = {[1077] = true}
+            uiItemGetCurEquipItemByPart = function(p) if p == 30 and SIM_EQ then return SIM_EQ, 550 end; return 0 end
+            uiItemUnequip = function(p) table.insert(SIM_BOLSA, {SIM_EQ, 550}); SIM_EQ = nil end
+            uiItemEquipItemByPart = function(oid, p) for i, it in ipairs(SIM_BOLSA) do if it[1] == oid then SIM_EQ = oid; table.remove(SIM_BOLSA, i); return end end end
+            table.insert(SIM_BOLSA, {2055, 630}); table.insert(SIM_BOLSA, {3000, 700})
+            uiItemGetItemBagCount = function() return 1 end
+            uiItemGetItemBagInfoByIndex = function() return 1, 10 end
+            uiItemGetItemInfoByCoord = function(b, l, c) local it = SIM_BOLSA[c + 1]; if it then return it[1], it[2] end; return nil end
+            uiItemUpdate_GetItemInfo = function(oid) for _, it in ipairs(SIM_BOLSA) do if it[1] == oid then return 'Item' .. oid, 0, 0, SIM_CHEIO[oid] and 100 or 1, 100 end end; return nil end
+            uiItemUpdate_CheckUpdateWeaponItem = function(oid) return oid == 3000 end
+            uiItemUpdate_ItemUpdateStart = function(oid) table.insert(SIM_START, oid); SIM_CHEIO[oid] = true; SIM_NP = 0
+                WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_BEGIN'); WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_END') end
+            local a = WBOT_EncAviso; WBOT_EncAviso = function(t) if string.find(t, 'not found') then SIM_NAO = SIM_NAO + 1 end; return a(t) end""")
+        sim.rodar(w, 60)
+        st = c.L.eval("SIM_START[1]")
+        r.checa(st == 2055, "arma equipada (id novo 1077) cheia: encantou o 2o campo pelo id novo 2055 (%s)" % st)
+        r.checa(int(c.L.eval("SIM_NAO")) == 0, "sem 'item not found' (%s)" % c.L.eval("SIM_NAO"))
+        r.checa(c.L.eval("SIM_EQ") == 1077, "a arma tirada voltou ao corpo (%s)" % c.L.eval("SIM_EQ"))
+        c.lua("SIM_NP = 10; WBOT_SetCfg('WBotEncBag', '1'); WBOT.enc.proxCheia = 0")
+        sim.rodar(w, 60)
+        st = c.L.eval("SIM_START[2]")
+        r.checa(st == 3000, "todos cheios + 'any item in the bag' = encantou o item da bolsa (%s)" % st)
+        r.checa(c.L.eval('WBOT_Filho("btEnc6") ~= nil and WBOT_Filho("cbEncBag") ~= nil'), "campos e caixa novos na aba Enhance")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+def encantar_cacando():
+    """v2.139 (logs Char11/Char12/Char9: "unequipping to enhance" e 1 s depois "Equipping the enhanced item again", 30+
+    vezes, e "could not unequip (bag full?)" sem a bolsa cheia): o bot segurava so ate tirar a arma; voltava a cacar,
+    o personagem andava e o Enhance devolvia a arma. Agora encantar e uma tarefa que segura o bot ate a arma voltar.
+    Tambem: arma trocada (o campo tem o tipo antigo) = encanta a arma equipada ("Equipped weapon")."""
+    r = Relatorio("Enhance cacando: termina a luta, para, encanta e volta")
+    w = sim.Mundo(139)
+    try:
+        w.add_grupo(8, 7001, "Wild Wolf", 1, 30, 0, raio=8, hp=150)
+        c = w.add_char("Enc", campos=CAMPOS, hp=90000, dano=60)
+        c.carregar()
+        # campo com a arma antiga (tipo 550, id 77) que ele ja trocou: a equipada agora e a 1099 (tipo 999)
+        c.lua("WBOT_SetCfg('WBotEnc', '1'); WBOT_SetCfg('WBotEncCheia', '1'); WBOT_SetCfg('WBotEncOid', '1099'); WBOT_SetCfg('WBotEncCls', '999'); WBOT_SetCfg('WBotEncEquip', '1')")
+        c.lua("""local o = uiGetMyInfo; SIM_NP = 10; uiGetMyInfo = function(k) if k == 'Np' then return SIM_NP, 10 end; return o(k) end
+            EV_EQUIP_PART_MAINTRUMP = 30; SIM_EQ = 1099; SIM_BOLSA = {}; SIM_START = 0; SIM_OK = 0; SIM_CORTE = 0; SIM_TIROU = 0; SIM_BAGFULL = 0
+            SIM_NIMB = {[1099] = 10}
+            uiItemGetCurEquipItemByPart = function(p) if p == 30 and SIM_EQ then return SIM_EQ, 999 end; return 0 end
+            uiItemUnequip = function(p) if SIM_EQ then SIM_TIROU = SIM_TIROU + 1; table.insert(SIM_BOLSA, {SIM_EQ, 999}); SIM_EQ = nil end end
+            uiItemEquipItemByPart = function(oid, p) for i, it in ipairs(SIM_BOLSA) do if it[1] == oid then SIM_EQ = oid; table.remove(SIM_BOLSA, i); return end end end
+            uiItemGetItemBagCount = function() return 1 end
+            uiItemGetItemBagInfoByIndex = function() return 4, 10 end
+            uiItemGetItemInfoByCoord = function(b, l, c) if l > 0 then return nil end; local it = SIM_BOLSA[c + 1]; if it then return it[1], it[2] end; return nil end
+            uiItemUpdate_GetItemInfo = function(oid) if SIM_NIMB[oid] == nil then return nil end
+                for _, it in ipairs(SIM_BOLSA) do if it[1] == oid then return 'Item' .. oid, 0, 0, SIM_NIMB[oid], 100 end end
+                if SIM_EQ == oid then return 'Item' .. oid, 0, 0, SIM_NIMB[oid], 100 end; return nil end
+            uiItemUpdate_CheckUpdateWeaponItem = function(oid) return SIM_NIMB[oid] ~= nil end
+            -- como no jogo: comeca em 0,5 s, termina em 2 s; andar ou apanhar no meio corta (sem ganho)
+            uiItemUpdate_ItemUpdateStart = function(oid)
+                local dentro = false
+                for _, it in ipairs(SIM_BOLSA) do if it[1] == oid then dentro = true end end
+                if not dentro or SIM_ENC then return end
+                local _, x, y = WBOT_Posicao()
+                SIM_START = SIM_START + 1; SIM_ENC = {oid = oid, ini = WBOT_Agora(), x = x, y = y, hp = uiGetMyInfo('Hp')} end
+            local a = WBOT_EncAviso; WBOT_EncAviso = function(t) if string.find(t, 'bag full') then SIM_BAGFULL = SIM_BAGFULL + 1 end; return a(t) end
+            local t0 = WBOT_EncTick
+            WBOT_EncTick = function()
+                local E = SIM_ENC
+                if E then
+                    local agora = WBOT_Agora()
+                    local _, x, y = WBOT_Posicao()
+                    if not E.comecou and agora - E.ini >= 0.5 then E.comecou = true; WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_BEGIN') end
+                    if E.comecou and (math.abs(x - E.x) + math.abs(y - E.y) > 0.3) then
+                        SIM_ENC = nil; SIM_CORTE = SIM_CORTE + 1; WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_END')
+                    elseif E.comecou and agora - E.ini >= 2.5 then
+                        SIM_ENC = nil; SIM_OK = SIM_OK + 1; SIM_NIMB[E.oid] = SIM_NIMB[E.oid] + 10; SIM_NP = 0
+                        WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_END')
+                    end
+                end
+                return t0()
+            end""")
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 40)
+        ok = int(c.L.eval("SIM_OK"))
+        r.checa(ok >= 1, "encantou a arma equipada cacando (%d; inicios %s, cortados %s, tirou %s)" % (ok, c.L.eval("SIM_START"), c.L.eval("SIM_CORTE"), c.L.eval("SIM_TIROU")))
+        r.checa(int(c.L.eval("SIM_BAGFULL")) == 0, "sem 'bag full?' falso (%s)" % c.L.eval("SIM_BAGFULL"))
+        r.checa(c.L.eval("SIM_EQ") == 1099, "a arma voltou ao corpo (%s)" % c.L.eval("SIM_EQ"))
+        m0 = c.mortes
+        # trocou de arma (o campo ainda tem a antiga, id 1099 tipo 999; a equipada agora e a 2200 tipo 888) e a energia
+        # enche de novo no meio da caca: encanta a equipada e segue cacando
+        c.lua("SIM_EQ = 2200; SIM_NIMB[2200] = 10; local f = uiItemGetCurEquipItemByPart; uiItemGetCurEquipItemByPart = function(p) if p == 30 and SIM_EQ then return SIM_EQ, (SIM_EQ == 2200 and 888 or 999) end; return 0 end")
+        c.lua("local u = uiItemUnequip; uiItemUnequip = function(p) if SIM_EQ then SIM_TIROU = SIM_TIROU + 1; table.insert(SIM_BOLSA, {SIM_EQ, SIM_EQ == 2200 and 888 or 999}); SIM_EQ = nil end end")
+        c.lua("SIM_NP = 10")
+        sim.rodar(w, 60)
+        ok2 = int(c.L.eval("SIM_OK"))
+        r.checa(ok2 >= ok + 1 and int(c.L.eval("SIM_NIMB[2200]")) > 10, "arma trocada + energia cheia: encantou a equipada (%d -> %d)" % (ok, ok2))
+        r.checa(c.mortes > m0, "continuou cacando depois (%d -> %d)" % (m0, c.mortes))
+        r.checa(c.L.eval("SIM_EQ") == 2200, "arma nova no corpo no fim (%s)" % c.L.eval("SIM_EQ"))
+        xml = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "frm_wbot.xml"), encoding="latin-1").read()
+        r.checa(all(('Name="%s"' % n) in xml for n in ("cbEncArma", "cbEncAssist", "cbEncAway", "ebEncPct", "lbEncSt", "btEnc6", "cbEncBag")), "opcoes novas na aba Enhance (XML)")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+def akg11_boss_e_follow():
+    """v2.140 (log do AKG11: morreu 11 vezes em 25 min sozinho no Callet Head Young Stand-in, quest 179; os 4 que o
+    seguiam iam ao Fellow Liao Yi pegar a 183, que o NPC nao oferecia, enquanto ele lutava): (1) morrer 2 vezes na mesma
+    quest em 10 min = quest de lado; (2) o boss e reconhecido pela ficha do Bestiary; (3) no Follow, ele entrando em
+    luta = quem segue larga a ida ao NPC e vai ajudar; quest nao oferecida = 30 min sem tentar."""
+    r = Relatorio("AKG11: mortes no boss de quest e Follow que larga o lider")
+    # (1) e (2): mortes
+    w = sim.Mundo(140)
+    try:
+        w.add_quest_matar(30179, "Head Young Stand-in", 8869, "Callet Head Young Stand-in", 1, 60, 0, 1,
+                          npc_entrega=("Villager", 1, 0, 0))
+        w.add_mob(8869, "Callet Head Young Stand-in", 1, 60, 0, hp=10 ** 8, dano=900, agressivo=12)
+        c = w.add_char("Lider", x=0, y=0, campos=CAMPOS, hp=3000, cfg={"WBotQRev": "1"})
+        c.renasce = (-60, 0)
+        c.carregar()
+        c.dar_quest(30179)
+        c.lua("WBOT_Q_MOB_PONTO = {}; WBOT_BEST_O = WBOT_BEST_O or {}; WBOT_BEST_N = WBOT_BEST_N or {}")
+        c.lua("WBOT_QLigarDesligar(true)")
+        for _ in range(48):                       # o simulador nao regenera: perto do ponto de renascer volta a vida
+            sim.rodar(w, 5)
+            if not c.morto and c.x < 20:
+                c.hp = c.maxhp
+        log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Lider*"))
+        mc = getattr(c, "mortes_char", 0)
+        r.checa("set aside for 1800 s: died 2 times" in log, "2 mortes na quest = quest de lado (log)")
+        r.checa(mc <= 3, "nao fica morrendo no boss (%d mortes)" % mc)
+        r.checa(c.L.eval('WBOT_QEhBoss(1, {0, 0, 0, "Callet Head Young Stand-in"})') is True,
+                "Callet Head Young Stand-in e boss pela ficha do Bestiary")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    # (3) Follow
+    w = sim.Mundo(141)
+    try:
+        w.add_quest_matar(30961, "Follow Quest", 8961, "Grey Wolf", 1, 80, 0, 3, npc_entrega=("Elder", 1, 55, 0))
+        npc = w.npcs[0]
+        w.add_quest_matar(30962, "Other Quest", 8963, "Grey Wolf", 1, 80, 0, 3, npc_entrega=("Other", 1, 400, 0))
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS, hp=10 ** 6)
+        cfg = {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"}
+        seg = w.add_char("Seguidor", x=4, y=-2, campos=CAMPOS, cfg=cfg, hp=10 ** 6, dano=200)
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_QROTA = {}; WBOT_QROTA[30961] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 80, 0, 3}}; WBOT_QROTA[30962] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 80, 0, 3}}" % (npc["tipo"], npc["tipo"], npc["tipo"], npc["tipo"]))
+            c.lua("WBOT_QROTA_NPC = {}; WBOT_QROTA_NPC[%d] = {'Elder', 1, 55, 0}" % npc["tipo"])
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        guia.dar_quest(30961, marcar=False)
+        sim.rodar(w, 2.5)
+        indo = seg.L.eval("WBOT.qProx ~= nil and WBOT.qProx.follow == true")
+        r.checa(indo is True, "seguidor saiu para pegar a quest no NPC")
+        lobo = w.add_mob(8962, "Raider", 1, guia.x + 2, guia.y + 1, hp=4000, dano=30, agressivo=10)
+        sim.rodar(w, 25)
+        log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Seguidor*"))
+        r.checa("dropping the trip" in log, "lider em luta: largou a ida ao NPC (log)")
+        r.checa(seg.dano_feito > 0, "foi ajudar: bateu no mob que atacou o lider (dano %d)" % seg.dano_feito)
+        # quest que o NPC nao oferece (30962 nao e do Elder): 30 min sem tentar de novo
+        if lobo.vivo:
+            sim.rodar(w, 40)
+        guia.dar_quest(30962, marcar=False)
+        sim.rodar(w, 120)
+        log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Seguidor*"))
+        n = log.count("has quest 30962")
+        r.checa("30962 not offered by the NPC" in log and n == 1, "quest nao oferecida: tentou 1 vez so (%d)" % n)
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+def sem_arma_na_luta():
+    """v2.141 (print do usuario: AKG09 lutando sem arma; "em hipotese nenhuma sem arma durante batalha"): arma fora do
+    corpo = o bot equipa antes de qualquer luta (a ultima arma, ou qualquer arma da bolsa) e nao puxa mob sem ela."""
+    r = Relatorio("Sem arma: equipa antes de lutar")
+    w = sim.Mundo(142)
+    try:
+        w.add_grupo(6, 7001, "Wild Wolf", 1, 25, 0, raio=8, hp=150)
+        c = w.add_char("Arma", campos=CAMPOS, hp=90000, dano=60)
+        c.carregar()
+        c.lua("""EV_EQUIP_PART_MAINTRUMP = 30; EV_ITEM_TYPE_MAINTRUMP = 1; SIM_EQ = 501; SIM_BOLSA = {{777, 4410}}
+            uiItemGetCurEquipItemByPart = function(p) if p == 30 and SIM_EQ then return SIM_EQ, 4400 end; return 0 end
+            uiItemEquipItemByPart = function(oid, p) for i, it in ipairs(SIM_BOLSA) do if it[1] == oid then
+                if SIM_EQ then table.insert(SIM_BOLSA, {SIM_EQ, 4400}) end; SIM_EQ = oid; table.remove(SIM_BOLSA, i); return end end end
+            uiItemGetItemBagCount = function() return 1 end
+            uiItemGetItemBagInfoByIndex = function() return 4, 10 end
+            uiItemGetItemInfoByCoord = function(b, l, c) if l > 0 then return nil end; local it = SIM_BOLSA[c + 1]; if it then return it[1], it[2] end; return nil end
+            local ci = uiItemGetItemClassInfoByTableIndex
+            uiItemGetItemClassInfoByTableIndex = function(cid) if cid == 4400 or cid == 4410 then return {Type = 1, Icon = 'x'} end; if ci then return ci(cid) end end""")
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 15)
+        # a arma sai do corpo (o jogador tirou / o Enhance nao devolveu): vai para a bolsa
+        c.lua("table.insert(SIM_BOLSA, 1, {SIM_EQ, 4400}); SIM_EQ = nil")
+        d0, sem, bateu = c.dano_feito, 0.0, 0
+        for _ in range(40):
+            sim.rodar(w, 0.25)
+            if c.L.eval("SIM_EQ") is None:
+                sem += 0.25
+                bateu += c.dano_feito - d0
+            d0 = c.dano_feito
+        r.checa(bateu == 0, "nao bateu sem arma (dano sem arma %d)" % bateu)
+        r.checa(c.L.eval("SIM_EQ") == 501, "equipou de novo a arma que estava no corpo (%s)" % c.L.eval("SIM_EQ"))
+        r.checa(sem <= 3, "ficou sem arma so %.1f s" % sem)
+        # a arma de antes sumiu (vendida): equipa qualquer arma da bolsa
+        c.lua("SIM_EQ = nil; for i, it in ipairs(SIM_BOLSA) do if it[1] == 501 then table.remove(SIM_BOLSA, i) end end")
+        sim.rodar(w, 4)
+        r.checa(c.L.eval("SIM_EQ") == 777, "sem a arma de antes: equipou outra arma da bolsa (%s)" % c.L.eval("SIM_EQ"))
+        m0 = c.mortes
+        sim.rodar(w, 30)
+        r.checa(c.mortes > m0, "com arma voltou a cacar (%d -> %d)" % (m0, c.mortes))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+def pocoes_compra_e_atalho():
+    """v2.142 (pedido do usuario, print da barra com a pocao em 0): pocao dos atalhos acabou = depois de recuperar a vida
+    e sem batalha, vai a loja que vende a melhor pocao para o nivel (a mais perto entre elas), compra a quantidade (de 5
+    em 5) e troca o atalho pela pocao nova; racao do pet com a felicidade abaixo da %."""
+    r = Relatorio("Pocoes: compra quando acaba, troca o atalho e alimenta o pet")
+    w = sim.Mundo(242)
+    try:
+        w.add_item(357, "Healing Potion (lvl 2)", 20, contavel=True, mx=99, init=5)
+        w.add_item(363, "Healing Potion (lvl 5)", 20, contavel=True, mx=99, init=5)
+        w.add_item(365, "Healing Potion (lvl 6)", 20, contavel=True, mx=99, init=5)
+        w.add_item(1080, "Pet Food of Tamer", 70, contavel=True, mx=99, init=5)
+        perto = w.add_npc(9600, "Apothecary", 1, 60, 0)
+        perto["func"], perto["loja"] = ["shop"], [(357, 10), (363, 20)]
+        longe = w.add_npc(9601, "Apothecary", 1, -120, 0)
+        longe["func"], longe["loja"] = ["shop"], [(363, 20), (365, 25)]
+        w.carrinho_max = 3
+        c = w.add_char("Pocao", campos=dict(CAMPOS, ebPotQtd="20", ebPetPct="95"), cfg={"WBotPot": "1", "WBotPotQtd": "20", "WBotPet": "1", "WBotPetPct": "95"})
+        c.nivel = 25
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        c.lua("SIM_LIGAR_USO(); WBOT_POT_ITEM_O = {[357]={'Healing Potion',5,1},[363]={'Healing Potion',20,1},"
+              "[365]={'Healing Potion',25,1}}; WBOT_POT_LOJA_O = {{9600,'Apothecary',1,60,0,{357,363}},"
+              "{9601,'Apothecary',1,-120,0,{363,365}}}; WBOT_POT_ITEM_N, WBOT_POT_LOJA_N = WBOT_POT_ITEM_O, WBOT_POT_LOJA_O")
+        # atalho 5 = Healing Potion lvl 2, que ja acabou (objeto que nao existe mais)
+        c.lua("local b = SIM_WIDGET('btShortcut5'); b._dados = {EV_UI_SHORTCUT_TYPE_KEY = 'EV_SHORTCUT_OBJECT_ITEM', "
+              "EV_UI_SHORTCUT_CLASSID_KEY = 357, EV_UI_SHORTCUT_OBJECTID_KEY = 999}")
+        c.pet = {"id": 777, "alegria": 82}
+        c.dar_item(1080, n=10)
+        c.hp = c.maxhp // 2
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 6)
+        r.checa(c.L.eval("WBOT.bolsa == nil") and not c.comprados, "com a vida abaixo de Back to fight nao saiu para comprar")
+        c.hp = c.maxhp
+        sim.rodar(w, 120)
+        tipos = sorted(set(cid for _t, cid, _n in c.comprados))
+        total = sum(n for _t, cid, n in c.comprados)
+        r.checa(tipos == [365] and total == 20, "comprou 20 da melhor pocao para o nivel (lvl 6) (%s, %d)" % (tipos, total))
+        cls = c.L.eval("SIM_WIDGET('btShortcut5')._dados.EV_UI_SHORTCUT_CLASSID_KEY")
+        oid = c.L.eval("SIM_WIDGET('btShortcut5')._dados.EV_UI_SHORTCUT_OBJECTID_KEY")
+        pilha = [v for v in c.bolsa.values() if v["cid"] == 365]
+        r.checa(cls == 365 and pilha and oid == pilha[0]["oid"], "atalho trocado para a pocao nova (classe %s objeto %s)" % (cls, oid))
+        r.checa(c.L.eval("WBOT.bolsa == nil"), "terminou a ida")
+        d = math.hypot(c.x, c.y)
+        r.checa(d <= 15, "voltou ao ponto de caca (%.0f)" % d)
+        r.checa(c.pet["alegria"] >= 95 and c.pet_comeu == 3, "racao: pet de 82 para %d (%d racoes)" % (c.pet["alegria"], c.pet_comeu))
+        # botao "Go buy now": completa ate a quantidade (20 -> 20 nao vai; 10 -> compra 10)
+        pilha[0]["n"] = 10
+        c.lua("WBOT_PotIrClique()")
+        sim.rodar(w, 80)
+        total2 = sum(n for _t, cid, n in c.comprados) - total
+        r.checa(total2 == 10, "Go buy now completou ate 20 (comprou %d)" % total2)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def follow_defende_time():
+    """v2.142 (usuario: "qualquer membro do time tem que defender quem esta sendo atacado proximo, no campo de visao"):
+    o seguido nao esta lutando; outro colega e atacado perto: quem segue vai defender (antes ficava parado ao lado do
+    seguido, pela regra da v2.129 de so atacar o alvo do seguido)."""
+    r = Relatorio("Follow: defende o colega atacado perto")
+    w = sim.Mundo(243)
+    try:
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS)
+        seg = w.add_char("Seguidor", x=3, y=0, campos=CAMPOS,
+                         cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"})
+        ter = w.add_char("Terceiro", x=12, y=6, campos=CAMPOS, hp=90000)
+        w.formar_time("Guia", ["Guia", "Seguidor", "Terceiro"])
+        for c in (guia, seg, ter):
+            c.carregar()
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        m = w.add_mob(8991, "Grey Wolf", 1, 14, 8, hp=600, dano=15)
+        m.aggro = "Terceiro"
+        sim.rodar(w, 30)
+        r.checa(m.dano_de.get("Seguidor", 0) > 0, "quem segue defendeu o colega atacado (dano %s)" % m.dano_de)
+        r.checa(not m.vivo, "o mob que atacava o colega morreu")
+        # colega atacado longe (fora do campo de visao): continua com o seguido
+        ter.x, ter.y = 90, 0
+        m2 = w.add_mob(8991, "Grey Wolf", 1, 92, 0, hp=600, dano=15)
+        m2.aggro = "Terceiro"
+        sim.rodar(w, 15)
+        r.checa(m2.dano_de.get("Seguidor", 0) == 0 and math.hypot(seg.x, seg.y) < 15,
+                "colega longe (90): ficou com o seguido (dano %s, dist %.0f)" % (m2.dano_de, math.hypot(seg.x, seg.y)))
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+def encantar_seguindo_montado():
+    """v2.142 (usuario, print do AKG04 seguindo montado: "ele desce da montaria mas nao encanta; quando o jogador estiver
+    em movimento nao pode nem tentar descer da montaria"): energia cheia seguindo montado = so aperta a tecla de descer
+    depois de parado; depois encanta, devolve a arma e segue o lider."""
+    r = Relatorio("Enhance seguindo montado: so desce parado")
+    w = sim.Mundo(1421)
+    try:
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS)
+        c = w.add_char("Enc", x=3, y=0, campos=CAMPOS, hp=90000, dano=60,
+                       cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotMontar": "1"})
+        w.formar_time("Guia", ["Guia", "Enc"])
+        guia.carregar()
+        c.carregar()
+        c.lua("WBOT_SetCfg('WBotEnc', '1'); WBOT_SetCfg('WBotEncCheia', '1'); WBOT_SetCfg('WBotEncOid', '1099'); WBOT_SetCfg('WBotEncCls', '999'); WBOT_SetCfg('WBotEncEquip', '1')")
+        c.lua("""local o = uiGetMyInfo; SIM_NP = 0; uiGetMyInfo = function(k) if k == 'Np' then return SIM_NP, 10 end; return o(k) end
+            EV_EQUIP_PART_MAINTRUMP = 30; SIM_EQ = 1099; SIM_BOLSA = {}; SIM_START = 0; SIM_OK = 0; SIM_CORTE = 0; SIM_TIROU = 0; SIM_BAGFULL = 0
+            SIM_NIMB = {[1099] = 10}
+            uiItemGetCurEquipItemByPart = function(p) if p == 30 and SIM_EQ then return SIM_EQ, 999 end; return 0 end
+            uiItemUnequip = function(p) if SIM_EQ then SIM_TIROU = SIM_TIROU + 1; table.insert(SIM_BOLSA, {SIM_EQ, 999}); SIM_EQ = nil end end
+            uiItemEquipItemByPart = function(oid, p) for i, it in ipairs(SIM_BOLSA) do if it[1] == oid then SIM_EQ = oid; table.remove(SIM_BOLSA, i); return end end end
+            uiItemGetItemBagCount = function() return 1 end
+            uiItemGetItemBagInfoByIndex = function() return 4, 10 end
+            uiItemGetItemInfoByCoord = function(b, l, c) if l > 0 then return nil end; local it = SIM_BOLSA[c + 1]; if it then return it[1], it[2] end; return nil end
+            uiItemUpdate_GetItemInfo = function(oid) if SIM_NIMB[oid] == nil then return nil end
+                for _, it in ipairs(SIM_BOLSA) do if it[1] == oid then return 'Item' .. oid, 0, 0, SIM_NIMB[oid], 100 end end
+                if SIM_EQ == oid then return 'Item' .. oid, 0, 0, SIM_NIMB[oid], 100 end; return nil end
+            uiItemUpdate_CheckUpdateWeaponItem = function(oid) return SIM_NIMB[oid] ~= nil end
+            -- como no jogo: comeca em 0,5 s, termina em 2 s; andar ou apanhar no meio corta (sem ganho)
+            uiItemUpdate_ItemUpdateStart = function(oid)
+                local dentro = false
+                for _, it in ipairs(SIM_BOLSA) do if it[1] == oid then dentro = true end end
+                if not dentro or SIM_ENC then return end
+                local _, x, y = WBOT_Posicao()
+                SIM_START = SIM_START + 1; SIM_ENC = {oid = oid, ini = WBOT_Agora(), x = x, y = y, hp = uiGetMyInfo('Hp')} end
+            local a = WBOT_EncAviso; WBOT_EncAviso = function(t) if string.find(t, 'bag full') then SIM_BAGFULL = SIM_BAGFULL + 1 end; return a(t) end
+            local t0 = WBOT_EncTick
+            WBOT_EncTick = function()
+                local E = SIM_ENC
+                if E then
+                    local agora = WBOT_Agora()
+                    local _, x, y = WBOT_Posicao()
+                    if not E.comecou and agora - E.ini >= 0.5 then E.comecou = true; WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_BEGIN') end
+                    if E.comecou and (math.abs(x - E.x) + math.abs(y - E.y) > 0.3) then
+                        SIM_ENC = nil; SIM_CORTE = SIM_CORTE + 1; WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_END')
+                    elseif E.comecou and agora - E.ini >= 2.5 then
+                        SIM_ENC = nil; SIM_OK = SIM_OK + 1; SIM_NIMB[E.oid] = SIM_NIMB[E.oid] + 10; SIM_NP = 0
+                        WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_END')
+                    end
+                end
+                return t0()
+            end""")
+        # tecla da montaria apertada montado com o personagem andando (posicao mudou no ultimo 0,5 s)
+        c.lua("""SIM_MOV = 0; SIM_POS = {}
+            local ap = WBOT_ApertarMontaria
+            WBOT_ApertarMontaria = function(t)
+                if WBOT_Montado() then
+                    local _, x, y = WBOT_Posicao(); local agora = WBOT_Agora()
+                    for _, p in ipairs(SIM_POS) do if agora - p[1] <= 0.5 and math.abs(p[2] - x) + math.abs(p[3] - y) > 0.3 then SIM_MOV = SIM_MOV + 1; break end end
+                end
+                return ap(t)
+            end
+            local tk = WBOT_Tick
+            WBOT_Tick = function() local _, x, y = WBOT_Posicao(); table.insert(SIM_POS, {WBOT_Agora(), x, y}); if table.getn(SIM_POS) > 20 then table.remove(SIM_POS, 1) end; return tk() end""")
+        c.montado = True
+        c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 2)
+        c.lua("SIM_NP = 10")
+        for _ in range(int(10 / 0.25)):       # o lider anda 10 s
+            guia.x += 1.0
+            w.passo(0.25)
+        sim.rodar(w, 40)
+        r.checa(int(c.L.eval("SIM_MOV")) == 0, "nao apertou a tecla de descer andando (%s)" % c.L.eval("SIM_MOV"))
+        r.checa(int(c.L.eval("SIM_OK")) >= 1, "encantou (%s; inicios %s, cortados %s)" % (c.L.eval("SIM_OK"), c.L.eval("SIM_START"), c.L.eval("SIM_CORTE")))
+        r.checa(c.L.eval("SIM_EQ") == 1099, "a arma voltou ao corpo (%s)" % c.L.eval("SIM_EQ"))
+        d = math.hypot(c.x - guia.x, c.y - guia.y)
+        r.checa(d <= 15, "voltou a seguir o lider (%.0f)" % d)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+TODOS = [encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

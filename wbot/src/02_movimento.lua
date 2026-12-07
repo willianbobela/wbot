@@ -158,7 +158,8 @@ function WBOT_PerseguirFim()
 	WBOT.perseguir = nil
 end
 
-function WBOT_BotaoDaTecla(tecla)
+-- v2.142: todos os botoes de atalho: {{grupo, indice, evento da tecla}} (barras 1-4 e a barra principal visivel)
+function WBOT_ListaAtalhos()
 	local lista = {}
 	for g = 1, 4 do
 		local grupo = uiGetglobal("layWorld.ShortcutGroup" .. g)
@@ -179,6 +180,11 @@ function WBOT_BotaoDaTecla(tecla)
 			for i = 1, 10 do table.insert(lista, {grupo, i, string.format("MainShortcut(%d)", math.mod(i, 10))}) end
 		end
 	end
+	return lista
+end
+
+function WBOT_BotaoDaTecla(tecla)
+	local lista = WBOT_ListaAtalhos()
 	for _, v in ipairs(lista) do
 		local nome = uiHotkeyGetHotkeyName and uiHotkeyGetHotkeyName(v[3])
 		if nome and string.upper(string.gsub(nome, "%s", "")) == tecla then

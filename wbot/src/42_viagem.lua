@@ -45,7 +45,22 @@ function WBOT_LinkViagem(l)
 end
 
 -- (quem e seguido) guarda o link clicado
+-- v2.137: links que quem segue nunca repete (loja, armazem, correio, leilao, quest): sao de cada um; e nada do que o
+-- bot clica numa ida da bolsa (vender/guardar/correio) entra no arquivo
+WBOT_LINK_NUNCA = {"npc_shop", "shop:", "bank:", "mail:", "auction", "stall", "business"}
+-- (os de quest, task:, vao para o arquivo: o "Take leader's quests" do Follow le os cliques TryAccept/TryFinish dele;
+-- so nao sao repetidos pelo WBOT_LinkSeguir)
+function WBOT_LinkNaoSegue(l, repetir)
+	local ll = string.lower(tostring(l or ""))
+	if repetir and string.find(ll, "task:", 1, true) then return true end
+	for _, p in ipairs(WBOT_LINK_NUNCA) do
+		if string.find(ll, p, 1, true) then return true end
+	end
+	return false
+end
+
 function WBOT_LinkGuardar(l)
+	if WBOT.bolsa ~= nil or WBOT_LinkNaoSegue(l) then return end   -- v2.137
 	if l == "" or io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
 	local nome = uiGetMyInfo and uiGetMyInfo("Role")
 	if nome == nil or nome == "" then return end
@@ -213,7 +228,8 @@ end
 -- Snake Cave", e como chave de idioma "$L:...$" no texto do dialogo)
 function WBOT_LinkSemNome(l)
 	local _, _, cmd, par = string.find(l, "^([%w_]+):[^?]*%?(.*)$")
-	if cmd then return cmd .. "?" .. par end
+	-- v2.137: so nos links de cave (o meio e o nome traduzido); "npc_shop:sale" e "npc_shop:buy" sao links diferentes
+	if cmd and string.find(string.lower(cmd), "ectype", 1, true) then return cmd .. "?" .. par end
 	return l
 end
 
@@ -264,6 +280,12 @@ function WBOT_LinkSeguir(agora, F, m, c, x, y, dist)
 	if F.linkSeq == nil then F.linkSeq = r.seq; return end   -- 1a leitura: pode ser de antes
 	if r.seq == F.linkSeq then return end
 	F.linkSeq = r.seq
+	-- v2.137: na minha ida da bolsa (ou logo depois) nao repito links do seguido
+	if WBOT.bolsa ~= nil or agora < (WBOT.bolsaFimT or 0) + 15 then return end
+	local lks = {}
+	for _, l in ipairs(r.links) do if not WBOT_LinkNaoSegue(l, true) then table.insert(lks, l) end end
+	if table.getn(lks) == 0 then return end
+	r.links = lks
 	-- so o que nao e "traffic:Station" (esse vai pelo F.tele) e com algum link
 	local ultimo = r.links[table.getn(r.links)]
 	if ultimo == nil or string.find(ultimo, "traffic:Station", 1, true) then return end
@@ -280,7 +302,7 @@ end
 function WBOT_LinkComecar(agora, F, motivo)
 	local p = F.linkPend
 	F.linkPend = nil
-	if p == nil then return end
+	if p == nil or WBOT.bolsa ~= nil then return end   -- v2.137
 	F.npcV = {r = p.r, i = 1, ini = agora, cliques = 0}
 	F.tele, F.plano, F.ap, F.preso, F.dest = nil, nil, nil, nil, nil
 	WBOT_IrFim()

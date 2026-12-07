@@ -212,6 +212,7 @@ function WBOT_QDesenhar()
 	local cz = WBOT_QFilho("cbQMontaZona")   -- v1.74 (marcada se nunca mexida)
 	if cz then cz:SetChecked(WBOT_GetCfg("WBotQMontaZona") ~= "0") end
 	WBOT_QPontoMostrar()   -- v1.63
+	WBOT_QObjCarregar()   -- v2.134
 	local ch = WBOT_QFilho("cbCvHp")
 	if ch then ch:SetChecked(WBOT_GetCfg("WBotCvHpOn") == "1") end
 	local eh = WBOT_QFilho("ebCvHp")
@@ -762,7 +763,46 @@ function WBOT_QEhBoss(q, o)
 	if tp == 1 or tp == 2 then return true end
 	local n = o and o[4]
 	if type(n) ~= "string" then return false end
-	return string.find(n, "Elite") ~= nil or string.find(n, " King") ~= nil or string.find(n, "Boss") ~= nil
+	if string.find(n, "Elite") ~= nil or string.find(n, " King") ~= nil or string.find(n, "Boss") ~= nil then return true end
+	-- v2.140 (log do AKG11: 11 mortes no Callet Head Young Stand-in, quest 179, e a vigia nao pegou pelo nome): a ficha
+	-- do Bestiary marca boss (DropType 2/5/6/8)
+	local f = WBOT_BestFicha and WBOT_BestFicha(n, nil)
+	return f ~= nil and f[7] == 1
+end
+
+-- v2.140 (log do AKG11: morreu 11 vezes em 25 min no mesmo boss de quest): morrer WBOT_Q_MORTES_MAX vezes na mesma
+-- quest em WBOT_Q_MORTES_JANELA s = quest de lado por WBOT_Q_MORTES_DEPOIS s (o time, que segue o lider, vai junto);
+-- o alvo que me matou fica ignorado o mesmo tempo. Chamado uma vez por morte (90_tick).
+WBOT_Q_MORTES_MAX = 2
+WBOT_Q_MORTES_JANELA = 600
+WBOT_Q_MORTES_DEPOIS = 1800
+function WBOT_QMorreu(agora)
+	if not WBOT.modoQuest then return end
+	local q = WBOT.qAtual
+	if q == nil then return end
+	WBOT.qMortes = WBOT.qMortes or {}
+	local l = WBOT.qMortes[q] or {}
+	local nova = {}
+	for _, t in ipairs(l) do if agora - t < WBOT_Q_MORTES_JANELA then table.insert(nova, t) end end
+	table.insert(nova, agora)
+	WBOT.qMortes[q] = nova
+	local tid, tnome = uiUserGetTargetInfo()
+	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST died on quest %d (%d in %d s), target %s", q, table.getn(nova),
+		WBOT_Q_MORTES_JANELA, tostring(tnome))) end
+	if table.getn(nova) < WBOT_Q_MORTES_MAX then return end
+	WBOT.qMortes[q] = nil
+	WBOT.qPular = WBOT.qPular or {}
+	WBOT.qPular[q] = agora + WBOT_Q_MORTES_DEPOIS
+	if WBOT.rotaPular then WBOT.rotaPular[q] = agora + WBOT_Q_MORTES_DEPOIS end
+	if tid and tid ~= 0 then
+		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados[tid] = agora + WBOT_Q_MORTES_DEPOIS
+	end
+	WBOT.qMotivo = "Died " .. table.getn(nova) .. " times on this quest, next quest"
+	WBOT.qLutaAntes, WBOT.qAtual, WBOT.qNoPonto, WBOT.qProg, WBOT.qBossProg = nil, nil, nil, nil, nil
+	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST %d set aside for %d s: died %d times (target %s)", q,
+		WBOT_Q_MORTES_DEPOIS, table.getn(nova), tostring(tnome))) end
+	pcall(uiClientMsg, "WBOT: quest " .. q .. " set aside (died " .. table.getn(nova) .. " times).", true)
 end
 
 function WBOT_QAceitaJa(id)
@@ -1363,12 +1403,18 @@ function WBOT_Quest(agora)
 	-- v2.19: quest de item no chao fica sempre de lado, mesmo marcada (aviso uma vez por quest)
 	WBOT.qColetaAvisada = WBOT.qColetaAvisada or {}
 	for id, v in pairs(WBOT.qSel) do
-		if v and WBOT_QEhColeta(id) then
+		local bloq, naoFaz = nil, nil
+		if v then bloq, naoFaz = WBOT_QObjBloqueado(id) end   -- v2.134: QUEST OBJECTIVES (antes v2.19: so item no chao)
+		if bloq then
 			WBOT.qPular[id] = agora + 3600
 			if not WBOT.qColetaAvisada[id] then
 				WBOT.qColetaAvisada[id] = true
-				WBOT_Log(string.format("QUEST %d skipped: ground-object quest (not supported)", id))
+				WBOT_Log(string.format("QUEST %d skipped: %s (%s)", id, bloq,
+					naoFaz and "not supported yet" or "unchecked in QUEST OBJECTIVES"))
 			end
+		elseif v and WBOT.qColetaAvisada[id] then
+			WBOT.qColetaAvisada[id] = nil
+			WBOT.qPular[id] = 0
 		end
 	end
 	-- v2.79: quest marcada que acontece numa zona ignorada (WBOT_Q_ZONAS_IGNORAR) fica de lado
@@ -1723,7 +1769,9 @@ function WBOT_Quest(agora)
 		-- v1.100: o ponto do link pode ser inalcancavel (dentro de templo/parede): sem chegar mais perto por
 		-- WBOT_Q_SEM_CHEGAR s e ja a ate 2x o raio = chegou; caca a partir de onde parou
 		local m = WBOT.qMelhor
-		if m == nil or m.chave ~= chave then
+		-- v2.140 (log do AKG11: depois de morrer e reviver longe, a melhor distancia era a de antes da morte; nunca
+		-- "melhorava" e o bot dava por chegado no meio do caminho): ficou bem mais longe = recomeca a conta
+		if m == nil or m.chave ~= chave or dq > m.d + 30 then
 			m = {chave = chave, d = dq, t = agora}
 			WBOT.qMelhor = m
 		elseif dq < m.d - 2 then

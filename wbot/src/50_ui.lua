@@ -23,6 +23,7 @@ WBOT_PAGINAS = {
 	{"banco", "wbBanco", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Warehouse
 	{"mail", "wbMail", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.118: Loot > Mail
 	{"leilao", "wbLeilao", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar(); WBOT_LeilaoDesenhar() end},   -- v2.120: Loot > Auction
+	{"pocoes", "wbPot", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar(); WBOT_PotCarregar() end},   -- v2.142: Loot > Potions
 	{"fay", "wbFay", "btAbaFay", "Fay", function() WBOT_FayCarregar() end},
 	{"caves", "wbCaves", "btAbaCaves", "Caves", function() WBOT_CRDesenhar() end},
 	{"trava", "wbTrava", "btAbaTrava", "Target", function() WBOT_TravaDesenha() end},
@@ -91,6 +92,8 @@ WBOT_CAMPOS = {
 	{"ebRaio", "WBotRaio", "40"},
 	{"ebMonta", "WBotMonta", ""},
 	{"ebTravaRange", "WBotTravaRange", "15"},   -- v1.103
+	{"ebEncPct", "WBotEncPct", "100"},           -- v2.139
+	{"ebPotQtd", "WBotPotQtd", "50"}, {"ebPetPct", "WBotPetPct", "95"},   -- v2.142: aba Loot > Potions
 	{"ebFollowWait", "WBotFollowWait", "2"},    -- v1.162
 	{"ebFollowCharm", "WBotFollowCharm", ""}, {"ebFollowToken", "WBotFollowToken", ""},   -- v2.33
 	-- painel Fay
@@ -222,7 +225,7 @@ end
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
 	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc",
-	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbCyc",
+	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbCyc",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",

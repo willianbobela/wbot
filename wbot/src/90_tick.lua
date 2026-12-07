@@ -30,6 +30,12 @@ function WBOT_Tick()
 		WBOT_Estado("Enhancing talisman (bot paused)")
 		return
 	end
+	-- v2.141: arma fora do corpo (qualquer motivo) = equipa antes de lutar; sem apanhar, nao puxa mob
+	local okA, semArma = pcall(WBOT_ArmaGuarda, agora)
+	if okA and semArma then
+		pcall(uiUserSetTarget, 0)
+		return
+	end
 	-- v1.186: a arma/assistente que o bot tirou para encantar volta ANTES de lutar (nao ataca sem arma)
 	if WBOT.enc and WBOT_EncFaltaArma and WBOT_EncFaltaArma() then
 		if agora >= (WBOT.enc.proxReeq or 0) then
@@ -41,8 +47,11 @@ function WBOT_Tick()
 	end
 	-- v1.81: encantar pedido (energia cheia / depois de morrer / depois de quest): fica parado para o encantamento sair;
 	-- apanhando ou morto, segue normal
+	-- v2.139: depois de parado (E.pronto) a tarefa segura o bot ate a arma voltar (antes soltava ao tirar a arma, o bot
+	-- andava e o Enhance devolvia a arma sem encantar); quest ocupada so adia o comeco
+	local encPronto = WBOT.enc and WBOT.enc.forcar and WBOT.enc.pronto
 	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true
-		and not WBOT_QuestOcupado(agora) then   -- v2.128: pegando/entregando quest, o encantar espera
+		and (encPronto or (not WBOT_QuestOcupado(agora) and not WBOT_EncLutando(agora))) then   -- v2.128 / v2.138: termina a luta antes
 		WBOT_IrFim()
 		-- v2.91: um pedido de parar onde estou (o caminho pedido antes continuava e o encantamento nao saia)
 		if WBOT.enc.parouIni ~= WBOT.enc.forcarIni then
@@ -50,7 +59,7 @@ function WBOT_Tick()
 			local c0, x0, y0 = WBOT_Posicao()
 			if x0 then pcall(WBOT_Andar, "enc:parar", c0, x0, y0) end
 		end
-		WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")")
+		if not encPronto then WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")") end
 		return
 	end
 
@@ -59,6 +68,10 @@ function WBOT_Tick()
 		-- volta ao objetivo da quest
 		local reviver
 		if WBOT.modoQuest then reviver = WBOT_QReviverLigado() else reviver = WBOT_RevLigado() end
+		if not WBOT.qMorto and not WBOT.morreuVisto then   -- v2.140: conta a morte na quest atual
+			WBOT.morreuVisto = true
+			pcall(WBOT_QMorreu, agora)
+		end
 		if reviver then
 			if not WBOT.qMorto and not WBOT.modoQuest then WBOT.iniCaca = WBOT.ini end   -- ponto do Start
 			WBOT.qMorto = true
@@ -77,11 +90,13 @@ function WBOT_Tick()
 		WBOT_Desligar("Dead - stopped")
 		return
 	end
+	WBOT.morreuVisto = nil
 	if WBOT.qMorto then             -- acabou de reviver
 		WBOT.qMorto = false
 		WBOT.qReviveu = agora + 2
 		if WBOT_GetCfg("WBotEncMorte") == "1" and WBOT_EncForcar then WBOT_EncForcar("after dying") end   -- v1.81
 		WBOT.qAtual, WBOT.qNoPonto, WBOT.qIndo, WBOT.qPos = nil, nil, nil, nil
+		WBOT.qMelhor, WBOT.qPontoReal = nil, nil   -- v2.140
 		WBOT.qEntregando, WBOT.qConcluir = nil, nil
 		WBOT.alvoId, WBOT.voltando = nil, false
 		WBOT_Fila(function() uiUserSetTarget(0) end)
@@ -113,7 +128,11 @@ function WBOT_Tick()
 		pcall(WBOT_ConhecidosScan)
 	end
 	WBOT_Pocoes(agora)
-	if WBOT_Fay(agora) then return end
+	-- v2.136 (log do AKG13: saiu para vender, o time entrou em luta e ele voltou para ajudar e morreu): com uma ida da
+	-- bolsa em andamento (vender / armazem / correio / leilao) o personagem termina o que foi fazer: nada de Fay do
+	-- time, Defend, Gather, guarda do encantamento, Follow nem modo Quest. Apanhando, luta ali mesmo e segue.
+	local bolsaOcup = WBOT.bolsa ~= nil
+	if not bolsaOcup and WBOT_Fay(agora) then return end
 	if WBOT.soFay then              -- "Start Fay only": sem caca, sem voltar ao ponto, sem loot
 		WBOT_Estado("Fay only: watching team")
 		return
@@ -124,26 +143,43 @@ function WBOT_Tick()
 		WBOT.atacadoAte = agora + WBOT_Q_ATACADO
 		WBOT.hpCaiuAte = agora + WBOT_Q_ATACADO   -- v1.147: so HP caindo (o atacadoAte tambem e ligado pelo Defend/Assist)
 		WBOT.ultLuta = agora                -- v1.84: apanhou = em batalha
+		WBOT.hpCaiuT = agora                -- v2.139: quando apanhou por ultimo
 	end
 	WBOT.hpAntes = hpAgora
-	pcall(WBOT_Defender, agora)   -- v1.107: Defend team
-	do   -- v1.121: "Gather team here"
+	if not bolsaOcup then pcall(WBOT_Defender, agora) end   -- v1.107: Defend team
+	if not bolsaOcup then   -- v1.121: "Gather team here"
 		local ok, r = pcall(WBOT_Reunir, agora)
 		if ok and r then return end
 	end
 	if WBOT_ResetEspera(agora) then return end   -- v2.49: Reset cave
 	local guarda = false                   -- v2.107: membro do time encantando = vou proteger (fora de cave)
-	do
+	if not bolsaOcup then
 		local ok, r = pcall(WBOT_Guarda, agora)
 		if not ok and WBOT_Log then pcall(WBOT_Log, "GUARD error: " .. tostring(r)) end
 		if ok and r == true then return end
 		guarda = ok and r == "cacar"
 	end
 	if WBOT.mailJob and agora >= (WBOT.hpCaiuAte or 0) then return end   -- v2.113: indo ao Post Officer (caixa do WBOT)
+	pcall(WBOT_PetTick, agora)             -- v2.142: racao do pet (felicidade abaixo da %)
+	if not guarda and WBOT.bolsa == nil then   -- v2.142: pocao dos atalhos acabou = troca o atalho / vai comprar
+		local ok, r = pcall(WBOT_PotTick, agora)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "POT error: " .. tostring(r)) end
+	end
 	if not guarda then                     -- v2.110: bolsa cheia = vende / guarda / manda por correio
 		local ok, r = pcall(WBOT_Bolsa, agora)
 		if not ok and WBOT_Log then pcall(WBOT_Log, "BAG error: " .. tostring(r)) end
 		if ok and r then return end
+	end
+	if WBOT.bolsa ~= nil then   -- v2.136: indo vender/guardar/mandar e apanhando: luta onde esta, sem voltar ao time
+		local c, x, y = WBOT_Posicao()
+		if c then WBOT.ini = {c, x, y} end
+		WBOT.voltando = false
+		WBOT.followAte, WBOT.followSoAlvo, WBOT.followMontadoAte = nil, nil, nil
+		if WBOT_Log and agora >= (WBOT.bolsaLutaLog or 0) then
+			WBOT.bolsaLutaLog = agora + 10
+			pcall(WBOT_Log, "BAG trip: fighting here, then going on (no team help)")
+		end
+		guarda = true   -- pula Follow e modo Quest abaixo
 	end
 	if not guarda and not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
 		local ok, r = pcall(WBOT_Follow, agora)
@@ -281,6 +317,22 @@ function WBOT_Tick()
 		end
 	end
 
+	-- v2.139: encantar pedido (energia cheia etc.): termina so a luta em andamento (o alvo ja atacado), nao puxa mob
+	-- novo (TAB); apanhando, luta normal
+	-- (apanhando = HP caiu no ultimo 1,5 s depois da ultima morte; a pancada do mob que acabou de morrer nao conta,
+	-- senao o bot puxava outro mob a cada morte e nunca parava para encantar)
+	local encApanha = WBOT.hpCaiuT and agora - WBOT.hpCaiuT < 1.5 and WBOT.hpCaiuT > (WBOT.ultMorte or -999) + 0.3
+	if WBOT.enc and WBOT.enc.forcar and not encApanha then
+		if vivo and id ~= WBOT.alvoLuta then
+			pcall(uiUserSetTarget, 0)
+			WBOT.alvoId, WBOT.alvoHp = nil, nil
+			vivo = false
+		end
+		if not vivo then
+			WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")")
+			return
+		end
+	end
 	-- v2.129: Follow so com o alvo do seguido: nao puxa mob novo (TAB) e solta alvo que ele nao ataca e que nao bate em
 	-- mim (nem ja em luta comigo)
 	local FS = WBOT.followSoAlvo
@@ -468,6 +520,10 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 			self:RegisterScriptEventNotify(ev)
 		end
 	end
+	if not self.WBotEventosPot then       -- v2.142: janela de compra (pocoes)
+		self.WBotEventosPot = true
+		self:RegisterScriptEventNotify("event_open_npc_shop")
+	end
 	if not self.WBotEventosLeilao then    -- v2.120: Auctioneer (aba Loot > Auction)
 		self.WBotEventosLeilao = true
 		for _, ev in ipairs({"EVENT_UserViewAuction", "EVENT_UserAuctionRep", "EVENT_AuctionBrowseUpdate", "EVENT_AuctionUpdate"}) do
@@ -504,6 +560,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		WBOT.proxSinal = WBOT.relogio + 5
 		pcall(uiSendTestEvent, "WBOTP")
 	end
+	pcall(WBOT_BolsaTimeTick, WBOT.relogio)   -- v2.138: bolsa cheia de quem me segue = o time vai junto
 	pcall(WBOT_FollowGravar, WBOT.relogio)   -- v1.162: meu alvo de luta (arquivo), para quem me segue
 	if WBOT.mailTeste then pcall(WBOT_BolsaTesteTick, WBOT.relogio) end   -- v2.111: -wbotmail (bot ligado ou parado)
 	if WBOT.mailDireto then pcall(WBOT_MailDiretoTick, WBOT.relogio) end   -- v2.112: caixa de correio do WBOT

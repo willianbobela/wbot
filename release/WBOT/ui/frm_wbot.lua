@@ -10,7 +10,7 @@ do -- ===== modulo 00_base.lua =====
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.132"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "2.142"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 WBOT = {
@@ -163,7 +163,7 @@ end
 
 -- v1.180: o -wbotlog nao funciona no client oficial (nenhum wbot_log_* foi criado); estas linhas vao sempre para o
 -- arquivo do WBOT_FollowLog (estado do bot, rota da cave, quests, follow)
-WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD"}
+WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET"}
 function WBOT_Log(txt)
 	local t0 = tostring(txt)
 	for _, pf in ipairs(WBOT_LOG_SEMPRE) do
@@ -464,7 +464,8 @@ function WBOT_PerseguirFim()
 	WBOT.perseguir = nil
 end
 
-function WBOT_BotaoDaTecla(tecla)
+-- v2.142: todos os botoes de atalho: {{grupo, indice, evento da tecla}} (barras 1-4 e a barra principal visivel)
+function WBOT_ListaAtalhos()
 	local lista = {}
 	for g = 1, 4 do
 		local grupo = uiGetglobal("layWorld.ShortcutGroup" .. g)
@@ -485,6 +486,11 @@ function WBOT_BotaoDaTecla(tecla)
 			for i = 1, 10 do table.insert(lista, {grupo, i, string.format("MainShortcut(%d)", math.mod(i, 10))}) end
 		end
 	end
+	return lista
+end
+
+function WBOT_BotaoDaTecla(tecla)
+	local lista = WBOT_ListaAtalhos()
 	for _, v in ipairs(lista) do
 		local nome = uiHotkeyGetHotkeyName and uiHotkeyGetHotkeyName(v[3])
 		if nome and string.upper(string.gsub(nome, "%s", "")) == tecla then
@@ -2248,18 +2254,127 @@ WBOT.enc = {idle = 0, prox = 0, rodando = false}
 function WBOT_EncClique(self)
 	WBOT_SetCfg("WBotEnc", (self:getChecked() == true) and "1" or "0")
 	WBOT.enc.idle = WBOT_Agora()
+	WBOT.enc.semItemSig, WBOT.enc.prox = nil, 0
+end
+
+-- v2.139 (pedido do usuario: opcoes do Enhance organizadas): "Auto enhance" (WBotEnc) e a chave geral; o que
+-- encantar: arma equipada (WBotEncArma, ligada se nunca mexida), assistentes equipados (WBotEncAssist), os 6 campos e
+-- a bolsa (WBotEncBag); quando: energia >= WBotEncPct % (WBotEncCheia), depois de morrer, depois de quest e parado
+-- 5 min (WBotEncAway; se nunca mexida, segue o WBotEnc, como antes).
+function WBOT_EncLigado() return WBOT_GetCfg("WBotEnc") == "1" end
+function WBOT_EncArmaOn() return WBOT_GetCfg("WBotEncArma") ~= "0" end
+function WBOT_EncAssistOn() return WBOT_GetCfg("WBotEncAssist") == "1" end
+function WBOT_EncAway()
+	local v = WBOT_GetCfg("WBotEncAway")
+	if v == nil or v == "" then return WBOT_EncLigado() end
+	return v == "1"
+end
+function WBOT_EncPct()
+	local n = tonumber(WBOT_GetCfg("WBotEncPct") or "")
+	if n == nil then return 100 end
+	if n < 10 then n = 10 elseif n > 100 then n = 100 end
+	return math.floor(n)
+end
+function WBOT_EncCaixa(self, chave)
+	WBOT_SetCfg(chave, (self:getChecked() == true) and "1" or "0")
+	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, {}
+	WBOT_EncDesenha()
+end
+
+-- v2.138 (pedido do usuario: "mais campos de armas para enhance"): WBOT_ENC_SLOTS campos, em ordem; o 1o e o antigo
+-- (WBotEncOid/WBotEncCls), os outros WBotEnc<i>Oid/WBotEnc<i>Cls. Encanta o 1o que nao estiver cheio.
+WBOT_ENC_SLOTS = 6
+WBOT_ENC_BOTOES = {"btEnc", "btEnc2", "btEnc3", "btEnc4", "btEnc5", "btEnc6"}
+
+function WBOT_EncChaves(i)
+	if i == 1 then return "WBotEncOid", "WBotEncCls" end
+	return "WBotEnc" .. i .. "Oid", "WBotEnc" .. i .. "Cls"
+end
+
+function WBOT_EncSlot(i)
+	local ko, kc = WBOT_EncChaves(i)
+	return tonumber(WBOT_GetCfg(ko) or ""), tonumber(WBOT_GetCfg(kc) or "")
+end
+
+function WBOT_EncSlotDe(self)
+	local n = self and self.getName and self:getName() or nil
+	for i, b in ipairs(WBOT_ENC_BOTOES) do
+		if n == b or (n and string.find(n, "%." .. b .. "$")) then return i end
+	end
+	return 1
+end
+
+-- algum campo com item (ou a opcao "qualquer item da bolsa")
+function WBOT_EncTemItem()
+	if WBOT_EncArmaOn() or WBOT_EncAssistOn() then return true end   -- v2.139
+	for i = 1, WBOT_ENC_SLOTS do
+		local o, c = WBOT_EncSlot(i)
+		if o or (c and c ~= 0) then return true end
+	end
+	return WBOT_GetCfg("WBotEncBag") == "1"
+end
+
+-- o item (id ou tipo) esta num dos campos? (a bolsa cheia nunca vende nem guarda)
+function WBOT_EncEhItem(oid, cid)
+	local A = WBOT.enc and WBOT.enc.alvo                -- v2.139: o item fora do corpo para encantar
+	if A and oid and A.oid == oid then return true end
+	for i = 1, WBOT_ENC_SLOTS do
+		local o, c = WBOT_EncSlot(i)
+		if (o and oid == o) or (c and c ~= 0 and cid == c) then return true end
+	end
+	return false
 end
 
 function WBOT_EncDesenha()
-	local bt = WBOT_Filho("btEnc")
-	if bt == nil then return end
-	local cls = tonumber(WBOT_GetCfg("WBotEncCls") or "")
-	local icon = 0
-	if cls and cls > 0 then
-		local info = uiItemGetItemClassInfoByTableIndex(cls)
-		if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+	for i, nome in ipairs(WBOT_ENC_BOTOES) do
+		local bt = WBOT_Filho(nome)
+		if bt then
+			local _, cls = WBOT_EncSlot(i)
+			local icon = 0
+			if cls and cls > 0 then
+				local info = uiItemGetItemClassInfoByTableIndex(cls)
+				if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+			end
+			bt:SetNormalImage(icon)
+		end
 	end
-	bt:SetNormalImage(icon)
+	local cb = WBOT_Filho("cbEncBag")
+	if cb then cb:SetChecked(WBOT_GetCfg("WBotEncBag") == "1") end
+	-- v2.139
+	for _, par in ipairs({{"cbEncArma", WBOT_EncArmaOn()}, {"cbEncAssist", WBOT_EncAssistOn()}, {"cbEncAway", WBOT_EncAway()},
+			{"cbEnc", WBOT_EncLigado()}, {"cbEncCheia", WBOT_GetCfg("WBotEncCheia") == "1"}}) do
+		local c = WBOT_Filho(par[1])
+		if c then c:SetChecked(par[2] == true) end
+	end
+	WBOT_EncStatus()
+end
+
+-- v2.139: linha de status da aba (energia e o proximo item)
+function WBOT_EncStatus()
+	local lb = WBOT_Filho("lbEncSt")
+	if lb == nil then return end
+	local np, maxNp = uiGetMyInfo("Np")
+	local t = "Energy " .. tostring(np or "?") .. "/" .. tostring(maxNp or "?")
+	local E = WBOT.enc
+	if not WBOT_EncLigado() then
+		t = t .. "  -  Auto enhance is off"
+	elseif E.rodando then
+		t = t .. "  -  enhancing now"
+	else
+		local ok, id = pcall(WBOT_EncEscolher, WBOT_Agora(), true)
+		if ok and id then
+			local nome, n, m = WBOT_EncInfo(id)
+			t = t .. "  -  next: " .. tostring(nome or id) .. ((n and m) and (" (" .. n .. "/" .. m .. ")") or "")
+		else
+			t = t .. "  -  nothing to enhance"
+		end
+	end
+	lb:SetText(t)
+end
+
+function WBOT_EncBagClique(self)
+	WBOT_SetCfg("WBotEncBag", (self:getChecked() == true) and "1" or "0")
+	WBOT.enc.semItemSig, WBOT.enc.prox = nil, 0
 end
 
 function WBOT_EncDragIn(self, drag)
@@ -2275,20 +2390,23 @@ function WBOT_EncDragIn(self, drag)
 		if uiClearDrag then uiClearDrag() end
 		return
 	end
-	WBOT_SetCfg("WBotEncOid", tostring(oid))
-	WBOT_SetCfg("WBotEncCls", tostring(cls or 0))
+	local ko, kc = WBOT_EncChaves(WBOT_EncSlotDe(self))
+	WBOT_SetCfg(ko, tostring(oid))
+	WBOT_SetCfg(kc, tostring(cls or 0))
+	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, {}
 	WBOT_EncDesenha()
 	if uiClearDrag then uiClearDrag() end
 end
 
 function WBOT_EncLimpar(self)
-	WBOT_SetCfg("WBotEncOid", "")
-	WBOT_SetCfg("WBotEncCls", "")
+	local ko, kc = WBOT_EncChaves(WBOT_EncSlotDe(self))
+	WBOT_SetCfg(ko, "")
+	WBOT_SetCfg(kc, "")
 	WBOT_EncDesenha()
 end
 
 function WBOT_EncHint(self)
-	local oid = tonumber(WBOT_GetCfg("WBotEncOid") or "")
+	local oid = WBOT_EncSlot(WBOT_EncSlotDe(self))
 	local txt = nil
 	if oid and uiItemUpdate_GetItemInfo then
 		local _, _, _, _, _, rich = uiItemUpdate_GetItemInfo(oid)
@@ -2317,6 +2435,104 @@ function WBOT_EncAviso(txt)
 	WBOT_Estado(txt)
 end
 
+-- v2.138 (logs Char12/AKG14: "ENC item ... not found" e 30 min sem encantar, energia perdida): o id do objeto muda
+-- quando o personagem reloga; antes so a arma com o id antigo era achada no corpo. Agora: id; senao o mesmo tipo
+-- equipado (arma / assistente 1 / 2); senao o mesmo tipo na bolsa. Devolve id, parte (equipado) ou nil.
+function WBOT_EncResolver(oid, cls)
+	local parte, id = WBOT_EncParte(oid, nil)
+	if oid and parte then return id, parte end
+	if cls and cls ~= 0 then
+		parte, id = WBOT_EncParte(nil, cls)
+		if parte then return id, parte end
+	end
+	if oid and uiItemUpdate_GetItemInfo and uiItemUpdate_GetItemInfo(oid) then return oid, nil end
+	if cls and cls ~= 0 then
+		local n, o2 = WBOT_AcharItem(cls)
+		if n and o2 then return o2, nil end
+	end
+	return nil
+end
+
+function WBOT_EncInfo(oid)
+	if uiItemUpdate_GetItemInfo == nil or oid == nil then return nil end
+	local nome, _, _, n, m = uiItemUpdate_GetItemInfo(oid)
+	return nome, n, m
+end
+
+function WBOT_EncCheio(oid)
+	local nome, n, m = WBOT_EncInfo(oid)
+	return nome ~= nil and n ~= nil and m ~= nil and m > 0 and n >= m
+end
+
+-- qual item encantar agora (v2.139): arma equipada (se ligada), assistentes equipados (se ligados), os campos e, com
+-- todos cheios, qualquer item da bolsa (se ligado). Campo cujo item nao existe mais e pulado (log 1 vez), sem bloquear
+-- os outros. Devolve id, tipo, parte, campo (-1 = equipado, 0 = bolsa); sem nenhum: nil, achou (algum item existe).
+function WBOT_EncEscolher(agora, soOlhar)
+	local E = WBOT.enc
+	E.cheios = E.cheios or {}
+	E.faltaLog = E.faltaLog or {}
+	local achou = false
+	local vistos = {}
+	local function livre(id) return agora >= (E.cheios[id] or 0) and not WBOT_EncCheio(id) end
+	local partes = {}
+	if WBOT_EncArmaOn() then table.insert(partes, EV_EQUIP_PART_MAINTRUMP) end
+	if WBOT_EncAssistOn() then
+		table.insert(partes, EV_EQUIP_PART_SUBTRUMP1)
+		table.insert(partes, EV_EQUIP_PART_SUBTRUMP2)
+	end
+	for _, p in ipairs(partes) do
+		if p ~= nil then
+			local id, classe = uiItemGetCurEquipItemByPart(p)
+			if id and id ~= 0 then
+				achou = true
+				vistos[id] = true
+				if livre(id) then return id, classe, p, -1 end
+			end
+		end
+	end
+	for i = 1, WBOT_ENC_SLOTS do
+		local o, c = WBOT_EncSlot(i)
+		if o or (c and c ~= 0) then
+			local id, parte = WBOT_EncResolver(o, c)
+			if id then
+				achou = true
+				E.faltaLog[i] = nil
+				if id ~= o and not soOlhar then
+					local ko = WBOT_EncChaves(i)
+					WBOT_SetCfg(ko, tostring(id))
+				end
+				if not vistos[id] and livre(id) then return id, c, parte, i end
+				vistos[id] = true
+			elseif not E.faltaLog[i] and not soOlhar then
+				E.faltaLog[i] = true
+				if WBOT_Log then pcall(WBOT_Log, string.format("ENC box %d: item %s (type %s) not found, skipping it", i, tostring(o), tostring(c))) end
+			end
+		end
+	end
+	if WBOT_GetCfg("WBotEncBag") == "1" and uiItemUpdate_CheckUpdateWeaponItem then
+		local lst = WBOT_BolsaItens()
+		for _, it in ipairs(lst) do
+			if not vistos[it.oid] and agora >= (E.cheios[it.oid] or 0) then
+				local ok, pode = pcall(uiItemUpdate_CheckUpdateWeaponItem, it.oid)
+				if ok and pode == true and WBOT_EncInfo(it.oid) and not WBOT_EncCheio(it.oid) then
+					return it.oid, it.cid, nil, 0
+				end
+			end
+		end
+		achou = true
+	end
+	return nil, achou
+end
+
+function WBOT_EncSig()
+	local t = {}
+	for i = 1, WBOT_ENC_SLOTS do
+		local o, c = WBOT_EncSlot(i)
+		table.insert(t, tostring(o) .. ":" .. tostring(c))
+	end
+	return table.concat(t, ",") .. (WBOT_GetCfg("WBotEncBag") == "1" and "b" or "")
+end
+
 -- chamado a cada quadro (mesmo com o bot parado); confere 1 vez por segundo
 function WBOT_EncTick()
 	local agora = WBOT_Agora()
@@ -2326,21 +2542,35 @@ function WBOT_EncTick()
 	local mx, my = uiGetMousePosition()
 	local c, x, y = WBOT_Posicao()
 	local hp = uiGetMyInfo("Hp")
-	-- v2.91 (log: a Char10 ficou 2 min em "Waiting to enhance (energy full)"): no encantar pedido pelo bot (energia cheia,
-	-- depois de morrer/quest) o mouse nao conta; so o personagem andar ou apanhar
-	local mouse = (mx ~= E.mx or my ~= E.my) and not E.forcar
-	local mexeu = mouse or (x ~= nil and E.x ~= nil and (math.abs(x - E.x) + math.abs(y - E.y) > 1))
-		or (hp and E.hp and hp < E.hp)
+	-- v2.139 (logs Char11/Char12/Char9: tirava a arma e 1 s depois devolvia, 30+ vezes, sem encantar): no encantar pedido
+	-- pelo bot (E.forcar = a tarefa, que agora vai ate a arma voltar) so conta apanhar; andar e o mouse nao cancelam
+	-- (o tick segura o bot parado). No "away 5 min" vale a regra antiga (mouse, posicao ou HP).
+	local apanhou = hp and E.hp and hp < E.hp
+	local mexeu
+	if E.forcar then
+		mexeu = apanhou
+	else
+		mexeu = (mx ~= E.mx or my ~= E.my) or (x ~= nil and E.x ~= nil and (math.abs(x - E.x) + math.abs(y - E.y) > 1)) or apanhou
+	end
 	E.mx, E.my, E.x, E.y, E.hp = mx, my, x, y, hp
+	if WBOT.pagina == "enc" and math.mod(math.floor(agora), 2) == 0 then pcall(WBOT_EncStatus) end
 	-- v1.81: desiste de esperar o personagem parar depois de WBOT_ENC_SEGURA s
-	if E.forcar and E.forcarIni and agora - E.forcarIni > WBOT_ENC_SEGURA then E.forcar, E.forcarIni = nil, nil end
-	-- v1.81: "Enhance when energy is full"
-	if WBOT_GetCfg("WBotEncCheia") == "1" and not E.forcar and not E.rodando and agora >= (E.proxCheia or 0) then
+	-- v2.138: lutando (alvo vivo em batalha) o prazo do pedido nao corre: encanta quando a luta acabar
+	if E.forcar and WBOT.ligado and not E.pronto and WBOT_EncLutando(agora) then E.forcarIni, E.forcarDesde = agora, agora end
+	if E.forcar and not E.pronto and E.forcarIni and agora - E.forcarIni > WBOT_ENC_SEGURA then WBOT_EncFimTarefa("could not stop in time") end
+	-- v2.139: a tarefa (ja parado, tirando / encantando / devolvendo) tem prazo
+	if E.forcar and E.pronto and agora - E.pronto > WBOT_ENC_TAREFA_MAX then
+		WBOT_EncFimTarefa("took too long")
+		pcall(WBOT_EncReequipar)
+	end
+	-- v1.81 / v2.139: "Energy at least N %"
+	if WBOT_EncLigado() and WBOT_GetCfg("WBotEncCheia") == "1" and not E.forcar and not E.rodando and agora >= (E.proxCheia or 0) then
 		E.proxCheia = agora + 5
 		local np, maxNp = uiGetMyInfo("Np")
-		if np and maxNp and maxNp > 0 and np >= maxNp then
-			E.proxCheia = agora + 120
-			WBOT_EncForcar("energy full")
+		local pct = WBOT_EncPct()
+		if np and maxNp and maxNp > 0 and np * 100 >= maxNp * pct then
+			E.proxCheia = agora + WBOT_ENC_CHEIA_DENOVO   -- v2.138: 120 -> 15 s (cada minuto cheio e energia perdida)
+			WBOT_EncForcar(pct >= 100 and "energy full" or ("energy " .. pct .. "%"))
 		end
 	end
 	-- v1.43: reequipa depois do encantamento (caixa "Equip it again after")
@@ -2354,40 +2584,121 @@ function WBOT_EncTick()
 		E.prox = agora + 60
 		WBOT_EncAviso("Enhance: no end signal, going on")
 		if WBOT_Log then pcall(WBOT_Log, "ENC timeout: re-equipping") end
+		WBOT_EncFimTarefa(nil)
 		pcall(WBOT_EncReequipar)
 	end
-	-- v1.43: vale com o bot ligado ou parado (so conta se o mouse, o personagem ou o HP mexeram); o bot pausa enquanto
-	-- encanta (WBOT_Tick)
+	-- v2.139: a arma tirada voltou ao corpo depois de encantar = fim da tarefa
+	if E.forcar and E.pronto and E.reequipou and not E.rodando and not E.equipar then
+		local A = E.alvo
+		local _, pAgora = WBOT_EncResolver(A and A.oid, A and A.cls)
+		if A == nil or pAgora then
+			E.parte, E.alvo, E.reequipou = nil, nil, nil
+			WBOT_EncFimTarefa(nil)
+			return
+		end
+	end
 	if mexeu then
 		E.idle, E.forcarDesde = agora, agora
 		-- v1.186: mexeu com a arma fora e sem encantamento rodando: devolve a arma
+		-- v2.139: na tarefa, so apanhando; a tarefa recomeca depois da luta (sem contar falha)
 		if E.parte and not E.rodando then
-			E.encantou, E.tentou = nil, 0
+			E.encantou, E.tentou, E.tirarN = nil, 0, 0
 			pcall(WBOT_EncReequipar)
+		end
+		if E.forcar then
+			E.pronto, E.reequipou = nil, nil
+			E.forcarIni = agora
 		end
 		return
 	end
-	if WBOT_GetCfg("WBotEnc") ~= "1" or uiUserIsDead() == true then
-		E.idle, E.forcar = agora, nil
+	if not WBOT_EncLigado() or uiUserIsDead() == true then
+		E.idle = agora
+		if E.forcar then WBOT_EncFimTarefa(nil) end
 		return
 	end
-	if E.forcar then                       -- terminou as quests: encanta ja (5 s parado), sem esperar os 5 min
-		if agora - (E.forcarDesde or agora) < 5 then return end
-		E.idle = agora - WBOT_ENC_AUSENTE
-		E.forcar = nil
+	if E.forcar then
+		if not E.pronto then
+			if agora - (E.forcarDesde or agora) < WBOT_ENC_PARADO then return end   -- v2.138: 5 -> 2 s
+			if WBOT.ligado and WBOT_EncLutando(agora) then return end
+			E.pronto = agora
+			if WBOT_Log then pcall(WBOT_Log, "ENC start (" .. tostring(E.motivo) .. ")") end
+		end
+	else
+		if not WBOT_EncAway() then return end
+		if agora - E.idle < WBOT_ENC_AUSENTE then return end
 	end
-	if E.rodando or agora - E.idle < WBOT_ENC_AUSENTE or agora < E.prox then return end
-	local oid = tonumber(WBOT_GetCfg("WBotEncOid") or "")
-	local cls = tonumber(WBOT_GetCfg("WBotEncCls") or "")
-	if oid == nil then return end
-	if E.semItem == oid and agora < (E.semItemAte or 0) then return end   -- v2.93
+	if E.rodando or agora < E.prox then return end
+	if not WBOT_EncTemItem() then
+		if E.forcar then WBOT_EncFimTarefa(nil) end
+		return
+	end
+	-- v2.138: o item da vez (fica o mesmo enquanto esta fora do corpo / encantando / voltando)
+	local A = E.alvo
+	-- o item tirado ja voltou ao corpo (reequipado): a vez dele acabou
+	if A and E.parte and not E.encantou and not E.equipar then
+		local _, pAgora = WBOT_EncResolver(A.oid, A.cls)
+		if pAgora and E.reequipou then E.parte, E.alvo, A, E.reequipou = nil, nil, nil, nil end
+	end
+	if A == nil or not (E.parte or E.encantou or E.equipar) then
+		if E.semItemSig == WBOT_EncSig() and agora < (E.semItemAte or 0) then
+			if E.forcar then WBOT_EncFimTarefa(nil) end
+			return
+		end   -- v2.93
+		local id, cls0, _, slot = WBOT_EncEscolher(agora)
+		if id == nil then
+			E.prox = agora + 60
+			if cls0 then
+				WBOT_EncAviso("Enhance: all items are full (or not enhanceable)")
+			else
+				if WBOT_Log then pcall(WBOT_Log, "ENC no item to enhance (equipped, boxes or bag)") end
+				E.semItemSig, E.semItemAte = WBOT_EncSig(), agora + 1800
+				WBOT_EncAviso("Enhance: nothing to enhance, check the Enhance tab")
+			end
+			WBOT_EncFimTarefa(nil)
+			return
+		end
+		A = {oid = id, cls = cls0, slot = slot}
+		E.alvo = A
+		E.tirarN, E.tentou = 0, 0
+		if WBOT_Log then pcall(WBOT_Log, string.format("ENC item %d (type %s, %s)", id, tostring(cls0),
+			slot == -1 and "equipped" or (slot == 0 and "bag" or ("box " .. slot)))) end
+	end
+	do
+		local id = WBOT_EncResolver(A.oid, A.cls)
+		if id and id ~= A.oid then
+			if WBOT_Log then pcall(WBOT_Log, string.format("ENC item %d now has id %d", A.oid, id)) end
+			A.oid = id
+			if A.slot and A.slot > 0 then WBOT_SetCfg((WBOT_EncChaves(A.slot)), tostring(id)) end
+		end
+	end
+	local oid, cls = A.oid, A.cls
 	-- v1.186: o jogo so encanta a pe: desce da montaria antes (tecla do "Mount / key")
+	-- v2.142 (usuario: "seguindo e montado, ele desce mas nao encanta; em movimento nao pode nem tentar descer"):
+	-- so aperta a tecla depois de WBOT_ENC_PARADO_DESCER s na mesma posicao
 	if WBOT_Montado() then
+		local pc, px, py = WBOT_Posicao()
+		local P = E.paradoDesc
+		if px == nil or P == nil or P.c ~= pc or math.abs(P.x - px) + math.abs(P.y - py) > 0.3 then
+			E.paradoDesc = {c = pc, x = px or 0, y = py or 0, t = agora}
+			E.prox = agora + 0.25
+			if P ~= nil and WBOT_Log and agora >= (E.paradoLog or 0) then
+				E.paradoLog = agora + 5
+				pcall(WBOT_Log, "ENC moving: waiting to stop before dismounting")
+			end
+			WBOT_EncAviso("Enhance: waiting to stop before dismounting")
+			return
+		end
+		if agora - P.t < WBOT_ENC_PARADO_DESCER then
+			E.prox = agora + 0.25
+			WBOT_EncAviso("Enhance: waiting to stop before dismounting")
+			return
+		end
 		WBOT.followMontadoAte = nil
 		WBOT.desmontarN = 0
 		if not WBOT_Desmontar(agora) then
 			E.prox = agora + 30
 			WBOT_EncAviso("Enhance: dismount first (set the Mount / key)")
+			WBOT_EncFimTarefa(nil)
 		else
 			E.prox = agora + 2
 			WBOT_EncAviso("Enhance: dismounting")
@@ -2402,51 +2713,43 @@ function WBOT_EncTick()
 		WBOT_EncAviso("Enhance: the game did not start it, trying again later")
 		if WBOT_Log then pcall(WBOT_Log, "ENC start failed: re-equipping") end
 		pcall(WBOT_EncReequipar)
+		WBOT_EncFimTarefa(nil)
 		return
 	end
 	-- equipado: desequipa primeiro (o jogo so encanta da bolsa)
 	local parte = WBOT_EncParte(oid, nil)
-	-- v2.109 (log do AKG04: 50 min em "Away: unequipping to enhance" a cada 2 s, a arma nunca saiu; provavel bolsa
-	-- cheia): depois de WBOT_ENC_TIRAR_VEZES pedidos com o item ainda no corpo, desiste por WBOT_ENC_TIRAR_DEPOIS s
-	-- (sem segurar o bot e sem chamar a guarda do time)
+	-- v2.109 / v2.139: so conta como falha o pedido em que o item ficou no corpo com o personagem parado (antes o bot
+	-- devolvia a arma ao andar e isso contava); antes do aviso, confere se ha espaco na bolsa
 	if parte then
 		if E.tirarOid ~= oid then E.tirarOid, E.tirarN = oid, 0 end
 		E.tirarN = (E.tirarN or 0) + 1
 		if E.tirarN > WBOT_ENC_TIRAR_VEZES then
 			E.tirarN = 0
 			E.parte, E.tirouAte = nil, nil
-			E.forcar, E.forcarIni = nil, nil
-			E.prox = agora + WBOT_ENC_TIRAR_DEPOIS
-			E.semTirarAte = agora + WBOT_ENC_TIRAR_DEPOIS
-			if WBOT_Log then pcall(WBOT_Log, string.format("ENC could not unequip item %d after %d tries (bag full?): waiting %d s",
-				oid, WBOT_ENC_TIRAR_VEZES, WBOT_ENC_TIRAR_DEPOIS)) end
-			WBOT_EncAviso("Enhance: could not unequip the item (bag full?)")
+			E.prox = agora + 2
+			E.cheios = E.cheios or {}
+			E.cheios[oid] = agora + WBOT_ENC_TIRAR_DEPOIS   -- v2.138: tenta o proximo campo
+			E.alvo = nil
+			local okc, cheia = pcall(WBOT_BolsaCheia)
+			local porque = (okc and cheia) and "bag full: no room to unequip" or "the game did not unequip it"
+			if WBOT_Log then pcall(WBOT_Log, string.format("ENC could not unequip item %d after %d tries (%s): waiting %d s",
+				oid, WBOT_ENC_TIRAR_VEZES, porque, WBOT_ENC_TIRAR_DEPOIS)) end
+			WBOT_EncAviso("Enhance: could not unequip the item (" .. porque .. ")")
+			WBOT_EncFimTarefa(nil)
 			return
 		end
 		uiItemUnequip(parte, -1, -1, -1)
 		E.parte = parte                     -- v1.43: para reequipar no mesmo lugar
+		E.reequipou = nil
 		E.tirouAte = agora + 10             -- v1.186: o tick nao devolve a arma enquanto o encantamento vai comecar
 		E.prox = agora + 2
-		WBOT_EncAviso("Away: unequipping to enhance")
+		WBOT_EncAviso("Enhance: unequipping")
 		return
 	end
 	E.tirarN = 0
 	local nome, _, _, nimbus, maxNimbus = nil, nil, nil, nil, nil
 	if uiItemUpdate_GetItemInfo then nome, _, _, nimbus, maxNimbus = uiItemUpdate_GetItemInfo(oid) end
-	-- v2.98 (log do Char1: "unequipping to enhance" e 2 s depois "item not found", a cada 30 min): depois de tirar
-	-- do corpo o item pode voltar a bolsa com outro id de objeto. Procura pelo tipo (WBotEncCls) na bolsa e passa a
-	-- usar o id novo; antes de dizer que sumiu, espera ate 3 conferencias (o item pode estar indo para a bolsa).
-	if nome == nil and cls and cls ~= 0 then
-		local n2, oid2 = WBOT_AcharItem(cls)
-		local nome2
-		if n2 and oid2 and oid2 ~= oid and uiItemUpdate_GetItemInfo then nome2, _, _, nimbus, maxNimbus = uiItemUpdate_GetItemInfo(oid2) end
-		if nome2 then
-			if WBOT_Log then pcall(WBOT_Log, string.format("ENC item %d not found, type %d found in the bag as %d: using it", oid, cls, oid2)) end
-			WBOT_SetCfg("WBotEncOid", tostring(oid2))
-			oid, nome = oid2, nome2
-			E.procura = 0
-		end
-	end
+	-- v2.98: depois de tirar do corpo o item pode voltar a bolsa com outro id; espera ate 3 conferencias
 	if nome == nil and (E.procura or 0) < 2 then
 		E.procura = (E.procura or 0) + 1
 		E.prox = agora + 2
@@ -2455,25 +2758,34 @@ function WBOT_EncTick()
 	E.procura = 0
 	if nome == nil then
 		if WBOT_Log then pcall(WBOT_Log, string.format("ENC item %s (type %s) not found", tostring(oid), tostring(cls))) end
-		E.prox = agora + 60
-		E.semItem, E.semItemAte = oid, agora + 1800   -- v2.93: nao fica parando o bot a cada 2 min por um item que nao existe
-		WBOT_EncAviso("Enhance: item not found, drag it to the box again")
+		E.alvo, E.prox = nil, agora + 2   -- v2.138: escolhe de novo (outro campo)
+		E.cheios = E.cheios or {}
+		E.cheios[oid] = agora + 300
+		if E.parte then E.equipar = agora end
 		return
 	end
 	if nimbus and maxNimbus and nimbus >= maxNimbus then
-		E.prox = agora + 300
-		WBOT_EncAviso("Enhance: " .. nome .. " is full")
+		E.cheios = E.cheios or {}
+		E.cheios[oid] = agora + 600   -- v2.138: cheio = o proximo campo (ou a bolsa)
+		E.prox = agora + 2
+		if E.parte then E.equipar = agora else E.alvo = nil end
+		if WBOT_Log then pcall(WBOT_Log, "ENC " .. nome .. " is full: next item") end
 		return
 	end
 	local np = uiGetMyInfo("Np")
 	if np ~= nil and np <= 0 then
 		E.prox = agora + 60
+		if E.parte then E.equipar = agora else E.alvo = nil end
+		if not E.parte then WBOT_EncFimTarefa(nil) end
 		return
 	end
 	if uiGetConfigureEntry and uiGetConfigureEntry("game", "TrumpNimbusLock") == "true" and uiItemUpdate_GetItemBindType then
 		local b = uiItemUpdate_GetItemBindType(oid)
 		if b ~= EV_ITEM_BINDTYPE_BINDED then
-			E.prox = agora + 300
+			E.cheios = E.cheios or {}
+			E.cheios[oid] = agora + 300   -- v2.138: passa ao proximo item
+			E.prox = agora + 2
+			if E.parte then E.equipar = agora else E.alvo = nil end
 			WBOT_EncAviso("Enhance: " .. nome .. " not bound yet, enhance it once by hand")
 			return
 		end
@@ -2482,7 +2794,14 @@ function WBOT_EncTick()
 	E.encantou = true
 	E.tentou = (E.tentou or 0) + 1       -- v1.186
 	E.prox = agora + 30                  -- sem o evento de inicio em 30 s, tenta de novo
-	WBOT_EncAviso("Away: enhancing " .. nome)
+	WBOT_EncAviso("Enhance: enhancing " .. nome)
+end
+
+-- v2.139: fim da tarefa de encantar (o bot volta ao que fazia)
+function WBOT_EncFimTarefa(motivo)
+	local E = WBOT.enc
+	if E.forcar and motivo and WBOT_Log then pcall(WBOT_Log, "ENC task ended: " .. motivo) end
+	E.forcar, E.forcarIni, E.pronto = nil, nil, nil
 end
 
 -- eventos do encantamento (registrados no widget do tick)
@@ -2497,7 +2816,11 @@ function WBOT_EncEvento(event)
 		-- v1.186: a arma tirada pelo bot (E.parte) sempre volta; "Equip it again after" vale tambem para o que ja
 		-- estava na bolsa
 		if E.encantou and (E.parte or WBOT_GetCfg("WBotEncEquip") == "1") then E.equipar = WBOT_Agora() + 1 end
+		if not E.equipar then E.alvo = nil end
+		-- v2.139: sem arma para devolver = fim da tarefa (com arma, acaba quando ela voltar ao corpo)
+		if not E.parte then WBOT_EncFimTarefa(nil) end
 		E.encantou = nil
+		E.proxCheia = WBOT_Agora() + 5
 	end
 end
 
@@ -2505,15 +2828,28 @@ WBOT_ENC_MAX = 90           -- v1.186: s maximos de encantamento sem o evento de
 WBOT_ENC_TIRAR_VEZES = 3    -- v2.109: pedidos de desequipar sem o item sair do corpo
 WBOT_ENC_TIRAR_DEPOIS = 600 -- v2.109: s sem tentar de novo depois disso
 WBOT_ENC_TENTATIVAS = 2     -- v1.186: pedidos sem o evento de inicio antes de desistir
+WBOT_ENC_CHEIA_DENOVO = 15  -- v2.138: s entre pedidos com a energia cheia (antes 120)
+WBOT_ENC_PARADO = 2         -- v2.138: s parado antes de encantar no pedido do bot (antes 5)
+WBOT_ENC_PARADO_DESCER = 1.0   -- v2.142: s parado (mesma posicao) antes de apertar a tecla de descer
+WBOT_ENC_TAREFA_MAX = 60    -- v2.139: s maximos da tarefa depois de parado (tirar, encantar, devolver)
+
+-- v2.138: alvo vivo e em batalha (o pedido de encantar espera a luta acabar)
+function WBOT_EncLutando(agora)
+	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local vivo = id and id ~= 0 and hp and hp > 0 and not (WBOT_IdAmigo and WBOT_IdAmigo(id))
+	return (vivo and WBOT_EmBatalha(agora)) or agora < (WBOT.hpCaiuAte or 0)
+end
 
 -- v1.186: o bot tirou a arma/assistente para encantar e ela ainda nao voltou (e nao esta encantando)
 function WBOT_EncFaltaArma()
 	local E = WBOT.enc
 	if E == nil or E.rodando or E.parte == nil then return false end
 	if WBOT_Agora() < (E.tirouAte or 0) then return false end   -- acabou de tirar para encantar
-	local oid = tonumber(WBOT_GetCfg("WBotEncOid") or "")
-	if oid == nil then E.parte = nil return false end
-	if WBOT_EncParte(oid, nil) then E.parte = nil return false end
+	local A = E.alvo
+	if A == nil then E.parte = nil return false end
+	local id, parte = WBOT_EncResolver(A.oid, A.cls)
+	if parte then E.parte, E.alvo = nil, nil return false end
+	if id == nil then E.parte, E.alvo = nil, nil return false end   -- v2.138: o item sumiu: nao segura o bot
 	-- o encantamento esta para comecar (pedido mandado ha menos de 30 s): espera
 	if E.encantou and WBOT_Agora() < (E.prox or 0) then return false end
 	return true
@@ -2527,13 +2863,17 @@ end
 -- clique direito na bolsa, que equipa)
 function WBOT_EncReequipar()
 	local E = WBOT.enc
-	local oid = tonumber(WBOT_GetCfg("WBotEncOid") or "")
-	if oid == nil or WBOT_EncParte(oid, nil) then E.parte = nil return end   -- ja equipado
+	local A = E.alvo
+	if A == nil then E.parte = nil return end
+	local oid, parteAgora = WBOT_EncResolver(A.oid, A.cls)
+	if oid == nil then return end
+	if parteAgora then E.parte, E.alvo = nil, nil return end   -- ja equipado
 	if E.parte and uiItemEquipItemByPart then
 		uiItemEquipItemByPart(oid, E.parte)
 	elseif Local_Item_UseItemDispatcher then
 		Local_Item_UseItemDispatcher:Use(oid, false)
 	end
+	E.reequipou = true   -- v2.138: pedido de volta mandado (o EncTick libera a vez quando aparecer no corpo)
 	-- v1.186: E.parte so sai quando o item aparece equipado (WBOT_EncFaltaArma confere e tenta de novo)
 	WBOT_EncAviso("Equipping the enhanced item again")
 end
@@ -2542,18 +2882,99 @@ end
 -- WBOT_ENC_SEGURA s (o encantamento so sai com o personagem parado 5 s; apanhando, ele luta)
 WBOT_ENC_SEGURA = 20
 function WBOT_EncForcar(motivo)
-	if WBOT_GetCfg("WBotEnc") ~= "1" or WBOT_GetCfg("WBotEncOid") == nil or WBOT_GetCfg("WBotEncOid") == "" then return end
+	if not WBOT_EncLigado() or not WBOT_EncTemItem() then return end
 	local E, agora = WBOT.enc, WBOT_Agora()
-	if E.rodando then return end
-	if E.semItem and E.semItem == tonumber(WBOT_GetCfg("WBotEncOid")) and agora < (E.semItemAte or 0) then return end   -- v2.93
+	if E.rodando or E.forcar then return end
+	if E.semItemSig == WBOT_EncSig() and agora < (E.semItemAte or 0) then return end   -- v2.93
 	if agora < (E.semTirarAte or 0) then return end   -- v2.109: nao conseguiu desequipar ha pouco
 	E.forcar, E.forcarDesde, E.forcarIni, E.prox, E.motivo = true, agora, agora, 0, motivo
+	E.pronto, E.reequipou = nil, nil
 end
 
 -- v1.43: chamado quando o modo Quest termina tudo (inclusive as de reputacao que nao da mais para pegar)
 function WBOT_EncDepoisQuests()
-	if WBOT_GetCfg("WBotEnc") ~= "1" then return end
-	WBOT.enc.forcar, WBOT.enc.forcarDesde, WBOT.enc.prox = true, WBOT_Agora(), 0
+	if not WBOT_EncLigado() then return end
+	WBOT_EncForcar("quests done")
+end
+
+-- v2.141 (print do usuario: AKG09 lutando com os Fierce Tiger sem arma; "em hipotese nenhuma o jogador deve ficar sem
+-- arma durante batalha, forcar o uso dela"): com o bot ligado, arma (talisma principal) fora do corpo = equipa antes
+-- de qualquer luta: a arma que estava no corpo por ultimo (WBotArmaOid/WBotArmaCls, gravados enquanto equipada), o
+-- item da vez do Enhance ou qualquer arma da bolsa. Tenta a cada WBOT_ARMA_TENTAR s; sem apanhar nao puxa mob;
+-- apanhando, luta e continua tentando. So nao age enquanto o Enhance esta encantando a propria arma (parado).
+WBOT_ARMA_TENTAR = 1
+function WBOT_ArmaSlot()
+	if EV_EQUIP_PART_MAINTRUMP == nil or uiItemGetCurEquipItemByPart == nil then return nil end
+	local id, cls = uiItemGetCurEquipItemByPart(EV_EQUIP_PART_MAINTRUMP)
+	if id and id ~= 0 then return id, cls end
+	return 0
+end
+
+function WBOT_ArmaDaBolsa()
+	local A = WBOT.enc and WBOT.enc.alvo
+	local cands = {}
+	if A and A.oid then table.insert(cands, {A.oid, A.cls}) end
+	table.insert(cands, {tonumber(WBOT_GetCfg("WBotArmaOid") or ""), tonumber(WBOT_GetCfg("WBotArmaCls") or "")})
+	for _, c in ipairs(cands) do
+		if c[2] and c[2] ~= 0 then
+			local n, oid = WBOT_AcharItem(c[2])
+			if n and oid then return oid, c[2] end
+		end
+	end
+	-- qualquer arma da bolsa (m_Type 1)
+	local tipoArma = EV_ITEM_TYPE_MAINTRUMP or 1
+	local ok, lst = pcall(WBOT_BolsaItens)
+	if ok and lst then
+		for _, it in ipairs(lst) do
+			local info = it.cid and uiItemGetItemClassInfoByTableIndex(it.cid)
+			if info and (info.Type == tipoArma or info.Type == 1) then return it.oid, it.cid end
+		end
+	end
+	return nil
+end
+
+-- true = sem arma e cuidando disso (o tick nao luta nem puxa mob); false = segue
+function WBOT_ArmaGuarda(agora)
+	local id, cls = WBOT_ArmaSlot()
+	if id == nil then return false end
+	local G = WBOT.arma or {}
+	WBOT.arma = G
+	if id ~= 0 then
+		if G.faltaDesde then
+			if WBOT_Log then pcall(WBOT_Log, string.format("WEAPON back on (%s) after %.1f s", tostring(id), agora - G.faltaDesde)) end
+			G.faltaDesde, G.avisou = nil, nil
+		end
+		if tostring(id) ~= (WBOT_GetCfg("WBotArmaOid") or "") then
+			WBOT_SetCfg("WBotArmaOid", tostring(id))
+			WBOT_SetCfg("WBotArmaCls", tostring(cls or 0))
+		end
+		return false
+	end
+	local E = WBOT.enc or {}
+	local apanhando = agora < (WBOT.hpCaiuAte or 0)
+	-- o Enhance tirou a arma para encantar e esta parado encantando (sem apanhar): espera
+	if not apanhando and (E.rodando or (E.forcar and E.pronto) or agora < (E.tirouAte or 0)) then return false end
+	if agora >= (G.prox or 0) then
+		G.prox = agora + WBOT_ARMA_TENTAR
+		local oid, c2 = WBOT_ArmaDaBolsa()
+		G.tem = oid ~= nil
+		if oid then
+			G.faltaDesde = G.faltaDesde or agora
+			if uiItemEquipItemByPart then pcall(uiItemEquipItemByPart, oid, EV_EQUIP_PART_MAINTRUMP) end
+			if type(Local_Item_UseItemDispatcher) == "table" and math.mod(math.floor(agora), 2) == 1 then
+				pcall(function() Local_Item_UseItemDispatcher:Use(oid, false) end)
+			end
+			if WBOT_Log and not G.avisou then pcall(WBOT_Log, string.format("WEAPON missing: equipping %s (type %s)", tostring(oid), tostring(c2))) end
+			G.avisou = true
+		elseif not G.semArma then
+			G.semArma = true
+			if WBOT_Log then pcall(WBOT_Log, "WEAPON missing and none found in the bag") end
+			pcall(uiClientMsg, "WBOT: no weapon equipped and none found in the bag.", true)
+		end
+	end
+	if apanhando or not G.tem then return false end   -- apanhando: luta enquanto tenta; sem arma nenhuma: so avisa
+	WBOT_Estado("No weapon: equipping it before fighting")
+	return true
 end
 end -- ===== fim 13_enc.lua =====
 do -- ===== modulo 14_bolsa.lua =====
@@ -2581,6 +3002,9 @@ do -- ===== modulo 14_bolsa.lua =====
 WBOT_BOLSA_INTERVALO = 3      -- s entre conferencias da bolsa
 WBOT_BOLSA_PRAZO = 120        -- s por etapa (vender / armazem / correio)
 WBOT_BOLSA_ESPERA = 600       -- s sem tentar de novo depois de uma falha (ou sem nada a fazer)
+WBOT_BOLSA_ESPERA_OK = 120   -- v2.135: venda/armazem/correio deu certo e a bolsa continua cheia
+WBOT_BOLSA_COD = {vender = 1, banco = 2, correio = 3}   -- v2.135: fase anunciada a quem segue
+WBOT_BOLSA_DE_COD = {"vender", "banco", "correio"}
 WBOT_BOLSA_PERTO = 5          -- distancia ao NPC para abrir o dialogo
 WBOT_BOLSA_PASSO = 0.4        -- s entre uma acao e outra numa janela
 WBOT_BOLSA_LINK = 1.5         -- s entre cliques no link do dialogo
@@ -3001,8 +3425,7 @@ end
 
 -- o item e do encantamento (aba Enhance): nunca vende nem guarda
 function WBOT_BolsaItemEnc(it)
-	local oid, cls = tonumber(WBOT_GetCfg("WBotEncOid") or ""), tonumber(WBOT_GetCfg("WBotEncCls") or "")
-	return (oid ~= nil and it.oid == oid) or (cls ~= nil and it.cid == cls)
+	return WBOT_EncEhItem(it.oid, it.cid)   -- v2.138: todos os campos do Enhance
 end
 
 -- linha da tabela "Auto sell" do tipo do item (0 = Others; nil = nunca)
@@ -3119,10 +3542,12 @@ end
 -- ===== janelas =====
 -- v2.120: leilao/mercado (18_leilao) = janela do Auctioneer (oficial frmBuyAllEx, Nimbus frBuyAll)
 WBOT_BOLSA_JANELA = {vender = "frmSaleShopEx", banco = "frmWarehouseEx", correio = "frmMailEx",
-	leilao = {"frmBuyAllEx", "frBuyAll"}, mercado = {"frmBuyAllEx", "frBuyAll"}}
-WBOT_BOLSA_LINKS = {vender = "npc_shop:sale", banco = "bank:show", correio = "mail:", leilao = "auction:", mercado = "auction:"}
-WBOT_BOLSA_FUNC = {vender = "shop", banco = "bank", correio = "mail", leilao = "auction", mercado = "auction"}
-WBOT_BOLSA_NOMES = {vender = "selling", banco = "warehouse", correio = "mail", leilao = "auction", mercado = "market"}
+	leilao = {"frmBuyAllEx", "frBuyAll"}, mercado = {"frmBuyAllEx", "frBuyAll"}, comprar = "frmNpcShopEx"}
+WBOT_BOLSA_LINKS = {vender = "npc_shop:sale", banco = "bank:show", correio = "mail:", leilao = "auction:", mercado = "auction:",
+	comprar = "npc_shop:buy"}   -- v2.142: comprar pocao (19_pocoes)
+WBOT_BOLSA_FUNC = {vender = "shop", banco = "bank", correio = "mail", leilao = "auction", mercado = "auction", comprar = "shop"}
+WBOT_BOLSA_NOMES = {vender = "selling", banco = "warehouse", correio = "mail", leilao = "auction", mercado = "market",
+	comprar = "buying potions"}
 
 function WBOT_BolsaJanelas(fase)
 	local j = WBOT_BOLSA_JANELA[fase]
@@ -3182,10 +3607,11 @@ function WBOT_BolsaEvento(event, arg)
 		end
 		return true
 	end
-	if event == "event_open_sale_shop" or event == "CEV_BANK_RECV_DATA" then
+	if event == "event_open_sale_shop" or event == "CEV_BANK_RECV_DATA" or event == "event_open_npc_shop" then
 		local B = WBOT.bolsa
 		if B then
-			if event == "event_open_sale_shop" then B.npcOid = arg and arg[2] else B.npcOid = arg and arg[1] end
+			if event == "CEV_BANK_RECV_DATA" then B.npcOid = arg and arg[1] else B.npcOid = arg and arg[2] end
+			if event == "event_open_npc_shop" then B.npcIdT = arg and arg[1] end   -- v2.142: janela de compra
 		end
 		return true
 	end
@@ -3217,6 +3643,14 @@ end
 
 -- ===== etapas =====
 function WBOT_BolsaProxFase(B, agora)
+	if B.so == "comprar" then                          -- v2.142: pocoes (19_pocoes): uma etapa, NPC ja escolhido
+		if B.feita == "comprar" or B.pot == nil or B.pot.npc == nil then return false end
+		local npc = B.pot.npc
+		B.fase, B.npc, B.desde, B.E, B.link, B.semLink, B.aberta = "comprar", npc, agora, {}, nil, 0, false
+		B.passo = 0
+		WBOT_BolsaAviso(agora, string.format("potions at %s (%d,%d map %d)", tostring(npc[4]), npc[2], npc[3], npc[1]))
+		return true
+	end
 	if B.so == "leilao" or B.so == "mercado" then      -- v2.120: so pelo botao, uma etapa
 		if B.feita == B.so then return false end
 		local npc = WBOT_BolsaNpc("auction")
@@ -3253,11 +3687,16 @@ function WBOT_BolsaProxFase(B, agora)
 			end
 		end
 		if pula then tem = false end
+		B.escoltaVazia = nil
+		if not tem and B.escolta and f == B.so then tem, B.escoltaVazia = true, true end   -- v2.138: vai so acompanhar
 		if tem then
 			local npc = WBOT_BolsaNpc(WBOT_BOLSA_FUNC[f])
 			if npc then
 				B.fase, B.npc, B.desde, B.E, B.link, B.semLink, B.aberta = f, npc, agora, {}, nil, 0, false
 				B.passo = 0
+				-- v2.135: anuncio para quem me segue (campos 15-16 do wbot_luta_<nome>.txt)
+				local cod = WBOT_BOLSA_COD[f]
+				if cod then WBOT.bolsaAnuncio = {((WBOT.bolsaAnuncio and WBOT.bolsaAnuncio[1]) or 0) + 1, cod} end
 				WBOT_BolsaAviso(agora, string.format((B.so and "bag: " or "bag full: ") .. "%s at %s (%d,%d map %d)", WBOT_BOLSA_NOMES[f], tostring(npc[4]), npc[2], npc[3], npc[1]))
 				return true
 			end
@@ -3271,13 +3710,19 @@ end
 function WBOT_BolsaFim(agora, txt, falhou)
 	local B = WBOT.bolsa
 	WBOT.bolsa = nil
+	WBOT.bolsaFimT = agora   -- v2.137: quem segue nao repete links do seguido logo depois
 	WBOT_BolsaFecharJanelas()
 	WBOT_IrFim()
 	WBOT.qIndo = nil
 	if B and B.ini then WBOT.ini = B.ini end
 	local cheia = WBOT_BolsaCheia()
-	if falhou or cheia then WBOT.bolsaSemAte = agora + WBOT_BOLSA_ESPERA end
-	WBOT_BolsaAviso(agora, txt .. (cheia and " (bag still full: trying again in 10 min)" or ""), falhou or cheia)
+	-- v2.135: falhou = 10 min; deu certo mas a bolsa continua cheia (conferida) = 2 min; cancelado = sem espera
+	local espera = falhou and WBOT_BOLSA_ESPERA or (cheia and WBOT_BOLSA_ESPERA_OK) or nil
+	if B and B.cancelado then espera = nil end
+	WBOT.bolsaSemAte = espera and (agora + espera) or nil
+	local extra = ""
+	if cheia and espera then extra = string.format(" (bag still full: trying again in %d min)", math.floor(espera / 60)) end
+	WBOT_BolsaAviso(agora, txt .. extra, falhou or (cheia and espera ~= nil))
 end
 
 -- vender: um item por vez no carrinho; carrinho cheio (AddSaleItem false) ou nada mais = Sell
@@ -3491,6 +3936,8 @@ function WBOT_Bolsa(agora)
 	local c = WBOT_Posicao()
 	if c == nil then return false end
 	if B == nil then
+		-- v2.138: seguindo alguem com "Sell/Warehouse/Mail items with followed": pede ao seguido para ir junto
+		if WBOT_BolsaPedirTime(agora) then return false end
 		local alguma = WBOT_BolsaLigada() or WBOT_BancoLigado() or WBOT_CorreioLigado()   -- v2.118: qualquer uma das 3
 		if not alguma or agora < (WBOT.bolsaProx or 0) or agora < (WBOT.bolsaSemAte or 0) then return false end
 		WBOT.bolsaProx = agora + WBOT_BOLSA_INTERVALO
@@ -3513,6 +3960,8 @@ function WBOT_Bolsa(agora)
 	end
 	if agora < (WBOT.hpCaiuAte or 0) then return false end      -- apanhando: luta e volta depois
 	if B.fase == nil then
+		-- v2.138: acompanhando o time (pedido de um membro): espera no NPC os membros terminarem
+		if B.escolta and B.feita and WBOT_BolsaEscoltaEspera(agora, B) then return true end
 		if not WBOT_BolsaProxFase(B, agora) then
 			local txt = string.format("bag done: sold %d, stored %d, mailed %d", B.vendidos or 0, B.guardados or 0, B.enviados or 0)
 			if B.bancoCheio then txt = txt .. " (warehouse full)" end
@@ -3520,12 +3969,14 @@ function WBOT_Bolsa(agora)
 				txt = WBOT_LeilaoFimTxt(B)
 				WBOT_LeSt(txt)
 			end
+			if B.so == "comprar" then txt = WBOT_PotFimTxt(B) end   -- v2.142
 			WBOT_BolsaFim(agora, txt, false)
 			return false
 		end
 	end
 	local prazo = WBOT_BOLSA_PRAZO
 	if B.fase == "leilao" or B.fase == "mercado" then prazo = WBOT_LE_PRAZO end   -- v2.120
+	if B.fase == "comprar" then prazo = WBOT_POT_PRAZO end                     -- v2.142: pode ser longe (teleporte)
 	if agora - B.desde > prazo then
 		local n = B.npc
 		WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
@@ -3549,6 +4000,7 @@ function WBOT_Bolsa(agora)
 		elseif B.fase == "banco" then WBOT_BolsaBanco(agora, B)
 		elseif B.fase == "leilao" then WBOT_LeilaoVender(agora, B)
 		elseif B.fase == "mercado" then WBOT_LeilaoMercado(agora, B)
+		elseif B.fase == "comprar" then WBOT_PotComprar(agora, B)
 		else WBOT_BolsaCorreio(agora, B) end
 		return true
 	end
@@ -3557,10 +4009,14 @@ function WBOT_Bolsa(agora)
 	local d = WBOT_QDist(loc)
 	if cc ~= loc[1] or d > WBOT_BOLSA_PERTO then
 		WBOT_QIr(agora, loc)
-		WBOT_Estado(string.format("Bag full: going to %s (%d)", tostring(loc[4]), math.floor(d)))
+		WBOT_Estado(string.format((B.so == "comprar" and "Potions" or "Bag full") .. ": going to %s (%d)", tostring(loc[4]), math.floor(d)))
 		return true
 	end
 	WBOT_IrFim()
+	if B.escoltaVazia then   -- v2.138: nada meu para vender aqui: so espera o time no NPC
+		B.feita, B.fase = B.fase, nil
+		return true
+	end
 	local dlg = uiGetglobal("layWorld.frmDialogerEx")
 	local aberto = dlg and dlg:getVisible() == true
 	if aberto and B.link and agora >= (B.linkProx or 0) then
@@ -3582,10 +4038,12 @@ end
 -- Vai ao NPC mais perto (Sell Item / Warehouse) agora, sem esperar a bolsa encher; vale com o bot ligado ou parado.
 -- Go sell = so vende os marcados; Go warehouse = so guarda os da grade; Go mail = so manda os da grade Mail (v2.118).
 -- Clicar de novo com a ida em andamento cancela.
-function WBOT_BolsaIrAgora(fase)
+function WBOT_BolsaIrAgora(fase, opts)
 	local agora = WBOT_Agora()
 	local B = WBOT.bolsa
+	opts = opts or {}
 	if B then   -- v2.126: botao = Cancel enquanto qualquer ida (botao ou bolsa cheia) esta em andamento
+		if opts.escolta or opts.quiet then return false end
 		WBOT_BolsaCancelar(agora)
 		return
 	end
@@ -3594,7 +4052,14 @@ function WBOT_BolsaIrAgora(fase)
 	if fase == "vender" then itens = WBOT_BolsaParaVender(lst, true)
 	elseif fase == "banco" then itens = WBOT_BolsaParaBanco(lst, true)
 	else itens = WBOT_BolsaParaCorreio(lst, true) end
+	if table.getn(itens) == 0 and opts.escolta and WBOT_BolsaNpc(WBOT_BOLSA_FUNC[fase]) then   -- v2.138
+		WBOT.bolsaSemAte = nil
+		WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase, escolta = opts.escolta}
+		if WBOT_Log then pcall(WBOT_Log, "BAG team: " .. opts.escolta .. " has a full bag: going " .. WBOT_BOLSA_NOMES[fase] .. " with the team (nothing of mine)") end
+		return true
+	end
 	if table.getn(itens) == 0 then
+		if opts.quiet then return false end   -- v2.138: indo junto com o seguido sem nada meu = so segue
 		if fase == "vender" then
 			WBOT_BolsaAviso(agora, "nothing in the bag to sell (check the Auto sell table)", true)
 			if WBOT_Log then pcall(WBOT_Log, "BAG why: " .. WBOT_BolsaPorque(lst)) end
@@ -3614,22 +4079,24 @@ function WBOT_BolsaIrAgora(fase)
 		return
 	end
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase}
-	if WBOT_Log then pcall(WBOT_Log, "BAG go " .. WBOT_BOLSA_NOMES[fase] .. " (button): " .. table.getn(itens) .. " item(s)") end
+	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase, escolta = opts.escolta}
+	if WBOT_Log then pcall(WBOT_Log, "BAG go " .. WBOT_BOLSA_NOMES[fase] .. ((opts.escolta and " (team: " .. opts.escolta .. ")") or (opts.quiet and " (with followed)") or " (button)") .. ": " .. table.getn(itens) .. " item(s)") end
+	return true
 end
 
 -- v2.126 (pedido do usuario: "tem que ter um botao pra cancelar, cliquei sem querer e nao tem como voltar"):
 -- enquanto uma ida da bolsa (Go sell/warehouse/mail/auctioneer, Read market ou bolsa cheia) ou o Send pelo Post
 -- Officer esta em andamento, os botoes mostram "Cancel" e o clique para tudo e volta ao que fazia.
 WBOT_BOLSA_BOTOES = {btIrVender = "Go sell", btIrBanco = "Go warehouse", btIrCorreio = "Go mail",
-	btIrLeilao = "Go auctioneer", btLeMercado = "Read market"}
+	btIrLeilao = "Go auctioneer", btLeMercado = "Read market", btPotIr = "Go buy now"}
 
 function WBOT_BolsaCancelar(agora)
 	local B = WBOT.bolsa
 	if B == nil then return end
 	local nome = WBOT_BOLSA_NOMES[B.so or B.fase or ""] or "bag full"
+	B.cancelado = true   -- v2.135: cancelado a mao = sem espera
 	WBOT_BolsaFim(agora, nome .. ": cancelled", false)
-	WBOT.bolsaSemAte = agora + WBOT_BOLSA_ESPERA   -- a bolsa cheia nao recomeca na hora
+	WBOT.bolsaSemAte = nil
 	if WBOT_LeSt then pcall(WBOT_LeSt, nome .. ": cancelled") end
 	WBOT_Estado(WBOT.ligado and "Running" or "Stopped")
 	if WBOT_Log then pcall(WBOT_Log, "BAG cancelled by the user (" .. nome .. ")") end
@@ -3946,6 +4413,180 @@ function WBOT_MailJobTick(agora)
 	end
 	WBOT_MailSt("Opening the Mail at " .. tostring(loc[4]) .. "...")
 	if WBOT.ligado then WBOT_Estado("Mail: opening the Mail at " .. tostring(loc[4])) end
+	return true
+end
+
+
+-- ===== v2.138: o time vai junto quando um membro esta com a bolsa cheia (pedido do usuario) =====
+-- "mesmo que nao tenha nada na caixa do principal, os outros podem estar lotados: quando algum do time estiver com a
+-- caixa lotada, todos seguem o lider para ir a venda, mail e warehouse; somente se as caixas estiverem marcadas".
+-- Quem segue (Follow) com a bolsa cheia e a caixa "Sell/Warehouse/Mail items with followed" da etapa marcada nao vai
+-- sozinho: grava um pedido em wbot_bolsatime_<nome>.txt ("seq pedSeq fase seguido ocupado"). O seguido (WBOT carregado,
+-- bot ligado ou parado) le os arquivos dos membros do time; pedido novo dirigido a ele = vai ao NPC da etapa
+-- (WBOT_BolsaIrAgora com escolta): vende/guarda/manda o que for dele e, sem nada, so acompanha; anuncia a ida (campos
+-- 15-16 do wbot_luta_) e quem segue com a caixa marcada vai junto (WBOT_FollowBolsa). No NPC espera os membros
+-- terminarem (campo ocupado) ate WBOT_BOLSA_ESCOLTA_MAX s. Sem resposta do seguido em WBOT_BOLSA_PEDIDO_ESPERA s, ou
+-- com a caixa "with followed" desmarcada, segue como antes: vai sozinho so se a "Use when bag is full" dele estiver
+-- ligada.
+WBOT_BOLSA_PEDIDO_ESPERA = 30   -- s esperando o seguido responder ao pedido
+WBOT_BOLSA_PEDIDO_SEM = 600     -- s sem pedir de novo depois que o seguido nao respondeu
+WBOT_BOLSA_ESCOLTA_MIN = 6      -- s no NPC antes de conferir se o time terminou
+WBOT_BOLSA_ESCOLTA_MAX = 120    -- s maximos esperando o time no NPC
+WBOT_BOLSA_TIME_GRAVA = 1       -- s entre gravacoes do arquivo
+WBOT_BOLSA_TIME_VELHO = 6       -- s sem o seq mudar = arquivo parado (WBOT fechado)
+WBOT_BOLSATIME_VISTOS = WBOT_BOLSATIME_VISTOS or {}
+
+function WBOT_BolsaTimeArq(nome)
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	return WBOT_CFG_DIR .. "wbot_bolsatime_" .. limpo .. ".txt"
+end
+
+function WBOT_BolsaTimeGravar(agora, ja)
+	if not ja and agora < (WBOT.bolsaTimeProx or 0) then return end
+	WBOT.bolsaTimeProx = agora + WBOT_BOLSA_TIME_GRAVA
+	local me = WBOT_CfgNome()
+	if me == nil or io == nil or io.open == nil then return end
+	local P = WBOT.bolsaPedido
+	local seguido = "-"
+	if WBOT_FollowLigado and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome then seguido = WBOT.follow.nome end
+	if P then seguido = P.lider end
+	WBOT.bolsaTimeSeq = (WBOT.bolsaTimeSeq or 0) + 1
+	local ok, f = pcall(io.open, WBOT_BolsaTimeArq(me), "w")
+	if ok and f then
+		f:write(string.format("%d %d %d %s %d\n", WBOT.bolsaTimeSeq, P and P.seq or 0, P and (WBOT_BOLSA_COD[P.fase] or 0) or 0,
+			string.gsub(seguido, " ", "_"), (WBOT.bolsa ~= nil or P ~= nil) and 1 or 0))
+		f:close()
+	end
+end
+
+-- {pedSeq, fase, seguido, ocupado} do membro, ou nil (sem arquivo ou parado)
+function WBOT_BolsaTimeLer(agora, nome)
+	if io == nil or io.open == nil then return nil end
+	local ls = WBOT_LerLinhas(WBOT_BolsaTimeArq(nome), 1)
+	if ls == nil then return nil end
+	local _, _, seq, ps, fc, seg, oc = string.find(ls[1] or "", "^(%d+) (%d+) (%d+) (%S+) (%d+)")
+	if seq == nil then return nil end
+	local v = WBOT_BOLSATIME_VISTOS[nome]
+	if v == nil or v.seq ~= seq then
+		v = {seq = seq, quando = agora, ped = v and v.ped}
+		WBOT_BOLSATIME_VISTOS[nome] = v
+	end
+	if agora - v.quando > WBOT_BOLSA_TIME_VELHO then return nil end
+	return {tonumber(ps), WBOT_BOLSA_DE_COD[tonumber(fc)], string.gsub(seg, "_", " "), oc == "1"}, v
+end
+
+function WBOT_BolsaTimeMembros()
+	local lst = {}
+	if uiTeamGetMemberInfo == nil then return lst end
+	for i = 1, 4 do
+		local ok, _, _, _, _, _, _, mn = pcall(uiTeamGetMemberInfo, i)
+		if ok and mn ~= nil and tostring(mn) ~= "" then table.insert(lst, tostring(mn)) end
+	end
+	return lst
+end
+
+-- quem segue: bolsa cheia com a caixa "with followed" da etapa marcada = pede ao seguido e espera
+function WBOT_BolsaPedirTime(agora)
+	local P = WBOT.bolsaPedido
+	if P then
+		if agora - P.desde < WBOT_BOLSA_PEDIDO_ESPERA then
+			WBOT_Estado(string.format("Bag full: asked %s to go %s with the team (%d s)", P.lider, WBOT_BOLSA_NOMES[P.fase],
+				math.floor(WBOT_BOLSA_PEDIDO_ESPERA - (agora - P.desde))))
+			return true   -- nao vai sozinho; o tick segue (caca/Follow) enquanto espera
+		end
+		WBOT.bolsaPedido = nil
+		WBOT.bolsaPedidoSemAte = agora + WBOT_BOLSA_PEDIDO_SEM
+		WBOT_BolsaTimeGravar(agora, true)
+		if WBOT_Log then pcall(WBOT_Log, "BAG team: " .. P.lider .. " did not go " .. WBOT_BOLSA_NOMES[P.fase] .. ": going alone if 'Use when bag is full' is on") end
+		return false
+	end
+	if agora < (WBOT.bolsaPedidoSemAte or 0) or agora < (WBOT.bolsaSemAte or 0) then return false end
+	if agora < (WBOT.bolsaPedProx or 0) then return WBOT.bolsaPedUlt == true end   -- entre conferencias: a mesma decisao
+	WBOT.bolsaPedProx = agora + WBOT_BOLSA_INTERVALO
+	WBOT.bolsaPedUlt = false
+	if not (WBOT_FollowLigado and WBOT_FollowLigado()) then return false end
+	local algumaCx = WBOT_FollowBolsaLigado("vender") or WBOT_FollowBolsaLigado("banco") or WBOT_FollowBolsaLigado("correio")
+	if not algumaCx then return false end
+	local F = WBOT.follow
+	if F == nil or F.nome == nil or WBOT.followDistT == nil or agora - WBOT.followDistT > 3 then
+		-- o Follow ainda nao achou o seguido (acabou de ligar): espera ate 10 s antes de ir sozinho
+		WBOT.bolsaPedIni = WBOT.bolsaPedIni or agora
+		WBOT.bolsaPedUlt = agora - WBOT.bolsaPedIni < 10
+		if WBOT.bolsaPedUlt then WBOT.bolsaPedProx = agora + 1 end
+		return WBOT.bolsaPedUlt
+	end
+	WBOT.bolsaPedIni = nil
+	if (WBOT.followDist or 99999) > WBOT_FOLLOW_BOLSA_PERTO then return false end
+	if WBOT_BolsaTimeLer(agora, F.nome) == nil then return false end   -- o seguido sem o WBOT: vai sozinho como antes
+	local c = WBOT_Posicao()
+	if c == nil or WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
+	local cheia, lst = WBOT_BolsaCheia()
+	if not cheia then return false end
+	for _, f in ipairs({"vender", "banco", "correio"}) do
+		if WBOT_FollowBolsaLigado(f) then
+			local itens
+			if f == "vender" then itens = WBOT_BolsaParaVender(lst, true)
+			elseif f == "banco" then itens = WBOT_BolsaParaBanco(lst, true)
+			else itens = WBOT_BolsaParaCorreio(lst, true) end
+			if table.getn(itens) > 0 and (f ~= "correio" or WBOT_CorreioNome() ~= "") then
+				WBOT.bolsaPedSeq = (WBOT.bolsaPedSeq or 0) + 1
+				WBOT.bolsaPedido = {seq = WBOT.bolsaPedSeq, fase = f, lider = F.nome, desde = agora}
+				WBOT_BolsaTimeGravar(agora, true)
+				WBOT.bolsaPedUlt = true
+				if WBOT_Log then pcall(WBOT_Log, string.format("BAG team: bag full, asking %s to go %s with the team (%d item(s))",
+					F.nome, WBOT_BOLSA_NOMES[f], table.getn(itens))) end
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- OnUpdate (bot ligado ou parado): grava o meu arquivo e atende pedidos dos membros que me seguem
+function WBOT_BolsaTimeTick(agora)
+	WBOT_BolsaTimeGravar(agora)
+	if agora < (WBOT.bolsaTimeLerProx or 0) then return end
+	WBOT.bolsaTimeLerProx = agora + 1
+	local me = WBOT_CfgNome()
+	if me == nil then return end
+	for _, nome in ipairs(WBOT_BolsaTimeMembros()) do
+		local st, v = WBOT_BolsaTimeLer(agora, nome)
+		if st and st[1] and st[1] > 0 and st[2] and st[3] == me and v.ped ~= st[1] then
+			v.ped = st[1]
+			local c = WBOT_Posicao()
+			local pode = c ~= nil and not WBOT.caveRun and not WBOT_EmVoo() and not (WBOT_FollowNaCave and WBOT_FollowNaCave(c))
+			if WBOT.bolsa ~= nil then
+				if WBOT.bolsa.fase == st[2] or WBOT.bolsa.so == st[2] then
+					WBOT.bolsaAnuncio = {((WBOT.bolsaAnuncio and WBOT.bolsaAnuncio[1]) or 0) + 1, WBOT_BOLSA_COD[st[2]]}
+					WBOT.bolsa.escolta = WBOT.bolsa.escolta or nome
+				end
+				if WBOT_Log then pcall(WBOT_Log, "BAG team: " .. nome .. " asked to go " .. WBOT_BOLSA_NOMES[st[2]] .. ", I am already on a bag trip") end
+			elseif not pode then
+				if WBOT_Log then pcall(WBOT_Log, "BAG team: " .. nome .. " asked to go " .. WBOT_BOLSA_NOMES[st[2]] .. ", but I cannot now (cave/flying)") end
+			else
+				local okIr = WBOT_BolsaIrAgora(st[2], {escolta = nome})
+				if okIr ~= true and WBOT_Log then pcall(WBOT_Log, "BAG team: " .. nome .. " asked to go " .. WBOT_BOLSA_NOMES[st[2]] .. ", no NPC known for it here") end
+			end
+		end
+	end
+end
+
+-- algum membro que me segue ainda vendendo/guardando/mandando (ou pedindo)?
+function WBOT_BolsaTimeOcupado(agora)
+	local me = WBOT_CfgNome()
+	for _, nome in ipairs(WBOT_BolsaTimeMembros()) do
+		local st = WBOT_BolsaTimeLer(agora, nome)
+		if st and st[3] == me and st[4] then return nome end
+	end
+	return nil
+end
+
+function WBOT_BolsaEscoltaEspera(agora, B)
+	if B.escoltaIni == nil then B.escoltaIni = agora end
+	if agora - B.escoltaIni > WBOT_BOLSA_ESCOLTA_MAX then return false end
+	local quem = WBOT_BolsaTimeOcupado(agora)
+	if agora - B.escoltaIni >= WBOT_BOLSA_ESCOLTA_MIN and quem == nil then return false end
+	WBOT_Estado("Bag: waiting the team at the NPC" .. (quem and (" (" .. quem .. ")") or ""))
 	return true
 end
 end -- ===== fim 14_bolsa.lua =====
@@ -4665,7 +5306,7 @@ WBOT_SAVE_NOME_MAX = 24
 WBOT_SAVE_FORA = {
 	WBotPagina = true, WBotMin = true, WBotLog = true,
 	WBotQSel = true, WBotQDes = true, WBotQPonto = true, WBotNpcAus = true,
-	WBotEncOid = true, WBotEncCls = true,
+	WBotArmaOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true,
 	WBotEntra = true, WBotEntraT = true,
 	WBotBestVis = true, WBotBestVer = true,
 	WBotTravaRangePos = true, WBotConf = true,
@@ -5964,6 +6605,543 @@ function WBOT_LeilaoFimTxt(B)
 	return t
 end
 end -- ===== fim 18_leilao.lua =====
+do -- ===== modulo 19_pocoes.lua =====
+-- ===== 19_pocoes: compra de pocao, atalho da pocao nova e racao do pet (v2.142) =====
+-- Pedido do usuario (print da barra com a pocao do Assassin em 0): "opcao pra comprar potion que pode usar,
+-- [quantidade] +5 -5 (cada compra no NPC = 5); ao acabar, depois de recuperar a vida e sem batalha, vai ao Apothecary
+-- mais perto do nivel (andando, montado ou com teleporte/Stone City) e compra; se o item novo for diferente do que
+-- acabou, troca o atalho; em batalha luta antes"; "pet food quando a vida do pet < 95".
+--
+-- Pocoes vigiadas = as que estao nos atalhos (qualquer barra), pela familia (dados/WBOT_POCOES: Healing Potion,
+-- Mana Potion, Fighting Healing Potion, Vulnerary...). Familia sem nenhuma pocao que eu possa usar na bolsa = falta.
+--   1. falta + caixa "Buy potions" + fora de luta + HP na % de "Back to fight" = ida "comprar" no motor da bolsa
+--      (14_bolsa: anda, abre o dialogo, link "npc_shop:buy", janela frmNpcShopEx, botao Cancel).
+--   2. loja: das lojas que vendem a melhor pocao da familia para o meu nivel, a de menor custo (andar, estacoes de
+--      teleporte e Return Charm / Guild Token pela WBOT_FollowCusto; o caminho em si e o WBOT_QIr -> WBOT_QViagem).
+--   3. na janela: uiBusinessAddBuyItem (1 clique = InitCount pocoes, 5) e uiBusinessBuy, como os botoes do jogo
+--      (frm_business_ex.lua). Compra a melhor de cada familia dos atalhos que a loja tem, ate a quantidade.
+--   4. atalho com a pocao que acabou (0 na bolsa) e outra da familia na bolsa = troca pelo melhor (igual ao arrastar:
+--      Set tipo/objeto/classe + Shortcut_..._Refresh + _Save).
+-- Pet: a Pet Food (m_Type 70) so faz AddEnjoy (felicidade), nao cura: a regra olha a felicidade do pet de combate
+-- (uiUserGetCurrentCombatPetData, 5o retorno; maximo 100).
+WBOT_POT_QTD_PADRAO = 50
+WBOT_POT_PASSO_QTD = 5
+WBOT_POT_QTD_MAX = 995
+WBOT_POT_INTERVALO = 2        -- s entre conferencias dos atalhos
+WBOT_POT_PRAZO = 600          -- s para a ida inteira (pode ter teleporte)
+WBOT_POT_FALHOU = 600         -- s sem tentar de novo depois de falhar
+WBOT_POT_SEM_LOJA = 300       -- s sem tentar quando nenhuma loja serve
+WBOT_PET_INTERVALO = 3
+WBOT_PET_PADRAO = 95
+WBOT_PET_COMIDA = 70          -- m_Type da racao de pet (CanFeed / AddEnjoy)
+
+function WBOT_PotLigado() return WBOT_GetCfg("WBotPot") == "1" end
+function WBOT_PotTrocaLigada() return WBOT_GetCfg("WBotPotTroca") ~= "0" end
+function WBOT_PetLigado() return WBOT_GetCfg("WBotPet") == "1" end
+
+function WBOT_PotQtd()
+	local eb = WBOT_Filho("ebPotQtd")
+	local n = tonumber((eb and eb:getText()) or "") or tonumber(WBOT_GetCfg("WBotPotQtd") or "")
+	if n == nil then n = WBOT_POT_QTD_PADRAO end
+	n = math.floor(n / WBOT_POT_PASSO_QTD) * WBOT_POT_PASSO_QTD
+	if n < WBOT_POT_PASSO_QTD then n = WBOT_POT_PASSO_QTD end
+	if n > WBOT_POT_QTD_MAX then n = WBOT_POT_QTD_MAX end
+	return n
+end
+
+function WBOT_PetPct()
+	local eb = WBOT_Filho("ebPetPct")
+	local t = eb and eb:getText()
+	local n = tonumber(t or "") or tonumber(WBOT_GetCfg("WBotPetPct") or "") or WBOT_PET_PADRAO
+	if n < 1 then n = 1 end
+	if n > 100 then n = 100 end
+	return n
+end
+
+function WBOT_PotItemInfo(cid)
+	local t = WBOT_BolsaDado(WBOT_POT_ITEM_O, WBOT_POT_ITEM_N)
+	return t and cid and t[cid]
+end
+
+function WBOT_PotNome(cid)
+	local ok, ci = pcall(uiItemGetItemClassInfoByTableIndex, cid)
+	if ok and type(ci) == "table" and ci.Name then return tostring(ci.Name) end
+	local info = WBOT_PotItemInfo(cid)
+	return string.format("%s (use lv %d)", tostring(info and info[1]), info and info[2] or 0)
+end
+
+function WBOT_PotLojas()
+	return WBOT_BolsaDado(WBOT_POT_LOJA_O, WBOT_POT_LOJA_N) or {}
+end
+
+-- ===== bolsa =====
+-- {[cid] = {n = quantidade, oid = um objeto}} so das pocoes da tabela
+function WBOT_PotNaBolsa()
+	local r = {}
+	local ok, lst = pcall(WBOT_BolsaItens)
+	if not ok or type(lst) ~= "table" then return r end
+	for _, it in ipairs(lst) do
+		if it.cid and WBOT_PotItemInfo(it.cid) then
+			local n = 1
+			local okI, info = pcall(uiItemGetBagItemInfoByObjectId, it.oid)
+			if okI and type(info) == "table" and tonumber(info.Count) then n = tonumber(info.Count) end
+			local e = r[it.cid] or {n = 0}
+			e.n = e.n + n
+			e.oid = e.oid or it.oid
+			e.oids = e.oids or {}
+			e.oids[it.oid] = true
+			r[it.cid] = e
+		end
+	end
+	return r
+end
+
+-- ===== atalhos =====
+function WBOT_PotAtalhos()
+	local r = {}
+	local tipoItem = EV_SHORTCUT_OBJECT_ITEM
+	for _, v in ipairs(WBOT_ListaAtalhos()) do
+		local bt = SAPI.GetChild(v[1], "btShortcut" .. v[2])
+		if bt then
+			local tp = bt:Get(EV_UI_SHORTCUT_TYPE_KEY)
+			local cid = tonumber(bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) or 0)
+			if (tipoItem == nil or tp == tipoItem) and cid and cid ~= 0 and WBOT_PotItemInfo(cid) then
+				local tecla = uiHotkeyGetHotkeyName and uiHotkeyGetHotkeyName(v[3])
+				table.insert(r, {bt = bt, cid = cid, oid = bt:Get(EV_UI_SHORTCUT_OBJECTID_KEY), tecla = tecla or v[3]})
+			end
+		end
+	end
+	return r
+end
+
+-- familias dos atalhos: {[familia] = {tipo = 1|2, atalhos = {...}, total = pocoes que posso usar na bolsa,
+--   melhor = cid da melhor que posso usar na bolsa}}
+function WBOT_PotFamilias(bolsa)
+	local lv = WBOT_MeuNivel()
+	local fams = {}
+	for _, a in ipairs(WBOT_PotAtalhos()) do
+		local info = WBOT_PotItemInfo(a.cid)
+		local f = fams[info[1]] or {nome = info[1], tipo = info[3], atalhos = {}, total = 0}
+		table.insert(f.atalhos, a)
+		fams[info[1]] = f
+	end
+	for cid, e in pairs(bolsa) do
+		local info = WBOT_PotItemInfo(cid)
+		local f = info and fams[info[1]]
+		if f and info[2] <= lv and e.n > 0 then
+			f.total = f.total + e.n
+			local m = f.melhor and WBOT_PotItemInfo(f.melhor)
+			if m == nil or info[2] > m[2] then f.melhor = cid end
+		end
+	end
+	return fams
+end
+
+function WBOT_PotAtalhoPor(a, cid, oid)
+	local bt = a.bt
+	bt:Set(EV_UI_SHORTCUT_TYPE_KEY, EV_SHORTCUT_OBJECT_ITEM)
+	bt:Set(EV_UI_SHORTCUT_OBJECTID_KEY, oid)
+	bt:Set(EV_UI_SHORTCUT_CLASSID_KEY, cid)
+	if Shortcut_TemplateShortcutShortcutButton_Refresh then pcall(Shortcut_TemplateShortcutShortcutButton_Refresh, bt) end
+	if Shortcut_TemplateShortcutShortcutButton_Save then pcall(Shortcut_TemplateShortcutShortcutButton_Save, bt) end
+end
+
+-- atalho cuja pocao acabou: a melhor da mesma familia que tenho; mesma pocao com o objeto velho = so o objeto
+function WBOT_PotTrocarAtalhos(fams, bolsa)
+	for _, f in pairs(fams) do
+		for _, a in ipairs(f.atalhos) do
+			local tenho = bolsa[a.cid]
+			if tenho and tenho.n > 0 then
+				if a.oid == nil or not tenho.oids[a.oid] then WBOT_PotAtalhoPor(a, a.cid, tenho.oid) end
+			elseif f.melhor and WBOT_PotTrocaLigada() then
+				local novo = bolsa[f.melhor]
+				WBOT_PotAtalhoPor(a, f.melhor, novo.oid)
+				local txt = string.format("hotkey %s: %s -> %s", tostring(a.tecla), WBOT_PotNome(a.cid), WBOT_PotNome(f.melhor))
+				if WBOT_Log then pcall(WBOT_Log, "POT " .. txt) end
+				WBOT_PotSt(txt)
+				if uiClientMsg then pcall(uiClientMsg, "WBOT: " .. txt, false) end
+			end
+		end
+	end
+end
+
+-- ===== loja e caminho =====
+-- melhor pocao da familia que esta loja tem para o meu nivel (cid, nivel)
+function WBOT_PotMelhorNaLoja(loja, fam, lv)
+	local mc, ml
+	for _, cid in ipairs(loja[6]) do
+		local info = WBOT_PotItemInfo(cid)
+		if info and info[1] == fam and info[2] <= lv and (ml == nil or info[2] > ml) then mc, ml = cid, info[2] end
+	end
+	return mc, ml
+end
+
+-- custo da viagem ate (tc,tx,ty): andar / estacoes / Return Charm ou Guild Token (o que a WBOT_QViagem fara)
+function WBOT_PotCusto(c, x, y, tc, tx, ty, agora)
+	local lv = WBOT_MeuNivel()
+	local ruim = (WBOT.follow and WBOT.follow.ruim) or {}
+	local daqui = WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, ruim, agora)
+	local como = "walk/stations"
+	local okI, itens = pcall(WBOT_FollowScItens, c)
+	if okI and itens and table.getn(itens) > 0 and not WBOT_EmStoneCity(c, x, y) then
+		local deSC = WBOT_FOLLOW_SC_CUSTO + WBOT_FollowCusto(1, 178, -516, tc, tx, ty, lv, ruim, agora)
+		if deSC + WBOT_FOLLOW_SC_GANHO < daqui then daqui, como = deSC, "Stone City item" end
+	end
+	return daqui, como
+end
+
+-- escolhe a loja: maior soma de niveis das familias em falta (a melhor pocao que posso usar) e, empatado, a mais barata
+function WBOT_PotEscolherLoja(agora, faltam)
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return nil end
+	local lv = WBOT_MeuNivel()
+	local ruim = WBOT.potLojaRuim or {}
+	local cands, melhorSoma = {}, nil
+	for _, loja in ipairs(WBOT_PotLojas()) do
+		local chave = loja[1] .. ":" .. loja[4] .. ":" .. loja[5]
+		if (ruim[chave] or 0) <= agora and not (WBOT_FollowNaCave and WBOT_FollowNaCave(loja[3]))
+				and not (WBOT.mapaSemCaminho and WBOT.mapaSemCaminho[c .. ">" .. loja[3]] and agora < WBOT.mapaSemCaminho[c .. ">" .. loja[3]]) then
+			local soma, tem = 0, false
+			for _, fam in ipairs(faltam) do
+				local cid, nl = WBOT_PotMelhorNaLoja(loja, fam, lv)
+				if cid then soma, tem = soma + nl + 1, true end
+			end
+			if tem then
+				table.insert(cands, {loja = loja, soma = soma, chave = chave})
+				if melhorSoma == nil or soma > melhorSoma then melhorSoma = soma end
+			end
+		end
+	end
+	local esc, txts = nil, {}
+	for _, k in ipairs(cands) do
+		if k.soma == melhorSoma then
+			local l = k.loja
+			k.custo, k.como = WBOT_PotCusto(c, x, y, l[3], l[4], l[5], agora)
+			if k.custo < 99999 and (esc == nil or k.custo < esc.custo) then esc = k end
+			table.insert(txts, string.format("%s %d,%d map %d = %d (%s)", l[2], l[4], l[5], l[3], math.floor(math.min(k.custo, 99999)), k.como))
+		end
+	end
+	if WBOT_Log then pcall(WBOT_Log, "POT shops for " .. table.concat(faltam, ", ") .. " (lv " .. lv .. "): " .. table.concat(txts, "; ")) end
+	return esc
+end
+
+-- ===== compra na janela =====
+-- itens da loja aberta: {[cid] = {tipo da lista, indice}}
+function WBOT_PotLojaItens(npcId, npcOid)
+	local out = {}
+	if uiBusinessGetNpcShopInfo == nil or uiBusinessGetItemInfo == nil then return out end
+	local ok, info = pcall(uiBusinessGetNpcShopInfo, npcId, npcOid)
+	if not ok or type(info) ~= "table" or type(info.ItemCount) ~= "table" then return out end
+	local listas = {{EV_NPC_SHOP_ITEM_NORMAL, info.ItemCount.NormalItem, "NormalItemList"},
+		{EV_NPC_SHOP_ITEM_LIMIT, info.ItemCount.LimitItem, "LimitItemList"}}
+	for _, L in ipairs(listas) do
+		for i = 0, (tonumber(L[2]) or 0) - 1 do
+			local okI, t = pcall(uiBusinessGetItemInfo, npcId, npcOid, L[1], i)
+			local it = okI and type(t) == "table" and t[L[3]]
+			if type(it) == "table" and it.TableID and out[it.TableID] == nil then out[it.TableID] = {L[1], i} end
+		end
+	end
+	return out
+end
+
+function WBOT_PotPorClique(cid)
+	local ok, ci = pcall(uiItemGetItemClassInfoByTableIndex, cid)
+	local n = ok and type(ci) == "table" and tonumber(ci.InitCount)
+	if n == nil or n < 1 then n = WBOT_POT_PASSO_QTD end
+	return n
+end
+
+-- plano de compra: para cada familia dos atalhos, a melhor que a loja tem para o meu nivel, ate a quantidade
+function WBOT_PotPlano(P, lista)
+	local lv = WBOT_MeuNivel()
+	local qtd = WBOT_PotQtd()
+	local bolsa = WBOT_PotNaBolsa()
+	local fams = WBOT_PotFamilias(bolsa)
+	local plano = {}
+	for nome, f in pairs(fams) do
+		local mc, ml
+		for cid in pairs(lista) do
+			local info = WBOT_PotItemInfo(cid)
+			if info and info[1] == nome and info[2] <= lv and (ml == nil or info[2] > ml) then mc, ml = cid, info[2] end
+		end
+		if mc and f.total < qtd then
+			local por = WBOT_PotPorClique(mc)
+			local cliques = math.ceil((qtd - f.total) / por)
+			table.insert(plano, {cid = mc, fam = nome, cliques = cliques, por = por, feitos = 0})
+		end
+	end
+	return plano
+end
+
+function WBOT_PotComprar(agora, B)
+	local P = B.pot
+	local f = uiGetglobal("layWorld.frmNpcShopEx")
+	local npcId = (f and f:Get("NpcId")) or B.npcIdT
+	local npcOid = (f and f:Get("NpcObjectId")) or B.npcOid
+	if npcId == nil or npcOid == nil then
+		WBOT_Estado("Potions: waiting for the shop window")
+		return
+	end
+	if P.plano == nil then
+		local lista = WBOT_PotLojaItens(npcId, npcOid)
+		P.plano = WBOT_PotPlano(P, lista)
+		local txt = {}
+		for _, it in ipairs(P.plano) do
+			table.insert(txt, string.format("%s x%d", WBOT_PotNome(it.cid), it.cliques * it.por))
+		end
+		if WBOT_Log then pcall(WBOT_Log, "POT shop open: buying " .. (table.concat(txt, ", ") ~= "" and table.concat(txt, ", ") or "nothing")) end
+	end
+	-- um carrinho por vez: poe ate encher (AddBuyItem false) e compra
+	local noCarro = 0
+	for _, it in ipairs(P.plano) do
+		while it.feitos < it.cliques do
+			local lista = P.lista or WBOT_PotLojaItens(npcId, npcOid)
+			P.lista = lista
+			local pos = lista[it.cid]
+			if pos == nil then it.feitos = it.cliques; break end
+			local ok, r = pcall(uiBusinessAddBuyItem, npcId, npcOid, pos[1], pos[2])
+			if not ok or r == false then break end
+			it.feitos = it.feitos + 1
+			it.noCarro = (it.noCarro or 0) + 1
+			noCarro = noCarro + 1
+		end
+		if it.feitos < it.cliques then break end
+	end
+	if noCarro == 0 then
+		local falta = false
+		for _, it in ipairs(P.plano) do if it.feitos < it.cliques then falta = true end end
+		if falta then P.erro = "the shop did not accept more (money or bag full?)" end
+		B.feita, B.fase = "comprar", nil
+		WBOT_QEsconde("layWorld.frmNpcShopEx")
+		return
+	end
+	local ok, r = pcall(uiBusinessBuy, npcOid)
+	if ok and r ~= false then
+		for _, it in ipairs(P.plano) do
+			P.compradas = (P.compradas or 0) + (it.noCarro or 0) * it.por
+			it.noCarro = 0
+		end
+		if WBOT_Log then pcall(WBOT_Log, "POT bought " .. tostring(P.compradas) .. " so far") end
+		WBOT_Estado("Potions: bought " .. tostring(P.compradas))
+	else
+		P.erro = "not enough money"
+		for _, it in ipairs(P.plano) do it.feitos = it.feitos - (it.noCarro or 0); it.noCarro = 0 end
+		B.feita, B.fase = "comprar", nil
+		WBOT_QEsconde("layWorld.frmNpcShopEx")
+		return
+	end
+	local falta = false
+	for _, it in ipairs(P.plano) do if it.feitos < it.cliques then falta = true end end
+	if not falta then B.feita, B.fase = "comprar", nil end
+	-- fecha a janela: com mais para comprar, o motor da bolsa abre de novo (carrinho novo, como o botao Buy do jogo)
+	WBOT_QEsconde("layWorld.frmNpcShopEx")
+	P.lista = nil
+end
+
+function WBOT_PotFimTxt(B)
+	local P = B.pot or {}
+	local txt = string.format("potions: bought %d at %s", P.compradas or 0, tostring(P.npc and P.npc[4]))
+	if P.erro then txt = txt .. " (" .. P.erro .. ")" end
+	if (P.compradas or 0) == 0 then
+		WBOT.potSemAte = WBOT_Agora() + WBOT_POT_FALHOU
+		if P.npc then
+			WBOT.potLojaRuim = WBOT.potLojaRuim or {}
+			WBOT.potLojaRuim[P.npc[5] .. ":" .. P.npc[2] .. ":" .. P.npc[3]] = WBOT_Agora() + WBOT_POT_FALHOU
+		end
+	end
+	WBOT.potProx = 0
+	WBOT_PotSt(txt)
+	return txt
+end
+
+-- ===== ida =====
+function WBOT_PotIr(agora, faltam, botao)
+	local esc = WBOT_PotEscolherLoja(agora, faltam)
+	if esc == nil then
+		WBOT.potSemAte = agora + WBOT_POT_SEM_LOJA
+		local txt = "no shop known with " .. table.concat(faltam, ", ") .. " for my level"
+		WBOT_PotSt(txt)
+		if uiClientMsg then pcall(uiClientMsg, "WBOT: " .. txt, false) end
+		if WBOT_Log then pcall(WBOT_Log, "POT " .. txt) end
+		return false
+	end
+	local l = esc.loja
+	local npc = {l[3], l[4], l[5], l[2], l[1]}
+	WBOT.bolsaSemAte = nil
+	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = "comprar", pot = {npc = npc, faltam = faltam}}
+	local txt = string.format("out of %s: going to %s (%d,%d map %d, %s)", table.concat(faltam, ", "), tostring(l[2]), l[4], l[5], l[3], esc.como)
+	WBOT_PotSt(txt)
+	if WBOT_Log then pcall(WBOT_Log, "POT " .. txt .. (botao and " [button]" or "")) end
+	return true
+end
+
+-- familias dos atalhos sem nenhuma pocao que eu possa usar
+function WBOT_PotFaltam(fams)
+	local r = {}
+	for nome, f in pairs(fams) do
+		if f.total <= 0 then table.insert(r, nome) end
+	end
+	table.sort(r)
+	return r
+end
+
+-- botao "Go buy now": todas as familias dos atalhos abaixo da quantidade (ou Cancel)
+function WBOT_PotIrClique()
+	local agora = WBOT_Agora()
+	if WBOT.bolsa then WBOT_BolsaCancelar(agora); return end
+	local fams = WBOT_PotFamilias(WBOT_PotNaBolsa())
+	local lst = {}
+	for nome, f in pairs(fams) do
+		if f.total < WBOT_PotQtd() then table.insert(lst, nome) end
+	end
+	table.sort(lst)
+	if table.getn(lst) == 0 then
+		WBOT_PotSt("no potion on the hotkeys below the quantity")
+		return
+	end
+	WBOT_PotIr(agora, lst, true)
+	WBOT_BolsaBotoes()
+end
+
+-- tick (bot ligado), antes da bolsa: troca de atalho e, se faltar, comeca a ida
+function WBOT_PotTick(agora)
+	if WBOT.bolsa ~= nil or agora < (WBOT.potProx or 0) then return false end
+	WBOT.potProx = agora + WBOT_POT_INTERVALO
+	local bolsa = WBOT_PotNaBolsa()
+	local fams = WBOT_PotFamilias(bolsa)
+	WBOT_PotTrocarAtalhos(fams, bolsa)
+	WBOT_PotDesenhar(fams)
+	if not WBOT_PotLigado() or agora < (WBOT.potSemAte or 0) then return false end
+	local faltam = WBOT_PotFaltam(fams)
+	if table.getn(faltam) == 0 then return false end
+	local c = WBOT_Posicao()
+	if c == nil or WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
+	-- em luta: termina antes; depois espera a vida voltar a % de "Back to fight"
+	if WBOT_EmBatalha(agora) or agora < (WBOT.hpCaiuAte or 0) then return false end
+	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) then return false end
+	local h, hm = uiGetMyInfo("Hp")
+	local volta = tonumber(WBOT_GetCfg("WBotVolta") or "") or 90
+	if h and hm and hm > 0 and h * 100 / hm < volta then
+		WBOT_PotSt(string.format("out of %s: resting to %d%% before going", table.concat(faltam, ", "), volta))
+		return false
+	end
+	return WBOT_PotIr(agora, faltam, false)
+end
+
+-- ===== pet =====
+function WBOT_PetComida()
+	local ok, lst = pcall(WBOT_BolsaItens)
+	if not ok or type(lst) ~= "table" then return nil end
+	for _, it in ipairs(lst) do
+		local okC, ci = pcall(uiItemGetItemClassInfoByTableIndex, it.cid)
+		if okC and type(ci) == "table" and tonumber(ci.Type) == WBOT_PET_COMIDA then return it.oid, it.cid end
+	end
+	return nil
+end
+
+function WBOT_PetTick(agora)
+	if not WBOT_PetLigado() or agora < (WBOT.petProx or 0) or uiUserGetCurrentCombatPetData == nil then return end
+	WBOT.petProx = agora + WBOT_PET_INTERVALO
+	local ok, pid, morto, _, _, alegria = pcall(uiUserGetCurrentCombatPetData)
+	if not ok or not pid or pid == 0 or morto then
+		WBOT_PetSt("no combat pet out")
+		return
+	end
+	alegria = tonumber(alegria) or 100
+	local pct = WBOT_PetPct()
+	if alegria >= pct then
+		WBOT_PetSt(string.format("pet happiness %d (feeds below %d)", alegria, pct))
+		return
+	end
+	local oid, cid = WBOT_PetComida()
+	if oid == nil then
+		WBOT_PetSt(string.format("pet happiness %d: no pet food in the bag", alegria))
+		if agora >= (WBOT.petAvisoAte or 0) then
+			WBOT.petAvisoAte = agora + 300
+			if uiClientMsg then pcall(uiClientMsg, "WBOT: pet happiness " .. alegria .. ", no pet food in the bag", false) end
+		end
+		return
+	end
+	if Local_Item_UseItemDispatcher and type(Local_Item_UseItemDispatcher) == "table" then
+		pcall(Local_Item_UseItemDispatcher.Use, Local_Item_UseItemDispatcher, oid)
+		local okP, proc = pcall(Local_Item_UseItemDispatcher.IsProcessing, Local_Item_UseItemDispatcher)
+		if okP and proc then pcall(Local_Item_UseItemDispatcher.Target, Local_Item_UseItemDispatcher, pid) end
+	end
+	WBOT_PetSt(string.format("pet happiness %d: feeding (item %d)", alegria, cid or 0))
+	if WBOT_Log then pcall(WBOT_Log, string.format("PET happiness %d below %d: feeding item %d", alegria, pct, cid or 0)) end
+end
+
+-- ===== janela (aba Loot > Potions) =====
+function WBOT_PotSt(txt)
+	WBOT.potSt = txt
+	local l = WBOT_Filho("lbPotSt")
+	if l then pcall(l.SetText, l, tostring(txt)) end
+end
+
+function WBOT_PetSt(txt)
+	local l = WBOT_Filho("lbPetSt")
+	if l then pcall(l.SetText, l, tostring(txt)) end
+end
+
+function WBOT_PotDesenhar(fams)
+	fams = fams or WBOT_PotFamilias(WBOT_PotNaBolsa())
+	local nomes = {}
+	for nome in pairs(fams) do table.insert(nomes, nome) end
+	table.sort(nomes)
+	for i = 1, 4 do
+		local l = WBOT_Filho("lbPot" .. i)
+		if l then
+			local f = fams[nomes[i] or ""]
+			local txt = ""
+			if f then
+				local m = f.melhor and WBOT_PotItemInfo(f.melhor)
+				txt = string.format("%s: %d usable%s", f.nome, f.total, m and (" (best lvl " .. m[2] .. ")") or "")
+			elseif i == 1 then
+				txt = "(no potion on the hotkeys)"
+			end
+			pcall(l.SetText, l, txt)
+		end
+	end
+end
+
+function WBOT_PotCarregar()
+	local cb = WBOT_Filho("cbPot")
+	if cb then pcall(cb.SetChecked, cb, WBOT_PotLigado()) end
+	cb = WBOT_Filho("cbPotTroca")
+	if cb then pcall(cb.SetChecked, cb, WBOT_PotTrocaLigada()) end
+	cb = WBOT_Filho("cbPet")
+	if cb then pcall(cb.SetChecked, cb, WBOT_PetLigado()) end
+	pcall(WBOT_PotDesenhar)
+	if WBOT.potSt then WBOT_PotSt(WBOT.potSt) end
+end
+
+function WBOT_PotClique(self)
+	WBOT_SetCfg("WBotPot", self:getChecked() and "1" or "0")
+	WBOT.potSemAte, WBOT.potProx = nil, 0
+end
+
+function WBOT_PotTrocaClique(self)
+	WBOT_SetCfg("WBotPotTroca", self:getChecked() and "1" or "0")
+end
+
+function WBOT_PetClique(self)
+	WBOT_SetCfg("WBotPet", self:getChecked() and "1" or "0")
+	WBOT.petProx = 0
+end
+
+function WBOT_PotQtdMudar(delta)
+	local n = WBOT_PotQtd() + delta
+	if n < WBOT_POT_PASSO_QTD then n = WBOT_POT_PASSO_QTD end
+	if n > WBOT_POT_QTD_MAX then n = WBOT_POT_QTD_MAX end
+	WBOT_SetCfg("WBotPotQtd", tostring(n))
+	local q = WBOT_Filho("ebPotQtd")
+	if q then pcall(q.SetText, q, tostring(n)) end
+end
+
+function WBOT_PotMais() WBOT_PotQtdMudar(WBOT_POT_PASSO_QTD) end
+function WBOT_PotMenos() WBOT_PotQtdMudar(-WBOT_POT_PASSO_QTD) end
+end -- ===== fim 19_pocoes.lua =====
 do -- ===== modulo 20_quest.lua =====
 -- WBOT modulo 20_quest: Quests: painel, analise do texto, objetivo, entrega, modo Quest.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -6179,6 +7357,7 @@ function WBOT_QDesenhar()
 	local cz = WBOT_QFilho("cbQMontaZona")   -- v1.74 (marcada se nunca mexida)
 	if cz then cz:SetChecked(WBOT_GetCfg("WBotQMontaZona") ~= "0") end
 	WBOT_QPontoMostrar()   -- v1.63
+	WBOT_QObjCarregar()   -- v2.134
 	local ch = WBOT_QFilho("cbCvHp")
 	if ch then ch:SetChecked(WBOT_GetCfg("WBotCvHpOn") == "1") end
 	local eh = WBOT_QFilho("ebCvHp")
@@ -6729,7 +7908,46 @@ function WBOT_QEhBoss(q, o)
 	if tp == 1 or tp == 2 then return true end
 	local n = o and o[4]
 	if type(n) ~= "string" then return false end
-	return string.find(n, "Elite") ~= nil or string.find(n, " King") ~= nil or string.find(n, "Boss") ~= nil
+	if string.find(n, "Elite") ~= nil or string.find(n, " King") ~= nil or string.find(n, "Boss") ~= nil then return true end
+	-- v2.140 (log do AKG11: 11 mortes no Callet Head Young Stand-in, quest 179, e a vigia nao pegou pelo nome): a ficha
+	-- do Bestiary marca boss (DropType 2/5/6/8)
+	local f = WBOT_BestFicha and WBOT_BestFicha(n, nil)
+	return f ~= nil and f[7] == 1
+end
+
+-- v2.140 (log do AKG11: morreu 11 vezes em 25 min no mesmo boss de quest): morrer WBOT_Q_MORTES_MAX vezes na mesma
+-- quest em WBOT_Q_MORTES_JANELA s = quest de lado por WBOT_Q_MORTES_DEPOIS s (o time, que segue o lider, vai junto);
+-- o alvo que me matou fica ignorado o mesmo tempo. Chamado uma vez por morte (90_tick).
+WBOT_Q_MORTES_MAX = 2
+WBOT_Q_MORTES_JANELA = 600
+WBOT_Q_MORTES_DEPOIS = 1800
+function WBOT_QMorreu(agora)
+	if not WBOT.modoQuest then return end
+	local q = WBOT.qAtual
+	if q == nil then return end
+	WBOT.qMortes = WBOT.qMortes or {}
+	local l = WBOT.qMortes[q] or {}
+	local nova = {}
+	for _, t in ipairs(l) do if agora - t < WBOT_Q_MORTES_JANELA then table.insert(nova, t) end end
+	table.insert(nova, agora)
+	WBOT.qMortes[q] = nova
+	local tid, tnome = uiUserGetTargetInfo()
+	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST died on quest %d (%d in %d s), target %s", q, table.getn(nova),
+		WBOT_Q_MORTES_JANELA, tostring(tnome))) end
+	if table.getn(nova) < WBOT_Q_MORTES_MAX then return end
+	WBOT.qMortes[q] = nil
+	WBOT.qPular = WBOT.qPular or {}
+	WBOT.qPular[q] = agora + WBOT_Q_MORTES_DEPOIS
+	if WBOT.rotaPular then WBOT.rotaPular[q] = agora + WBOT_Q_MORTES_DEPOIS end
+	if tid and tid ~= 0 then
+		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados[tid] = agora + WBOT_Q_MORTES_DEPOIS
+	end
+	WBOT.qMotivo = "Died " .. table.getn(nova) .. " times on this quest, next quest"
+	WBOT.qLutaAntes, WBOT.qAtual, WBOT.qNoPonto, WBOT.qProg, WBOT.qBossProg = nil, nil, nil, nil, nil
+	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST %d set aside for %d s: died %d times (target %s)", q,
+		WBOT_Q_MORTES_DEPOIS, table.getn(nova), tostring(tnome))) end
+	pcall(uiClientMsg, "WBOT: quest " .. q .. " set aside (died " .. table.getn(nova) .. " times).", true)
 end
 
 function WBOT_QAceitaJa(id)
@@ -7330,12 +8548,18 @@ function WBOT_Quest(agora)
 	-- v2.19: quest de item no chao fica sempre de lado, mesmo marcada (aviso uma vez por quest)
 	WBOT.qColetaAvisada = WBOT.qColetaAvisada or {}
 	for id, v in pairs(WBOT.qSel) do
-		if v and WBOT_QEhColeta(id) then
+		local bloq, naoFaz = nil, nil
+		if v then bloq, naoFaz = WBOT_QObjBloqueado(id) end   -- v2.134: QUEST OBJECTIVES (antes v2.19: so item no chao)
+		if bloq then
 			WBOT.qPular[id] = agora + 3600
 			if not WBOT.qColetaAvisada[id] then
 				WBOT.qColetaAvisada[id] = true
-				WBOT_Log(string.format("QUEST %d skipped: ground-object quest (not supported)", id))
+				WBOT_Log(string.format("QUEST %d skipped: %s (%s)", id, bloq,
+					naoFaz and "not supported yet" or "unchecked in QUEST OBJECTIVES"))
 			end
+		elseif v and WBOT.qColetaAvisada[id] then
+			WBOT.qColetaAvisada[id] = nil
+			WBOT.qPular[id] = 0
 		end
 	end
 	-- v2.79: quest marcada que acontece numa zona ignorada (WBOT_Q_ZONAS_IGNORAR) fica de lado
@@ -7690,7 +8914,9 @@ function WBOT_Quest(agora)
 		-- v1.100: o ponto do link pode ser inalcancavel (dentro de templo/parede): sem chegar mais perto por
 		-- WBOT_Q_SEM_CHEGAR s e ja a ate 2x o raio = chegou; caca a partir de onde parou
 		local m = WBOT.qMelhor
-		if m == nil or m.chave ~= chave then
+		-- v2.140 (log do AKG11: depois de morrer e reviver longe, a melhor distancia era a de antes da morte; nunca
+		-- "melhorava" e o bot dava por chegado no meio do caminho): ficou bem mais longe = recomeca a conta
+		if m == nil or m.chave ~= chave or dq > m.d + 30 then
 			m = {chave = chave, d = dq, t = agora}
 			WBOT.qMelhor = m
 		elseif dq < m.d - 2 then
@@ -8216,6 +9442,97 @@ function WBOT_QEhColeta(id)
 	return id ~= nil and WBOT_QCOLETA ~= nil and WBOT_QCOLETA[id] ~= nil
 end
 
+-- ===== v2.134 (pedido do usuario): secao "QUEST OBJECTIVES" do painel Quest = que tipos de objetivo o bot pode ir fazer.
+-- faz = o bot faz; teste = em testes (deixa marcar, avisa); nao = o bot ainda nao faz (nao deixa marcar).
+-- Quest com algum objetivo de tipo desmarcado (ou que o bot nao faz) fica fora da rota e do "Take next quests" e,
+-- marcada no painel, fica de lado.
+WBOT_QOBJ = {
+	{k = "kill",    cb = "cbQoKill",    chave = "WBotQoKill",    nome = "Kill monsters"},
+	{k = "drop",    cb = "cbQoDrop",    chave = "WBotQoDrop",    nome = "Items from monsters"},
+	{k = "fala",    cb = "cbQoFala",    chave = "WBotQoFala",    nome = "Items from NPC talk"},
+	{k = "usar",    cb = "cbQoUsar",    chave = "WBotQoUsar",    nome = "Use item at a place"},
+	{k = "duelo",   cb = "cbQoDuelo",   chave = "WBotQoDuelo",   nome = "Duel / challenge"},
+	{k = "chao",    cb = "cbQoChao",    chave = "WBotQoChao",    nome = "Pick up ground objects", teste = true},
+	{k = "escolta", cb = "cbQoEscolta", chave = "WBotQoEscolta", nome = "Escort / protect", nao = true},
+	{k = "captura", cb = "cbQoCaptura", chave = "WBotQoCaptura", nome = "Capture / special hunt", nao = true},
+	{k = "sneak",   cb = "cbQoSneak",   chave = "WBotQoSneak",   nome = "Sneak", nao = true},
+}
+
+function WBOT_QObjDef(k)
+	for _, o in ipairs(WBOT_QOBJ) do
+		if o.k == k or o.cb == k then return o end
+	end
+	return nil
+end
+
+function WBOT_QObjLigado(k)
+	local o = WBOT_QObjDef(k)
+	if o == nil then return true end
+	if o.nao then return false end
+	local v = WBOT_GetCfg(o.chave)
+	if o.teste then return v == "1" end
+	return v ~= "0"
+end
+
+-- tipos de objetivo da quest (lista de chaves de WBOT_QOBJ; "semdados" = duelo sem os dados do NPC)
+function WBOT_QObjTipos(id)
+	local t, viu = {}, {}
+	local function por(k) if not viu[k] then viu[k] = true; table.insert(t, k) end end
+	if id == nil then return t end
+	local rel = WBOT_QRELAC and WBOT_QRELAC[id]
+	if rel == 2 then por("escolta") elseif rel == 3 then por("captura") elseif rel == 5 then por("sneak") end
+	if (WBOT_QDUELO and WBOT_QDUELO[id]) then por("duelo") elseif rel == 4 then por("semdados") end
+	if WBOT_QCOLETA and WBOT_QCOLETA[id] then por("chao") end
+	if WBOT_QFALAR and WBOT_QFALAR[id] then por("fala") end
+	for _, lst in pairs(WBOT_CAVE_FALAR or {}) do
+		for _, e in ipairs(lst) do if e[1] == id then por("fala") end end
+	end
+	if WBOT_QUSAR and WBOT_QUSAR[id] then por("usar") end
+	local mobs = WBOT_QMOBS and WBOT_QMOBS[id]
+	local dq = WBOT_QDADOS and WBOT_QDADOS[id]
+	if (mobs and table.getn(mobs) > 0) or (dq and dq.m) then por("kill") end
+	if dq and dq.i then
+		for _, it in ipairs(dq.i) do
+			if it[9] == 1 then por("chao") elseif not viu["fala"] then por("drop") end
+		end
+	end
+	return t
+end
+
+-- nome do primeiro tipo desmarcado (ou que o bot nao faz) da quest, e se e "nao faz"; nil = pode
+function WBOT_QObjBloqueado(id)
+	for _, k in ipairs(WBOT_QObjTipos(id)) do
+		if k == "semdados" then return "Duel (no NPC data)", true end
+		if not WBOT_QObjLigado(k) then
+			local o = WBOT_QObjDef(k)
+			return o.nome, o.nao
+		end
+	end
+	return nil
+end
+
+function WBOT_QObjCarregar()
+	for _, o in ipairs(WBOT_QOBJ) do
+		local cb = WBOT_QFilho(o.cb)
+		if cb then cb:SetChecked(WBOT_QObjLigado(o.k)) end
+	end
+end
+
+function WBOT_QObjClique(cb, k)
+	local o = WBOT_QObjDef(k)
+	if o == nil or cb == nil then return end
+	if o.nao then
+		cb:SetChecked(false)
+		uiClientMsg("WBOT: " .. o.nome .. " quests are not supported yet.", false)
+		return
+	end
+	local v = (cb:getChecked() == true) and "1" or "0"
+	WBOT_SetCfg(o.chave, v)
+	if o.teste and v == "1" then
+		uiClientMsg("WBOT: " .. o.nome .. " is in testing, it may fail.", false)
+	end
+end
+
 -- ===== v2.79 (pedido do usuario, print do M da Golden Peak Mountain): zonas cujas quests o bot ignora. Quest com quem
 -- da, quem recebe, alvo ou entrega dentro de uma delas: a rota e o "Take next quests" nao pegam e, marcada, fica de lado.
 -- Ids do map_zone (WBOT_ZONAS): 11 = Golden Peak Mountain (mapa principal, -108..140 x 902..1434).
@@ -8310,7 +9627,7 @@ end
 function WBOT_QProxTipoOk(id, texto, noNpc)
 	if WBOT_QZonaIgnorada(id) then return false end   -- v2.79
 	if WBOT_QNivelOk(id) == false then return false end   -- v1.158
-	if WBOT_QEhColeta(id) then return false end   -- v2.19: quest de item no chao (a coleta nao funciona no oficial)
+	if WBOT_QObjBloqueado(id) then return false end   -- v2.134: tipo de objetivo desmarcado (antes v2.19: item no chao sempre fora)
 	-- v2.125 (print do usuario: pegou o Mysterious Altar (scenario) com Scenario desmarcado): a cadeia so passa por cima
 	-- do tipo comum/elite; scenario e myth desmarcados nunca entram
 	if noNpc and WBOT_QCadeia(id) then
@@ -8784,7 +10101,7 @@ end
 -- zona ignorada, item no chao, nivel alto e tipo desmarcado na QUEST ROUTE.
 function WBOT_QMesmoNpcOk(id, tx)
 	if WBOT_QUNICA == nil or WBOT_QUNICA[id] == nil then return false end
-	if WBOT_QZonaIgnorada(id) or WBOT_QEhColeta(id) then return false end
+	if WBOT_QZonaIgnorada(id) or WBOT_QObjBloqueado(id) then return false end
 	if WBOT_QNivelOk(id) == false then return false end
 	if WBOT_QCadeia(id) then return true end   -- v2.89
 	return WBOT_QTipoMarcado(id, tx)
@@ -8823,6 +10140,7 @@ function WBOT_RotaQDialogo(px, texto)
 		px.semAlvo = (px.semAlvo or 0) + 1
 		if px.semAlvo >= 2 then
 			WBOT_RotaQPular(id, "not offered")
+			if px.follow and WBOT_FollowRecusa then WBOT_FollowRecusa(id) end   -- v2.140
 			-- v2.93: com quest pronta por entregar (pode ser o pre-requisito) tenta de novo logo
 			if px.sync and WBOT.syncPular then
 				for _, v in ipairs(WBOT_QLista()) do
@@ -12101,6 +13419,7 @@ end
 -- Espera ate WBOT_QFIM_ESPERA s por membro e quest; enquanto isso caca ali (ajuda nos mobs). O membro que falta faz o
 -- objetivo dele sozinho (WBOT_QFimMinha).
 WBOT_QFIM_ESPERA = 300
+WBOT_QESPERA_ESQUECE = 1800   -- v2.133: espera vencida so recomeca depois de 30 min sem conferir
 WBOT_QFEITA_VALE = 900   -- v2.93: s em que a quest que entreguei ainda e conferida nos outros
 
 -- lider: membro com uma quest que eu ja completei e ele nao -> nome, quest
@@ -12124,9 +13443,15 @@ function WBOT_QFimFalta(agora, membros)
 					if M.tem[q] and (feitas[q] or not M.pronta[q]) then
 						local k = m.nome .. ":" .. q
 						local e = WBOT.qFimEsp[k]
-						if e == nil or agora - e.ult > 10 then e = {desde = agora}; WBOT.qFimEsp[k] = e end
+						-- v2.133 (log do AKG11: 1h10 esperando o AKG14 terminar a 112): antes um intervalo de 10 s sem
+						-- conferir (luta, entrega) recomecava a conta dos 300 s; agora so esquece depois de 30 min
+						if e == nil or agora - e.ult > WBOT_QESPERA_ESQUECE then e = {desde = agora}; WBOT.qFimEsp[k] = e end
 						e.ult = agora
 						if agora - e.desde < WBOT_QFIM_ESPERA then return m.nome, q end
+						if not e.avisou then
+							e.avisou = true
+							WBOT_Log("QUEST team: gave up waiting " .. m.nome .. " to finish quest " .. q .. " (" .. WBOT_QFIM_ESPERA .. " s)")
+						end
 					end
 				end
 			end
@@ -12183,9 +13508,13 @@ function WBOT_QTemFalta(agora, membros)
 					if not M.tem[q] and not M.nao[q] then
 						local k = m.nome .. ":" .. q
 						local e = WBOT.qTemEsp[k]
-						if e == nil or agora - e.ult > 10 then e = {desde = agora}; WBOT.qTemEsp[k] = e end
+						if e == nil or agora - e.ult > WBOT_QESPERA_ESQUECE then e = {desde = agora}; WBOT.qTemEsp[k] = e end
 						e.ult = agora
 						if agora - e.desde < WBOT_QTEM_ESPERA then return m.nome, q end
+						if not e.avisou then
+							e.avisou = true
+							WBOT_Log("QUEST team: gave up waiting " .. m.nome .. " to take quest " .. q .. " (" .. WBOT_QTEM_ESPERA .. " s)")
+						end
 					end
 				end
 			end
@@ -13230,9 +14559,11 @@ function WBOT_FollowGravar(agora)
 		-- v2.32: campo 12 = apanhando agora (HP caindo; o time na cave para e ajuda mesmo sem saber o alvo)
 		-- v2.96: campo 13 = sentado (1 sim, 0 nao, 9 = nao sei: WBOT.bat fechado)
 		-- v2.107: campo 14 = encantando (a guarda do time vem para perto)
-		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+		-- v2.135: campos 15-16 = ida da bolsa (seq, fase 1 vender / 2 armazem / 3 correio) para quem me segue
+		local ba = WBOT.bolsaAnuncio or {0, 0}
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
 			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, apanhando and 1 or 0, sit,
-			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0))   -- v1.172: campo 9 = montado
+			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0, ba[1], ba[2]))   -- v1.172: campo 9 = montado
 		f:close()
 	end
 end
@@ -13268,7 +14599,10 @@ function WBOT_FollowLerLuta(agora, nome)
 	local sentado
 	if st == "1" then sentado = true elseif st == "0" then sentado = false end
 	local _, _, en = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.107
-	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1"
+	local _, _, bq, bf = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+) (%d+)")   -- v2.135
+	local bolsa
+	if bq then bolsa = {tonumber(bq), tonumber(bf)} end
+	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1", bolsa
 end
 
 -- v1.163: estou numa cave/instancia (ali a posicao do time no mapa nao vale)
@@ -13956,6 +15290,14 @@ end
 function WBOT_FollowNpcV(agora, F, c, x, y)
 	local V = F.npcV
 	local r = V.r
+	-- v2.137: repeticao comecada antes/durante a minha ida da bolsa, ou com link de loja/quest = larga
+	local ruim = WBOT.bolsaFimT ~= nil and V.ini <= WBOT.bolsaFimT
+	for _, l in ipairs(r.links or {}) do if WBOT_LinkNaoSegue(l, true) then ruim = true end end
+	if ruim then
+		F.npcV = nil
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW repeat dropped (bag trip / shop link) at " .. tostring(r.nome)) end
+		return false
+	end
 	if V.pos0 == nil then V.pos0 = {c, x, y} end
 	-- pulei (outro mapa ou longe de onde estava): pronto
 	if V.clicou and (c ~= V.pos0[1] or math.abs(x - V.pos0[2]) + math.abs(y - V.pos0[3]) > WBOT_FOLLOW_PULO) then
@@ -14253,6 +15595,44 @@ function WBOT_FollowScClique(self, n)
 end
 
 -- true = o tick para aqui (seguindo / esperando); false = a caca normal ataca (WBOT.ini = minha posicao)
+-- v2.142: colega do time apanhando perto de mim (campo de visao): {nome, inimigo (id ou nil), d} do mais perto
+WBOT_FOLLOW_DEFESA = 35        -- distancia (campo de visao) para defender um colega
+WBOT_FOLLOW_DEFESA_HP = 4      -- s depois do HP de um colega sem WBOT cair = ainda apanhando
+function WBOT_FollowDefesa(agora, c, x, y)
+	if uiTeamGetMemberInfo == nil or c == nil or x == nil then return nil end
+	WBOT.timeHpVisto = WBOT.timeHpVisto or {}
+	local me = WBOT_CfgNome()
+	local melhor
+	for i = 1, 4 do
+		local ok, _, _, _, _, online, _, nome, _, _, hp = pcall(uiTeamGetMemberInfo, i)
+		nome = (ok and nome ~= nil) and tostring(nome) or ""
+		if nome ~= "" and nome ~= me and online then
+			local luta, pos, _, _, _, ap = WBOT_FollowLerLuta(agora, nome)
+			local mc, mx, my, atacado, inimigo
+			hp = tonumber(hp)
+			local v = WBOT.timeHpVisto[nome] or {}
+			if hp and v.hp and hp < v.hp then v.caiu = agora end
+			v.hp = hp
+			WBOT.timeHpVisto[nome] = v
+			if pos then
+				mc, mx, my = pos[1], pos[2], pos[3]
+				atacado = ap == true
+				inimigo = WBOT_AlvoDeOutro(luta)
+			else
+				atacado = agora - (v.caiu or -999) < WBOT_FOLLOW_DEFESA_HP
+				if atacado then mc, mx, my = WBOT_FayPosMembro(agora, {nome = nome}) end
+			end
+			if atacado and mc == c and mx then
+				local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
+				if d <= WBOT_FOLLOW_DEFESA and (melhor == nil or d < melhor.d) then
+					melhor = {nome = nome, inimigo = inimigo, d = d}
+				end
+			end
+		end
+	end
+	return melhor
+end
+
 function WBOT_Follow(agora)
 	if not WBOT_FollowLigado() then return false end
 	local n = WBOT_FollowAlvoN()
@@ -14273,7 +15653,7 @@ function WBOT_Follow(agora)
 	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
 	F.hp = m.hp
 	WBOT.followDist, WBOT.followDistT = nil, nil   -- v2.105: distancia ao seguido (a Fay nao segura o Follow longe dele)
-	local inimigo, posArq, teleArq, montArq, _, apanhaArq, sitArq = WBOT_FollowLerLuta(agora, m.nome)
+	local inimigo, posArq, teleArq, montArq, _, apanhaArq, sitArq, _, bolsaArq = WBOT_FollowLerLuta(agora, m.nome)
 	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
 	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
 	local emLuta = (inimigo ~= nil and inimigo ~= 0) or agora - (F.hpCaiu or -999) < WBOT_FOLLOW_LUTA
@@ -14288,6 +15668,7 @@ function WBOT_Follow(agora)
 	local dist = 99999
 	if c and m.c and c == m.c then dist = math.sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y)) end
 	WBOT.followDist, WBOT.followDistT = dist, agora
+	pcall(WBOT_FollowBolsa, agora, F, m, dist, bolsaArq)   -- v2.135
 	-- v1.167: ele estava do meu lado e "pulou" (outro mapa ou mais de WBOT_FOLLOW_PULO de uma vez) = pegou um
 	-- teleporte: uso a mesma linha (estacao perto de onde ele estava -> estacao perto de onde ele apareceu). Sem linha
 	-- conhecida (ou eu nao estava perto) = planeja de novo na hora (o plano escolhe teleporte ou andar).
@@ -14366,6 +15747,34 @@ function WBOT_Follow(agora)
 		WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = false, false, false
 		return false
 	end
+	-- v2.142 (pedido do usuario: "nao atacar se o seguido nao atacar, mas qualquer membro do time tem que defender
+	-- quem esta sendo atacado perto, no campo de visao"): colega do time (o seguido ou outro) apanhando a ate
+	-- WBOT_FOLLOW_DEFESA de mim = luto ali: com o WBOT dele, o alvo dele; sem, a caca da TAB perto
+	local okDf, def = pcall(WBOT_FollowDefesa, agora, c, x, y)
+	if okDf and def then
+		WBOT.followSoAlvo = nil
+		if WBOT.qProx and WBOT.qProx.follow then   -- como a v2.140: colega em luta = largo a ida ao NPC e ajudo
+			local q = WBOT.qProx.alvo
+			F.q = F.q or {tent = {}}
+			if q then F.q.tent[q] = agora + WBOT_FOLLOW_Q_LUTA end
+			WBOT.qProx = nil
+			WBOT_IrFim()
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. def.nome .. " in battle: dropping the trip to take quest " .. tostring(q) .. ", going to help") end
+		end
+		WBOT.followMontadoAte = nil
+		if def.inimigo and def.inimigo ~= 0 and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, def.inimigo, 1.5,
+				"defend " .. def.nome) then
+			WBOT_FollowSt("Follow: defending " .. def.nome)
+		else
+			WBOT_FollowSt("Follow: defending " .. def.nome .. " (nearest enemy)")
+		end
+		if WBOT_Log and agora >= (F.defLog or 0) then
+			F.defLog = agora + 10
+			pcall(WBOT_Log, string.format("FOLLOW defending %s (under attack %d away, enemy %s)", def.nome, math.floor(def.d),
+				tostring(def.inimigo)))
+		end
+		return cacaAqui()
+	end
 	-- v1.168: montaria: fora de batalha (ou longe dele) nunca desce; o WBOT_Desmontar respeita WBOT.followMontadoAte
 	local pertoDele = dist <= WBOT_FOLLOW_LONGE
 	if not (pertoDele and (emLuta or agora < (WBOT.hpCaiuAte or 0))) then
@@ -14401,6 +15810,16 @@ function WBOT_Follow(agora)
 	if not okD and WBOT_Log then pcall(WBOT_Log, "FOLLOW duel error: " .. tostring(rD)) end
 	if okD and rD == true then return true end
 	if okD and rD == false then return cacaAqui() end
+	-- v2.140 (log do AKG11: os 4 seguidores iam ao Fellow Liao Yi pegar quest enquanto o lider lutava sozinho com o
+	-- boss e morria): ele em luta = largo a ida ao NPC (tento de novo depois) e vou ajudar
+	if emLuta and WBOT.qProx and WBOT.qProx.follow then
+		local q = WBOT.qProx.alvo
+		F.q = F.q or {tent = {}}
+		if q then F.q.tent[q] = agora + WBOT_FOLLOW_Q_LUTA end
+		WBOT.qProx = nil
+		WBOT_IrFim()
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " in battle: dropping the trip to take quest " .. tostring(q) .. ", going to help") end
+	end
 	-- v2.94: "Take leader's quests, deliver when he delivers"
 	if not emLuta or (WBOT.qProx and WBOT.qProx.follow) or (F.q and F.q.ent) then
 		local okQ, rQ = pcall(WBOT_FollowQuest, agora, F, m, c, x, y, dist)
@@ -14474,6 +15893,17 @@ end
 -- no Accept). Nao entrega antes dele. Cada quest e tentada de novo so depois de WBOT_FOLLOW_Q_DENOVO s.
 WBOT_FOLLOW_Q_PERTO = 60
 WBOT_FOLLOW_Q_DENOVO = 300
+WBOT_FOLLOW_Q_RECUSA = 1800   -- v2.140: quest que o NPC nao ofereceu
+WBOT_FOLLOW_Q_LUTA = 30       -- v2.140: ida ao NPC largada porque ele entrou em luta
+
+-- v2.140 (log do AKG14: "NPC did not offer it" na 183 a cada 5 min, saindo de perto do lider): quest que o NPC nao
+-- ofereceu = WBOT_FOLLOW_Q_RECUSA s sem tentar
+function WBOT_FollowRecusa(q)
+	WBOT.followRecusa = WBOT.followRecusa or {}
+	if (WBOT.followRecusa[q] or 0) > WBOT_Agora() then return end
+	WBOT.followRecusa[q] = WBOT_Agora() + WBOT_FOLLOW_Q_RECUSA
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW quest " .. q .. " not offered by the NPC: not trying again for " .. WBOT_FOLLOW_Q_RECUSA .. " s") end
+end
 WBOT_FOLLOW_Q_ENTREGA_MAX = 60
 WBOT_FOLLOW_Q_RESPOSTA = 4     -- v2.104
 WBOT_FOLLOW_Q_CLIQUE = 90      -- v2.114: s que o clique dele no TryFinish vale como "entregou"
@@ -14509,6 +15939,8 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 			return true
 		end
 		if WBOT.qProx == px then WBOT.qProx = nil end
+		-- v2.140 (log do AKG14: "NPC did not offer it" a cada 5 min na 183): nao oferecida = 30 min sem tentar
+		if px.alvo and (px.falas or 0) >= WBOT_QPROX_FALAS then WBOT_FollowRecusa(px.alvo) end
 	end
 	local LT = WBOT_QTemLer(m.nome)
 	if LT == nil then return false end
@@ -14599,7 +16031,8 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	end
 	for _, q in ipairs(cand) do
 		local fim = uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q)
-		if not WBOT_QAceitaJa(q) and not fim and (FQ.tent[q] or 0) <= agora then
+		local recusa = WBOT.followRecusa and (WBOT.followRecusa[q] or 0) > agora   -- v2.140
+		if not WBOT_QAceitaJa(q) and not fim and not recusa and (FQ.tent[q] or 0) <= agora then
 			local npc = WBOT_QDadorLoc(q)   -- v2.113: tambem reputacao
 			local ac = FQ.ac2[q]
 			if npc == nil and ac and ac[2] and ac[2].cena and ac[2].nome then
@@ -14700,6 +16133,10 @@ function WBOT_FollowCarregar()
 	end
 	local cq = WBOT_Filho("cbFollowQuest")   -- v2.94
 	if cq then cq:SetChecked(WBOT_GetCfg("WBotFollowQuest") == "1") end
+	for _, it in ipairs(WBOT_FOLLOW_BOLSA_CX) do   -- v2.135
+		local cb = WBOT_Filho(it[1])
+		if cb then cb:SetChecked(WBOT_GetCfg(it[2]) == "1") end
+	end
 	local cs2 = WBOT_Filho("cbFollowSit")   -- v2.96
 	if cs2 then cs2:SetChecked(WBOT_FollowSitLigado()) end
 	local cm = WBOT_Filho("cbFollowMonta")   -- v1.172
@@ -14854,6 +16291,53 @@ function WBOT_FollowSit(agora, F, m, dist, sentadoDele)
 	WBOT_FollowSt("Follow: " .. m.nome .. " sat down, sitting")
 	return true
 end
+
+-- ===== v2.135 (pedido do usuario): Follow, "Sell / Warehouse / Mail items with followed". So com o Follow ligado:
+-- o seguido comeca uma ida da bolsa (botao Go ou bolsa cheia) e grava seq + fase nos campos 15-16 do arquivo dele;
+-- quem segue, perto dele e sem outra ida em andamento, faz a mesma ida com os PROPRIOS itens (Auto sell / grade
+-- Warehouse / grade Mail dele), pelo mesmo caminho do botao Go.
+WBOT_FOLLOW_BOLSA_CX = {
+	{"cbFollowVende", "WBotFollowVende", "vender"},
+	{"cbFollowBanco", "WBotFollowBanco", "banco"},
+	{"cbFollowCorreio", "WBotFollowCorreio", "correio"},
+}
+WBOT_FOLLOW_BOLSA_PERTO = 60   -- so vai junto se estiver a ate isto do seguido
+
+function WBOT_FollowBolsaLigado(fase)
+	for _, it in ipairs(WBOT_FOLLOW_BOLSA_CX) do
+		if it[3] == fase then return WBOT_GetCfg(it[2]) == "1" end
+	end
+	return false
+end
+
+function WBOT_FollowBolsaClique(self, n)
+	local it = WBOT_FOLLOW_BOLSA_CX[n]
+	if it == nil then return end
+	WBOT_SetCfg(it[2], (self:getChecked() == true) and "1" or "0")
+	WBOT_FollowCarregar()
+end
+
+function WBOT_FollowBolsa(agora, F, m, dist, bolsa)
+	if bolsa == nil then return end
+	if F.bolsaSeqVisto == nil then F.bolsaSeqVisto = bolsa[1]; return end   -- 1a leitura: so guarda
+	if F.bolsaSeqVisto == bolsa[1] then return end
+	F.bolsaSeqVisto = bolsa[1]
+	local fase = WBOT_BOLSA_DE_COD and WBOT_BOLSA_DE_COD[bolsa[2] or 0]
+	if fase == nil or bolsa[1] <= 0 then return end
+	if not WBOT_FollowBolsaLigado(fase) then return end
+	local nomeF = (WBOT_BOLSA_NOMES and WBOT_BOLSA_NOMES[fase]) or fase
+	if WBOT.bolsa ~= nil then
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW bag: " .. m.nome .. " went " .. nomeF .. ", I am already busy with the bag") end
+		return
+	end
+	if dist > WBOT_FOLLOW_BOLSA_PERTO then
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW bag: %s went %s, but I am too far (%d)", m.nome, nomeF, math.floor(dist))) end
+		return
+	end
+	WBOT.bolsaPedido = nil   -- v2.138: o seguido atendeu (ou foi sozinho)
+	local foi = WBOT_BolsaIrAgora(fase, {quiet = true})
+	if WBOT_Log then pcall(WBOT_Log, "FOLLOW bag: " .. m.nome .. " went " .. nomeF .. (foi and ": going too" or ": nothing of mine for it, just following")) end
+end
 end -- ===== fim 41_follow.lua =====
 do -- ===== modulo 42_viagem.lua =====
 -- WBOT modulo 42_viagem: Viagem: teleportes, links de NPC, rotas aprendidas e fixas.
@@ -14903,7 +16387,22 @@ function WBOT_LinkViagem(l)
 end
 
 -- (quem e seguido) guarda o link clicado
+-- v2.137: links que quem segue nunca repete (loja, armazem, correio, leilao, quest): sao de cada um; e nada do que o
+-- bot clica numa ida da bolsa (vender/guardar/correio) entra no arquivo
+WBOT_LINK_NUNCA = {"npc_shop", "shop:", "bank:", "mail:", "auction", "stall", "business"}
+-- (os de quest, task:, vao para o arquivo: o "Take leader's quests" do Follow le os cliques TryAccept/TryFinish dele;
+-- so nao sao repetidos pelo WBOT_LinkSeguir)
+function WBOT_LinkNaoSegue(l, repetir)
+	local ll = string.lower(tostring(l or ""))
+	if repetir and string.find(ll, "task:", 1, true) then return true end
+	for _, p in ipairs(WBOT_LINK_NUNCA) do
+		if string.find(ll, p, 1, true) then return true end
+	end
+	return false
+end
+
 function WBOT_LinkGuardar(l)
+	if WBOT.bolsa ~= nil or WBOT_LinkNaoSegue(l) then return end   -- v2.137
 	if l == "" or io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
 	local nome = uiGetMyInfo and uiGetMyInfo("Role")
 	if nome == nil or nome == "" then return end
@@ -15071,7 +16570,8 @@ end
 -- Snake Cave", e como chave de idioma "$L:...$" no texto do dialogo)
 function WBOT_LinkSemNome(l)
 	local _, _, cmd, par = string.find(l, "^([%w_]+):[^?]*%?(.*)$")
-	if cmd then return cmd .. "?" .. par end
+	-- v2.137: so nos links de cave (o meio e o nome traduzido); "npc_shop:sale" e "npc_shop:buy" sao links diferentes
+	if cmd and string.find(string.lower(cmd), "ectype", 1, true) then return cmd .. "?" .. par end
 	return l
 end
 
@@ -15122,6 +16622,12 @@ function WBOT_LinkSeguir(agora, F, m, c, x, y, dist)
 	if F.linkSeq == nil then F.linkSeq = r.seq; return end   -- 1a leitura: pode ser de antes
 	if r.seq == F.linkSeq then return end
 	F.linkSeq = r.seq
+	-- v2.137: na minha ida da bolsa (ou logo depois) nao repito links do seguido
+	if WBOT.bolsa ~= nil or agora < (WBOT.bolsaFimT or 0) + 15 then return end
+	local lks = {}
+	for _, l in ipairs(r.links) do if not WBOT_LinkNaoSegue(l, true) then table.insert(lks, l) end end
+	if table.getn(lks) == 0 then return end
+	r.links = lks
 	-- so o que nao e "traffic:Station" (esse vai pelo F.tele) e com algum link
 	local ultimo = r.links[table.getn(r.links)]
 	if ultimo == nil or string.find(ultimo, "traffic:Station", 1, true) then return end
@@ -15138,7 +16644,7 @@ end
 function WBOT_LinkComecar(agora, F, motivo)
 	local p = F.linkPend
 	F.linkPend = nil
-	if p == nil then return end
+	if p == nil or WBOT.bolsa ~= nil then return end   -- v2.137
 	F.npcV = {r = p.r, i = 1, ini = agora, cliques = 0}
 	F.tele, F.plano, F.ap, F.preso, F.dest = nil, nil, nil, nil, nil
 	WBOT_IrFim()
@@ -15330,6 +16836,7 @@ WBOT_PAGINAS = {
 	{"banco", "wbBanco", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Warehouse
 	{"mail", "wbMail", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.118: Loot > Mail
 	{"leilao", "wbLeilao", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar(); WBOT_LeilaoDesenhar() end},   -- v2.120: Loot > Auction
+	{"pocoes", "wbPot", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar(); WBOT_PotCarregar() end},   -- v2.142: Loot > Potions
 	{"fay", "wbFay", "btAbaFay", "Fay", function() WBOT_FayCarregar() end},
 	{"caves", "wbCaves", "btAbaCaves", "Caves", function() WBOT_CRDesenhar() end},
 	{"trava", "wbTrava", "btAbaTrava", "Target", function() WBOT_TravaDesenha() end},
@@ -15398,6 +16905,8 @@ WBOT_CAMPOS = {
 	{"ebRaio", "WBotRaio", "40"},
 	{"ebMonta", "WBotMonta", ""},
 	{"ebTravaRange", "WBotTravaRange", "15"},   -- v1.103
+	{"ebEncPct", "WBotEncPct", "100"},           -- v2.139
+	{"ebPotQtd", "WBotPotQtd", "50"}, {"ebPetPct", "WBotPetPct", "95"},   -- v2.142: aba Loot > Potions
 	{"ebFollowWait", "WBotFollowWait", "2"},    -- v1.162
 	{"ebFollowCharm", "WBotFollowCharm", ""}, {"ebFollowToken", "WBotFollowToken", ""},   -- v2.33
 	-- painel Fay
@@ -15529,7 +17038,7 @@ end
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
 	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc",
-	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbCyc",
+	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbCyc",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",
@@ -16314,6 +17823,12 @@ function WBOT_Tick()
 		WBOT_Estado("Enhancing talisman (bot paused)")
 		return
 	end
+	-- v2.141: arma fora do corpo (qualquer motivo) = equipa antes de lutar; sem apanhar, nao puxa mob
+	local okA, semArma = pcall(WBOT_ArmaGuarda, agora)
+	if okA and semArma then
+		pcall(uiUserSetTarget, 0)
+		return
+	end
 	-- v1.186: a arma/assistente que o bot tirou para encantar volta ANTES de lutar (nao ataca sem arma)
 	if WBOT.enc and WBOT_EncFaltaArma and WBOT_EncFaltaArma() then
 		if agora >= (WBOT.enc.proxReeq or 0) then
@@ -16325,8 +17840,11 @@ function WBOT_Tick()
 	end
 	-- v1.81: encantar pedido (energia cheia / depois de morrer / depois de quest): fica parado para o encantamento sair;
 	-- apanhando ou morto, segue normal
+	-- v2.139: depois de parado (E.pronto) a tarefa segura o bot ate a arma voltar (antes soltava ao tirar a arma, o bot
+	-- andava e o Enhance devolvia a arma sem encantar); quest ocupada so adia o comeco
+	local encPronto = WBOT.enc and WBOT.enc.forcar and WBOT.enc.pronto
 	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true
-		and not WBOT_QuestOcupado(agora) then   -- v2.128: pegando/entregando quest, o encantar espera
+		and (encPronto or (not WBOT_QuestOcupado(agora) and not WBOT_EncLutando(agora))) then   -- v2.128 / v2.138: termina a luta antes
 		WBOT_IrFim()
 		-- v2.91: um pedido de parar onde estou (o caminho pedido antes continuava e o encantamento nao saia)
 		if WBOT.enc.parouIni ~= WBOT.enc.forcarIni then
@@ -16334,7 +17852,7 @@ function WBOT_Tick()
 			local c0, x0, y0 = WBOT_Posicao()
 			if x0 then pcall(WBOT_Andar, "enc:parar", c0, x0, y0) end
 		end
-		WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")")
+		if not encPronto then WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")") end
 		return
 	end
 
@@ -16343,6 +17861,10 @@ function WBOT_Tick()
 		-- volta ao objetivo da quest
 		local reviver
 		if WBOT.modoQuest then reviver = WBOT_QReviverLigado() else reviver = WBOT_RevLigado() end
+		if not WBOT.qMorto and not WBOT.morreuVisto then   -- v2.140: conta a morte na quest atual
+			WBOT.morreuVisto = true
+			pcall(WBOT_QMorreu, agora)
+		end
 		if reviver then
 			if not WBOT.qMorto and not WBOT.modoQuest then WBOT.iniCaca = WBOT.ini end   -- ponto do Start
 			WBOT.qMorto = true
@@ -16361,11 +17883,13 @@ function WBOT_Tick()
 		WBOT_Desligar("Dead - stopped")
 		return
 	end
+	WBOT.morreuVisto = nil
 	if WBOT.qMorto then             -- acabou de reviver
 		WBOT.qMorto = false
 		WBOT.qReviveu = agora + 2
 		if WBOT_GetCfg("WBotEncMorte") == "1" and WBOT_EncForcar then WBOT_EncForcar("after dying") end   -- v1.81
 		WBOT.qAtual, WBOT.qNoPonto, WBOT.qIndo, WBOT.qPos = nil, nil, nil, nil
+		WBOT.qMelhor, WBOT.qPontoReal = nil, nil   -- v2.140
 		WBOT.qEntregando, WBOT.qConcluir = nil, nil
 		WBOT.alvoId, WBOT.voltando = nil, false
 		WBOT_Fila(function() uiUserSetTarget(0) end)
@@ -16397,7 +17921,11 @@ function WBOT_Tick()
 		pcall(WBOT_ConhecidosScan)
 	end
 	WBOT_Pocoes(agora)
-	if WBOT_Fay(agora) then return end
+	-- v2.136 (log do AKG13: saiu para vender, o time entrou em luta e ele voltou para ajudar e morreu): com uma ida da
+	-- bolsa em andamento (vender / armazem / correio / leilao) o personagem termina o que foi fazer: nada de Fay do
+	-- time, Defend, Gather, guarda do encantamento, Follow nem modo Quest. Apanhando, luta ali mesmo e segue.
+	local bolsaOcup = WBOT.bolsa ~= nil
+	if not bolsaOcup and WBOT_Fay(agora) then return end
 	if WBOT.soFay then              -- "Start Fay only": sem caca, sem voltar ao ponto, sem loot
 		WBOT_Estado("Fay only: watching team")
 		return
@@ -16408,26 +17936,43 @@ function WBOT_Tick()
 		WBOT.atacadoAte = agora + WBOT_Q_ATACADO
 		WBOT.hpCaiuAte = agora + WBOT_Q_ATACADO   -- v1.147: so HP caindo (o atacadoAte tambem e ligado pelo Defend/Assist)
 		WBOT.ultLuta = agora                -- v1.84: apanhou = em batalha
+		WBOT.hpCaiuT = agora                -- v2.139: quando apanhou por ultimo
 	end
 	WBOT.hpAntes = hpAgora
-	pcall(WBOT_Defender, agora)   -- v1.107: Defend team
-	do   -- v1.121: "Gather team here"
+	if not bolsaOcup then pcall(WBOT_Defender, agora) end   -- v1.107: Defend team
+	if not bolsaOcup then   -- v1.121: "Gather team here"
 		local ok, r = pcall(WBOT_Reunir, agora)
 		if ok and r then return end
 	end
 	if WBOT_ResetEspera(agora) then return end   -- v2.49: Reset cave
 	local guarda = false                   -- v2.107: membro do time encantando = vou proteger (fora de cave)
-	do
+	if not bolsaOcup then
 		local ok, r = pcall(WBOT_Guarda, agora)
 		if not ok and WBOT_Log then pcall(WBOT_Log, "GUARD error: " .. tostring(r)) end
 		if ok and r == true then return end
 		guarda = ok and r == "cacar"
 	end
 	if WBOT.mailJob and agora >= (WBOT.hpCaiuAte or 0) then return end   -- v2.113: indo ao Post Officer (caixa do WBOT)
+	pcall(WBOT_PetTick, agora)             -- v2.142: racao do pet (felicidade abaixo da %)
+	if not guarda and WBOT.bolsa == nil then   -- v2.142: pocao dos atalhos acabou = troca o atalho / vai comprar
+		local ok, r = pcall(WBOT_PotTick, agora)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "POT error: " .. tostring(r)) end
+	end
 	if not guarda then                     -- v2.110: bolsa cheia = vende / guarda / manda por correio
 		local ok, r = pcall(WBOT_Bolsa, agora)
 		if not ok and WBOT_Log then pcall(WBOT_Log, "BAG error: " .. tostring(r)) end
 		if ok and r then return end
+	end
+	if WBOT.bolsa ~= nil then   -- v2.136: indo vender/guardar/mandar e apanhando: luta onde esta, sem voltar ao time
+		local c, x, y = WBOT_Posicao()
+		if c then WBOT.ini = {c, x, y} end
+		WBOT.voltando = false
+		WBOT.followAte, WBOT.followSoAlvo, WBOT.followMontadoAte = nil, nil, nil
+		if WBOT_Log and agora >= (WBOT.bolsaLutaLog or 0) then
+			WBOT.bolsaLutaLog = agora + 10
+			pcall(WBOT_Log, "BAG trip: fighting here, then going on (no team help)")
+		end
+		guarda = true   -- pula Follow e modo Quest abaixo
 	end
 	if not guarda and not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
 		local ok, r = pcall(WBOT_Follow, agora)
@@ -16565,6 +18110,22 @@ function WBOT_Tick()
 		end
 	end
 
+	-- v2.139: encantar pedido (energia cheia etc.): termina so a luta em andamento (o alvo ja atacado), nao puxa mob
+	-- novo (TAB); apanhando, luta normal
+	-- (apanhando = HP caiu no ultimo 1,5 s depois da ultima morte; a pancada do mob que acabou de morrer nao conta,
+	-- senao o bot puxava outro mob a cada morte e nunca parava para encantar)
+	local encApanha = WBOT.hpCaiuT and agora - WBOT.hpCaiuT < 1.5 and WBOT.hpCaiuT > (WBOT.ultMorte or -999) + 0.3
+	if WBOT.enc and WBOT.enc.forcar and not encApanha then
+		if vivo and id ~= WBOT.alvoLuta then
+			pcall(uiUserSetTarget, 0)
+			WBOT.alvoId, WBOT.alvoHp = nil, nil
+			vivo = false
+		end
+		if not vivo then
+			WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")")
+			return
+		end
+	end
 	-- v2.129: Follow so com o alvo do seguido: nao puxa mob novo (TAB) e solta alvo que ele nao ataca e que nao bate em
 	-- mim (nem ja em luta comigo)
 	local FS = WBOT.followSoAlvo
@@ -16752,6 +18313,10 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 			self:RegisterScriptEventNotify(ev)
 		end
 	end
+	if not self.WBotEventosPot then       -- v2.142: janela de compra (pocoes)
+		self.WBotEventosPot = true
+		self:RegisterScriptEventNotify("event_open_npc_shop")
+	end
 	if not self.WBotEventosLeilao then    -- v2.120: Auctioneer (aba Loot > Auction)
 		self.WBotEventosLeilao = true
 		for _, ev in ipairs({"EVENT_UserViewAuction", "EVENT_UserAuctionRep", "EVENT_AuctionBrowseUpdate", "EVENT_AuctionUpdate"}) do
@@ -16788,6 +18353,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		WBOT.proxSinal = WBOT.relogio + 5
 		pcall(uiSendTestEvent, "WBOTP")
 	end
+	pcall(WBOT_BolsaTimeTick, WBOT.relogio)   -- v2.138: bolsa cheia de quem me segue = o time vai junto
 	pcall(WBOT_FollowGravar, WBOT.relogio)   -- v1.162: meu alvo de luta (arquivo), para quem me segue
 	if WBOT.mailTeste then pcall(WBOT_BolsaTesteTick, WBOT.relogio) end   -- v2.111: -wbotmail (bot ligado ou parado)
 	if WBOT.mailDireto then pcall(WBOT_MailDiretoTick, WBOT.relogio) end   -- v2.112: caixa de correio do WBOT
@@ -24718,6 +26284,207 @@ WBOT_MAPAS = {
 }
 -- ===== fim WBOT_MAPAS =====
 end -- ===== fim dados/WBOT_MAPAS.lua =====
+do -- ===== modulo dados/WBOT_POCOES.lua =====
+-- ===== WBOT_POCOES (gerado por ferramentas/evtool/wbot_pocoes.py; nao editar) =====
+-- WBOT_POT_ITEM_*[id] = {familia, nivel, 1 vida | 2 mana}; WBOT_POT_LOJA_* = {{tipo, nome, cena, x, y, {itens}}}
+-- _O = client oficial, _N = Nimbus 003
+WBOT_POT_ITEM_O = {
+  [200] = {"Healing Potion", 0, 1},
+  [202] = {"Mana Potion", 0, 2},
+  [357] = {"Healing Potion", 5, 1},
+  [358] = {"Mana Potion", 5, 2},
+  [359] = {"Healing Potion", 10, 1},
+  [360] = {"Mana Potion", 10, 2},
+  [361] = {"Healing Potion", 15, 1},
+  [362] = {"Mana Potion", 15, 2},
+  [363] = {"Healing Potion", 20, 1},
+  [364] = {"Mana Potion", 20, 2},
+  [365] = {"Healing Potion", 25, 1},
+  [366] = {"Mana Potion", 25, 2},
+  [367] = {"Healing Potion", 30, 1},
+  [368] = {"Mana Potion", 30, 2},
+  [369] = {"Healing Potion", 35, 1},
+  [370] = {"Mana Potion", 35, 2},
+  [371] = {"Healing Potion", 40, 1},
+  [372] = {"Mana Potion", 40, 2},
+  [373] = {"Healing Potion", 45, 1},
+  [374] = {"Mana Potion", 45, 2},
+  [375] = {"Healing Potion", 50, 1},
+  [376] = {"Mana Potion", 50, 2},
+  [1400] = {"Vulnerary", 1, 1},
+  [1401] = {"Vulnerary", 1, 1},
+  [1402] = {"Vulnerary", 1, 1},
+  [1403] = {"Alchemy Pill", 1, 2},
+  [1404] = {"Alchemy Pill", 1, 2},
+  [1405] = {"Alchemy Pill", 1, 2},
+  [3737] = {"Fighting Healing Potion", 1, 1},
+  [3738] = {"Fighting Mana Potion", 1, 2},
+  [3900] = {"Healing Potion", 55, 1},
+  [3901] = {"Mana Potion", 55, 2},
+  [3902] = {"Healing Potion", 60, 1},
+  [3903] = {"Mana Potion", 60, 2},
+  [3904] = {"Healing Potion", 65, 1},
+  [3905] = {"Mana Potion", 65, 2},
+  [3906] = {"Healing Potion", 70, 1},
+  [3907] = {"Mana Potion", 70, 2},
+  [3908] = {"Healing Potion", 75, 1},
+  [3909] = {"Mana Potion", 75, 2},
+  [3910] = {"Healing Potion", 80, 1},
+  [3911] = {"Mana Potion", 80, 2},
+  [3912] = {"Healing Potion", 85, 1},
+  [3913] = {"Mana Potion", 85, 2},
+}
+WBOT_POT_LOJA_O = {
+  {49, "Doctor of the Camp", 1, 280, -147, {359,360,361,362,363,364}},
+  {102, "Rich Man", 1, 153, -493, {363,364,365,366,367,368}},
+  {128, "Apothecary", 1, 166, 539, {357,358,359,360,361,362,363,364}},
+  {199, "Servant Child", 1, 61, -1617, {200,202}},
+  {288, "Apothecary", 1, 119, -508, {363,364,365,366,367,368}},
+  {288, "Apothecary", 1, 261, -535, {363,364,365,366,367,368}},
+  {319, "Jokul Doctor", 1, -890, -871, {367,368,369,370,371,372}},
+  {326, "Apothecary", 1, -1129, -958, {367,368,369,370,371,372}},
+  {372, "Apothecary", 1, 88, -1633, {357,358,359,360,361,362,363,364}},
+  {394, "Apothecary", 1, -263, -481, {363,364,365,366,367,368}},
+  {408, "Apothecary", 1, 31, -953, {359,360,361,362,363,364}},
+  {411, "Apothecary", 1, -567, -827, {367,368,369,370,371,372}},
+  {1243, "Pharmacopolist", 56, 433, 1865, {3902,3903,3904,3905,3906,3907,3908,3909,3910,3911}},
+  {2065, "Arena Admin", 1, 2703, 2406, {359,360,361,362,363,364,365,366,367,368,369,370}},
+  {2066, "Arena Admin", 1, 2223, 2474, {369,370,371,372,373,374,375,376,3900,3901,3902,3903,3904,3905}},
+  {2073, "Arena Admin", 1, 1398, 2344, {3902,3903,3904,3905,3906,3907,3908,3909,3910,3911}},
+  {2244, "Doctor", 56, -439, 2905, {3902,3903,3904,3905,3906,3907,3908,3909,3910,3911}},
+  {3007, "Nun Moon", 1, 150, 1166, {200,202}},
+  {3102, "Buddhist Novice Qing", 1, 402, 1150, {200,202}},
+  {3305, "Nun Ding Xian", 1, -604, -1703, {200,202}},
+  {3407, "Niu Er", 1, 122, -2058, {200,202}},
+  {4333, "Apothecary", 1, -1218, -1736, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -1116, -1325, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -1029, -1544, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -1025, -1983, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -839, -1696, {369,370,371,372,373,374}},
+  {4439, "Apothecary", 1, 838, -590, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 1375, -435, {371,372,373,374,375,376}},
+  {4646, "Apothecary", 1, 1544, -351, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2157, -574, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2466, -623, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2567, -315, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2588, -550, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2771, -380, {373,374,375,376,3900,3901,3902,3903}},
+  {4652, "Roaming Apothecary", 1, -169, -199, {361,362,363,364,365,366}},
+  {4652, "Roaming Apothecary", 1, -161, -852, {361,362,363,364,365,366}},
+  {4653, "Roaming Apothecary", 1, -344, -298, {365,366,367,368,369,370}},
+  {4654, "Roaming Apothecary", 1, -1228, -1876, {369,370,371,372,373,374,375,376}},
+  {4966, "Apothecary", 17, 1437, 1384, {3902,3903,3904,3905,3906,3907}},
+  {5364, "Apothecary", 21, 60, -194, {375,376,3900,3901,3902,3903,3904,3905,3906,3907}},
+  {5364, "Apothecary", 21, 61, -75, {375,376,3900,3901,3902,3903,3904,3905,3906,3907}},
+  {5481, "Apothecary Lee", 1, 401, 449, {357,358,359,360,361,362,363,364,1400,1401,1402,1403,1404,1405}},
+  {5482, "Outgoing Apothecary", 1, 112, 222, {357,358,359,360,361,362,363,364,1400,1401,1402,1403,1404,1405}},
+  {5502, "Elder Dong", 1, -676, -455, {363,364,365,366,367,368}},
+  {5665, "Apothecary", 1, -1142, -41, {367,368,369,370,371,372}},
+  {5666, "Apothecary", 1, -1429, -21, {367,368,369,370,371,372}},
+  {6419, "Apothecary", 17, 592, 1203, {3902,3903,3904,3905,3906,3907,3908,3909}},
+  {6423, "Apothecary", 17, -236, 889, {3902,3903,3904,3905,3906,3907,3908,3909}},
+  {11139, "Doctor of Torn Land", 31, 590, 610, {3908,3909,3910,3911,3912,3913,3737,3738}},
+  {11141, "Apothecary of Wuhua", 31, 1172, 486, {3908,3909,3910,3911,3912,3913,3737,3738}},
+}
+WBOT_POT_ITEM_N = {
+  [200] = {"Healing Potion", 0, 1},
+  [202] = {"Mana Potion", 0, 2},
+  [357] = {"Healing Potion", 5, 1},
+  [358] = {"Mana Potion", 5, 2},
+  [359] = {"Healing Potion", 10, 1},
+  [360] = {"Mana Potion", 10, 2},
+  [361] = {"Healing Potion", 15, 1},
+  [362] = {"Mana Potion", 15, 2},
+  [363] = {"Healing Potion", 20, 1},
+  [364] = {"Mana Potion", 20, 2},
+  [365] = {"Healing Potion", 25, 1},
+  [366] = {"Mana Potion", 25, 2},
+  [367] = {"Healing Potion", 30, 1},
+  [368] = {"Mana Potion", 30, 2},
+  [369] = {"Healing Potion", 35, 1},
+  [370] = {"Mana Potion", 35, 2},
+  [371] = {"Healing Potion", 40, 1},
+  [372] = {"Mana Potion", 40, 2},
+  [373] = {"Healing Potion", 45, 1},
+  [374] = {"Mana Potion", 45, 2},
+  [375] = {"Healing Potion", 50, 1},
+  [376] = {"Mana Potion", 50, 2},
+  [1400] = {"Vulnerary", 1, 1},
+  [1401] = {"Vulnerary", 1, 1},
+  [1402] = {"Vulnerary", 1, 1},
+  [1403] = {"Alchemy Pill", 1, 2},
+  [1404] = {"Alchemy Pill", 1, 2},
+  [1405] = {"Alchemy Pill", 1, 2},
+  [3900] = {"Healing Potion", 55, 1},
+  [3901] = {"Mana Potion", 55, 2},
+  [3902] = {"Healing Potion", 60, 1},
+  [3903] = {"Mana Potion", 60, 2},
+  [3904] = {"Healing Potion", 65, 1},
+  [3905] = {"Mana Potion", 65, 2},
+  [3906] = {"Healing Potion", 70, 1},
+  [3907] = {"Mana Potion", 70, 2},
+  [3908] = {"Healing Potion", 75, 1},
+  [3909] = {"Mana Potion", 75, 2},
+  [3910] = {"Healing Potion", 80, 1},
+  [3911] = {"Mana Potion", 80, 2},
+}
+WBOT_POT_LOJA_N = {
+  {49, "Doctor of the Camp", 1, 280, -147, {359,360,361,362,363,364}},
+  {102, "Rich Man", 1, 153, -493, {363,364,365,366,367,368}},
+  {128, "Apothecary", 1, 166, 539, {357,358,359,360,361,362,363,364}},
+  {199, "Servant Child", 1, 61, -1617, {200,202}},
+  {288, "Apothecary", 1, 119, -508, {363,364,365,366,367,368}},
+  {288, "Apothecary", 1, 261, -535, {363,364,365,366,367,368}},
+  {319, "Jokul Doctor", 1, -890, -871, {367,368,369,370,371,372}},
+  {326, "Apothecary", 1, -1129, -958, {367,368,369,370,371,372}},
+  {372, "Apothecary", 1, 88, -1633, {357,358,359,360,361,362,363,364}},
+  {394, "Apothecary", 1, -263, -481, {363,364,365,366,367,368}},
+  {408, "Apothecary", 1, 31, -953, {359,360,361,362,363,364}},
+  {411, "Apothecary", 1, -567, -827, {367,368,369,370,371,372}},
+  {1243, "Pharmacopolist", 56, 433, 1865, {3902,3903,3904,3905,3906,3907,3908,3909,3910,3911}},
+  {2065, "Arena Admin", 1, 2703, 2406, {359,360,361,362,363,364,365,366,367,368,369,370}},
+  {2066, "Arena Admin", 1, 2223, 2474, {369,370,371,372,373,374,375,376,3900,3901,3902,3903,3904,3905}},
+  {2073, "Arena Admin", 1, 1398, 2344, {3902,3903,3904,3905,3906,3907,3908,3909,3910,3911}},
+  {2244, "Doctor", 56, -439, 2905, {3902,3903,3904,3905,3906,3907,3908,3909,3910,3911}},
+  {3007, "Nun Moon", 1, 150, 1166, {200,202}},
+  {3102, "Buddhist Novice Qing", 1, 402, 1150, {200,202}},
+  {3305, "Nun Ding Xian", 1, -604, -1703, {200,202}},
+  {3407, "Niu Er", 1, 122, -2058, {200,202}},
+  {4333, "Apothecary", 1, -1218, -1736, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -1116, -1325, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -1029, -1544, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -1025, -1983, {369,370,371,372,373,374}},
+  {4333, "Apothecary", 1, -839, -1696, {369,370,371,372,373,374}},
+  {4439, "Apothecary", 1, 838, -590, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 1375, -435, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 2158, -574, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 2466, -624, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 2568, -315, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 2588, -552, {371,372,373,374,375,376}},
+  {4439, "Apothecary", 1, 2771, -379, {371,372,373,374,375,376}},
+  {4646, "Apothecary", 1, 1544, -351, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2157, -574, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2466, -623, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2567, -315, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2588, -550, {373,374,375,376,3900,3901,3902,3903}},
+  {4646, "Apothecary", 1, 2771, -380, {373,374,375,376,3900,3901,3902,3903}},
+  {4652, "Roaming Apothecary", 1, -169, -199, {361,362,363,364,365,366}},
+  {4652, "Roaming Apothecary", 1, -161, -852, {361,362,363,364,365,366}},
+  {4653, "Roaming Apothecary", 1, -344, -298, {365,366,367,368,369,370}},
+  {4654, "Roaming Apothecary", 1, -1228, -1876, {369,370,371,372,373,374,375,376}},
+  {4966, "Apothecary", 17, 1437, 1384, {3902,3903,3904,3905,3906,3907}},
+  {5364, "Apothecary", 21, 60, -194, {375,376,3900,3901,3902,3903,3904,3905,3906,3907}},
+  {5364, "Apothecary", 21, 61, -75, {375,376,3900,3901,3902,3903,3904,3905,3906,3907}},
+  {5481, "Apothecary Lee", 1, 401, 449, {357,358,359,360,361,362,363,364,1400,1401,1402,1403,1404,1405}},
+  {5482, "Outgoing Apothecary", 1, 112, 222, {357,358,359,360,361,362,363,364,1400,1401,1402,1403,1404,1405}},
+  {5502, "Elder Dong", 1, -676, -455, {363,364,365,366,367,368}},
+  {5665, "Apothecary", 1, -1142, -41, {367,368,369,370,371,372}},
+  {5666, "Apothecary", 1, -1429, -21, {367,368,369,370,371,372}},
+  {6419, "Apothecary", 17, 592, 1203, {3902,3903,3904,3905,3906,3907,3908,3909}},
+  {6423, "Apothecary", 17, -236, 889, {3902,3903,3904,3905,3906,3907,3908,3909}},
+}
+-- ===== fim WBOT_POCOES =====
+end -- ===== fim dados/WBOT_POCOES.lua =====
 do -- ===== modulo dados/WBOT_QCOLETA.lua =====
 -- ===== WBOT_QCOLETA (gerado por ferramentas/evtool/wbot_coleta.py; nao editar) =====
 -- WBOT_QCOLETA[quest] = {{tipo, nome do objeto, cena, {x1, y1, ...}, exato (1 = spawn fixo; 0 = area/aproximado)}, ...}
@@ -27301,6 +29068,70 @@ WBOT_QRECOMP = {
 }
 -- ===== fim WBOT_QRECOMP =====
 end -- ===== fim dados/WBOT_QRECOMP.lua =====
+do -- ===== modulo dados/WBOT_QRELAC.lua =====
+-- ===== WBOT_QRELAC (gerado por ferramentas/evtool/wbot_relac.py; nao editar) =====
+-- WBOT_QRELAC[quest] = related_type (2 escolta, 3 captura, 4 duelo, 5 sneak)
+WBOT_QRELAC = {
+  [156] = 2,
+  [166] = 2,
+  [198] = 3,
+  [301] = 2,
+  [393] = 2,
+  [507] = 4,
+  [561] = 3,
+  [605] = 4,
+  [657] = 4,
+  [662] = 3,
+  [709] = 3,
+  [776] = 5,
+  [805] = 2,
+  [968] = 2,
+  [972] = 2,
+  [973] = 2,
+  [1011] = 3,
+  [1059] = 4,
+  [1140] = 2,
+  [1231] = 2,
+  [1264] = 4,
+  [1279] = 4,
+  [1306] = 2,
+  [1367] = 2,
+  [1403] = 2,
+  [1428] = 4,
+  [1429] = 4,
+  [1430] = 4,
+  [1431] = 4,
+  [1432] = 4,
+  [1458] = 2,
+  [1559] = 3,
+  [1572] = 2,
+  [1590] = 3,
+  [1601] = 2,
+  [1617] = 3,
+  [1624] = 3,
+  [1625] = 3,
+  [1715] = 4,
+  [1746] = 2,
+  [1747] = 2,
+  [1820] = 2,
+  [1845] = 2,
+  [1858] = 3,
+  [1863] = 2,
+  [1870] = 2,
+  [1874] = 2,
+  [1875] = 2,
+  [1876] = 2,
+  [1877] = 2,
+  [1883] = 2,
+  [1897] = 4,
+  [1898] = 2,
+  [1915] = 3,
+  [1923] = 4,
+  [1987] = 3,
+  [2031] = 2,
+}
+-- ===== fim WBOT_QRELAC =====
+end -- ===== fim dados/WBOT_QRELAC.lua =====
 do -- ===== modulo dados/WBOT_QROTA.lua =====
 -- ===== WBOT_QROTA (gerado por ferramentas/evtool/wbot_rota_quests.py; nao editar) =====
 -- WBOT_QROTA_NPC[tipo] = {nome, cena, x, y}; WBOT_QROTA[quest] = {nivel, min, max, tipo (0 comum, 1 elite,

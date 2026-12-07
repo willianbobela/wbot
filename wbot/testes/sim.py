@@ -100,6 +100,7 @@ class Mundo:
         self.portao_seleciona = True  # v2.40: no 003 o clique abriu o Ice Gate sem deixa-lo selecionado
         self.portao_tela = 6.0        # v2.39: raio (mapa) em que um clique na tela acerta o portao
         self.duelos = []             # v2.127: (personagem, tipo) de cada duelo pedido
+        self.compras_abertas = []    # v2.137: quem abriu a janela de compra da loja
         self.esconder_tipos = set()  # v2.38: tipos que a lista de objetos por tipo nao devolve (Ice Gate no 003)
         self.portoes_abertos = 0
         self.portoes_cortados = 0
@@ -191,11 +192,11 @@ class Mundo:
     def add_linha(self, de, para):
         self.linhas.append((de, para))
 
-    def add_item(self, cid, nome, tipo, contavel=False, mx=1, vende=True, banco=True, valor=0, preso=False):
+    def add_item(self, cid, nome, tipo, contavel=False, mx=1, vende=True, banco=True, valor=0, preso=False, init=1):
         """v2.110: classe de item (item.csv): m_Type, empilhavel, pilha maxima, vendavel, pode ir ao armazem;
         v2.120: m_Value e bound (nao vai ao leilao)"""
         self.itens[cid] = {"tipo": tipo, "nome": nome, "contavel": contavel, "max": mx, "vende": vende, "banco": banco,
-                           "valor": valor, "preso": preso}
+                           "valor": valor, "preso": preso, "init": init}
 
     def lua_bolsa_dados(self):
         """tabelas WBOT_VENDE_O / WBOT_SEMBANCO_O / WBOT_NPC_FUNC_O do teste (no lugar das reais)"""
@@ -355,6 +356,7 @@ class Personagem:
         self.banco = {}            # (linha, coluna) 1-based -> {"oid", "cid", "n", "cor"}
         self.banco_dim = (2, 3)
         self.dinheiro = 5000
+        self.comprados, self.pet, self.pet_comeu = [], None, 0   # v2.142
         self.janela = None         # ("venda"|"banco"|"correio", npc)
         self.carrinho = []
         self.vendidos = []         # (t, cid, cor)
@@ -549,6 +551,14 @@ class Personagem:
             L_ref.destino = novo
         a.andar = andar
         a.morto = lambda: L_ref.morto
+
+        def reviver():                                   # v2.140: revive no ponto de renascer (meia vida)
+            if not L_ref.morto:
+                return
+            L_ref.mortes_char = getattr(L_ref, "mortes_char", 0) + 1
+            rx, ry = getattr(L_ref, "renasce", (L_ref.x, L_ref.y))
+            L_ref.morto, L_ref.hp, L_ref.x, L_ref.y, L_ref.destino, L_ref.alvo = False, L_ref.maxhp // 2, rx, ry, None, 0
+        a.reviver = reviver
 
         def montar():
             if L_ref.morto:
@@ -796,6 +806,7 @@ class Personagem:
                                  % (mundo.quests[qid]["nome"], qid, n["id"]))
             for f in n.get("func", []):                    # v2.110: loja / armazem / correio
                 if f == "shop":
+                    itens.append('<Item text="Buy Item" hlink="String:npc_shop:buy?owner_table_id=%d&amp;owner_object_id=%d"/>' % (n["tipo"], n["id"]))
                     itens.append('<Item text="Sell Item" hlink="String:npc_shop:sale?owner_table_id=%d&amp;owner_object_id=%d"/>' % (n["tipo"], n["id"]))
                 elif f == "bank":
                     itens.append('<Item text="Warehouse" hlink="String:bank:show"/>')
@@ -835,6 +846,14 @@ class Personagem:
                         m.aggro = L_ref.nome
                         mundo.duelos.append((L_ref.nome, n["tipo"]))
                         break
+                return
+            if link.startswith("npc_shop:buy"):             # v2.137: janela de compra (nao deve abrir sozinha)
+                mundo.compras_abertas.append(L_ref.nome)
+                n = npc_func_perto("shop")                  # v2.142: loja com itens (pocoes) abre a janela
+                if n and n.get("loja"):
+                    L_ref.janela, L_ref.carrinho = ("compra", n), []
+                    L_ref.L.execute("local f = SIM_WIDGET('frmNpcShopEx'); f._visivel = true; f._dados = {NpcId = %d, NpcObjectId = %d}" % (n["tipo"], n["id"]))
+                    L_ref.eventos.append(("event_open_npc_shop", [n["tipo"], n["id"]]))
                 return
             if link.startswith("npc_shop:sale"):            # v2.110
                 n = npc_func_perto("shop")
@@ -938,8 +957,72 @@ class Personagem:
             i = mundo.itens.get(int(cid or 0))
             if i is None:
                 return tab({"Name": "Item %s" % cid, "Type": 50})
-            return tab({"Name": i["nome"], "Type": i["tipo"], "IsCountable": i["contavel"], "MaxCount": i["max"]})
+            return tab({"Name": i["nome"], "Type": i["tipo"], "IsCountable": i["contavel"], "MaxCount": i["max"],
+                        "InitCount": i.get("init", 1)})
         a.classe = classe
+
+        # ----- v2.142: loja de compra (pocoes) e pet -----
+        def loja_aberta():
+            return L_ref.janela and L_ref.janela[0] == "compra" and L_ref.L.eval("SIM_WIDGET('frmNpcShopEx')._visivel == true")
+
+        def shop_info(npc_id, npc_oid):
+            if not loja_aberta():
+                return None
+            return tab({"ItemCount": tab({"NormalItem": len(L_ref.janela[1]["loja"]), "LimitItem": 0})})
+        a.shop_info = shop_info
+
+        def shop_item(npc_id, npc_oid, tp, i):
+            if not loja_aberta():
+                return None
+            cid, preco = L_ref.janela[1]["loja"][int(i)]
+            return tab({"NormalItemList": tab({"TableID": cid, "Price": preco})})
+        a.shop_item = shop_item
+
+        def por_compra(npc_id, npc_oid, tp, i):
+            if not loja_aberta() or len(L_ref.carrinho) >= mundo.carrinho_max:
+                return False
+            L_ref.carrinho.append(L_ref.janela[1]["loja"][int(i)])
+            return True
+        a.por_compra = por_compra
+
+        def comprar(npc_oid):
+            if not loja_aberta():
+                return False
+            custo = sum(p for _c, p in L_ref.carrinho)
+            if custo > L_ref.dinheiro:
+                return False
+            for cid, _p in L_ref.carrinho:
+                n = mundo.itens[cid].get("init", 1)
+                pilha = next((v for v in L_ref.bolsa.values() if v["cid"] == cid and v["n"] + n <= mundo.itens[cid]["max"]), None)
+                if pilha:
+                    pilha["n"] += n
+                else:
+                    L_ref.dar_item(cid, n)
+                L_ref.comprados.append((round(mundo.t, 1), cid, n))
+            L_ref.dinheiro -= custo
+            L_ref.carrinho = []
+            return True
+        a.comprar = comprar
+
+        def pet_dados():
+            p = L_ref.pet
+            if not p:
+                return None
+            return (p["id"], False, 0, 1, p["alegria"])
+        a.pet_dados = pet_dados
+
+        def usar_oid(oid):
+            k, v = L_ref.item_por_oid(oid)
+            if not k:
+                return
+            i = mundo.itens.get(v["cid"])
+            if i and i["tipo"] == 70 and L_ref.pet:
+                L_ref.pet["alegria"] = min(100, L_ref.pet["alegria"] + 5)
+                L_ref.pet_comeu += 1
+            v["n"] -= 1
+            if v["n"] <= 0:
+                del L_ref.bolsa[k]
+        a.usar_oid = usar_oid
 
         def pode_vender():
             if not L_ref.janela or L_ref.janela[0] != "venda":
@@ -1160,7 +1243,7 @@ class Personagem:
     def fechar_janela(self):
         if self.janela:
             w = {"venda": "frmSaleShopEx", "banco": "frmWarehouseEx", "correio": "frmMailEx",
-                 "leilao": "frmBuyAllEx"}[self.janela[0]]
+                 "leilao": "frmBuyAllEx", "compra": "frmNpcShopEx"}[self.janela[0]]
             self.L.execute("SIM_WIDGET('%s')._visivel = false" % w)
         self.janela, self.carrinho = None, []
 
