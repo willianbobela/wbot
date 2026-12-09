@@ -1,7 +1,7 @@
 -- WBOT modulo 14_bolsa: bolsa cheia -> vende, guarda no armazem, manda por correio (v2.110).
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
 --
--- Pedido do usuario (04/12; o AKG nao entregou a quest 86 por estar com a bolsa cheia): com a bolsa cheia o bot
+-- Pedido do usuario (04/12; o Char30 nao entregou a quest 86 por estar com a bolsa cheia): com a bolsa cheia o bot
 --  1. vende ao NPC (qualquer NPC com "Sell Item") os itens marcados na tabela "Auto sell" (aba Loot);
 --  2. guarda no armazem (Warehouse Man) os itens da grade "Warehouse items": empilhavel com um igual ja guardado vai
 --     para cima dele (o mesmo que soltar o item da bolsa no espaco do armazem); senao num espaco vazio;
@@ -974,11 +974,12 @@ function WBOT_Bolsa(agora)
 			if WBOT_Log then pcall(WBOT_Log, "BAG why: " .. WBOT_BolsaPorque(lst)) end
 			return false
 		end
-		B = {inicio = agora, ini = WBOT.ini, correio = {}}
+		B = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, auto = true}   -- v2.161: ida automatica
 		WBOT.bolsa = B
 		if WBOT_Log then pcall(WBOT_Log, "BAG full: start") end
 	end
-	if agora < (WBOT.hpCaiuAte or 0) then return false end      -- apanhando: luta e volta depois
+	-- v2.166 (pedido do usuario: "nao tem sentido lutar se ela tem objetivo a cumprir, so ir ao NPC basta"): apanhando
+	-- no caminho segue para o NPC, sem parar para lutar (antes lutava ali e a Char12, sem pocao, morreu)
 	if B.fase == nil then
 		-- v2.138: acompanhando o time (pedido de um membro): espera no NPC os membros terminarem
 		if B.escolta and B.feita and WBOT_BolsaEscoltaEspera(agora, B) then return true end
@@ -1074,7 +1075,7 @@ function WBOT_BolsaIrAgora(fase, opts)
 	else itens = WBOT_BolsaParaCorreio(lst, true) end
 	if table.getn(itens) == 0 and opts.escolta and WBOT_BolsaNpc(WBOT_BOLSA_FUNC[fase]) then   -- v2.138
 		WBOT.bolsaSemAte = nil
-		WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase, escolta = opts.escolta}
+		WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = fase, escolta = opts.escolta}
 		if WBOT_Log then pcall(WBOT_Log, "BAG team: " .. opts.escolta .. " has a full bag: going " .. WBOT_BOLSA_NOMES[fase] .. " with the team (nothing of mine)") end
 		return true
 	end
@@ -1099,7 +1100,7 @@ function WBOT_BolsaIrAgora(fase, opts)
 		return
 	end
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase, escolta = opts.escolta}
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = fase, escolta = opts.escolta}
 	if WBOT_Log then pcall(WBOT_Log, "BAG go " .. WBOT_BOLSA_NOMES[fase] .. ((opts.escolta and " (team: " .. opts.escolta .. ")") or (opts.quiet and " (with followed)") or " (button)") .. ": " .. table.getn(itens) .. " item(s)") end
 	return true
 end
@@ -1146,7 +1147,7 @@ function WBOT_BolsaParadoTick(agora)
 end
 
 -- -wbotmail (opcao A do usuario, so teste): pede a janela do correio pelo mesmo link do dialogo, sem falar com o NPC.
--- v2.111 (log do AKG07: o teste foi feito a 3 do Post Officer e a v2.110 dizia "OPENED away" so porque o servidor
+-- v2.111 (log do Char21: o teste foi feito a 3 do Post Officer e a v2.110 dizia "OPENED away" so porque o servidor
 -- respondeu; a janela fechou na hora): diz a distancia ate o Post Officer mais perto e, 2 s depois da resposta do
 -- servidor, se a janela continuou aberta. Resultados: o servidor nao respondeu / respondeu mas o client fechou a
 -- janela (conferencia de distancia do client) / abriu e ficou aberta.

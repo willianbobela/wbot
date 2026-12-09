@@ -100,6 +100,7 @@ WBOT_CAMPOS = {
 	{"ebFBuff", "WBotFBuff", ""}, {"ebFIni", "WBotFIni", "70"}, {"ebFKeys", "WBotFKeys", ""},
 	{"ebFAte", "WBotFAte", "95"}, {"ebFEmerg", "WBotFEmerg", "30"},
 	{"ebFSup", "WBotFSup", ""}, {"ebFSupN", "WBotFSupN", "3"}, {"ebFSupPct", "WBotFSupPct", "50"},
+	{"ebFRev", "WBotFRev", ""}, {"ebFRevPct", "WBotFRevPct", "50"},   -- v2.156
 }
 
 function WBOT_Carregar()
@@ -133,9 +134,7 @@ function WBOT_AutoSalvar()
 	if nome == nil or WBOT.camposDe ~= nome then return end
 	WBOT_Salvar()
 	-- v1.49: campo "HP %" da secao CAVE (painel Quest), so depois de o painel carregar o valor deste personagem
-	local f = WBOT_Form()
-	local pq = f and SAPI.GetChild(f, "wbQuest")
-	local eh = pq and SAPI.GetChild(pq, "ebCvHp")
+	local eh = WBOT_Filho("ebCvHp")   -- v2.167: na coluna principal
 	if eh and WBOT.cvHpCarregado then WBOT_SetCfg("WBotCvHp", eh:getText() or "") end
 end
 
@@ -229,7 +228,7 @@ WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica 
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",
-	"cbVoltaMorte", "lbVoltaMorte", "cbEsperaTime", "lbEsperaTime", "cbEntra", "lbEntra", "cbEntraStart", "lbEntraStart", "btLigar", "btQPonto", "lbQPontoXY", "lbQPontoXY2",
+	"cbVoltaMorte", "lbVoltaMorte", "cbEsperaTime", "lbEsperaTime", "cbCvAtac", "lbCvAtac", "cbCvHp", "lbCvHp", "ebCvHp", "cbEntra", "lbEntra", "cbEntraStart", "lbEntraStart", "btLigar", "btQPonto", "lbQPontoXY", "lbQPontoXY2",
 }
 
 -- esconde o corpo (guarda o que estava visivel; chamado de novo so acrescenta)

@@ -1,0 +1,14 @@
+<Widget Location="0,0,1,1" Name="wbWMundo" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
+<Form Inherit="NoTitleBarForm" Location="20,20,360,30" Name="frmWM" Show="false">
+<Label BackgroundColor="#C0000000" Inherit="" Location="0,0,360,30" Name="lbWMf" Show="true" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="6,4,348,22" Name="lbWM" Show="true" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+</Form>
+<Scripts><OnUpdate>
+if self.wmGer == nil then
+WMUNDO_GER = (WMUNDO_GER or 0) + 1; self.wmGer = WMUNDO_GER
+WCONTA_DIR = "@DIR@"; pcall(dofile, "@LUA@")
+end
+if self.wmGer ~= WMUNDO_GER then local f = SAPI.GetChild(self, "frmWM"); if f then f:Hide() end; self:Hide(); return end
+if WMUNDO_Tick then pcall(WMUNDO_Tick, self, delta) end
+</OnUpdate></Scripts>
+</Widget>

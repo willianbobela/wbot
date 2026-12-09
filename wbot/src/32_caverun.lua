@@ -481,21 +481,24 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 	local modo
 	if E.n <= WBOT_NPC_PROX_TENTATIVAS then
 		modo = 1
-	elseif ids[1] and math.mod(E.n, 2) == 0 then
-		modo = 0
 	else
-		modo = 2
+		-- v2.162 (log do Char14 na Laurel: so a interacao abria e ela so era tentada 3 vezes; o resto ficava em
+		-- "going on top" a 1,4 do NPC): rodizio sem fim interacao / clique / pacote
+		local k = math.mod(E.n - WBOT_NPC_PROX_TENTATIVAS, 3)
+		if k == 1 then modo = 1 elseif k == 2 or not ids[1] then modo = 2 else modo = 0 end
 	end
 	if modo == 2 then
 		local _, mx, my = WBOT_Posicao()
 		local dd = mx and math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y)) or 99
-		if dd > WBOT_CAVE_CLIQUE_PERTO and (E.anda or 0) < 3 then
+		-- v2.162: nao chega mais perto (NPC num degrau, 1,4) = clica dali, sem gastar 6 s por volta
+		if dd > WBOT_CAVE_CLIQUE_PERTO and (E.anda or 0) < 3 and dd < (E.ddAnda or 99) - 0.2 then
 			E.anda = (E.anda or 0) + 1
+			E.ddAnda = dd
 			E.n, E.prox = E.n - 1, agora + 1.5      -- volta para o clique depois de chegar
 			pcall(WBOT_Andar, "cave:npc", cena, x, y)
 			if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: going on top of %s (%.1f away)", rotulo, tostring(nome), dd)) end
 		else
-			E.anda = 0
+			E.anda, E.ddAnda = 0, nil
 			pcall(uiUserSetTarget, 0)
 			-- v2.68 (Skull Herald da BC num degrau atras do personagem: o clique no centro pega o proprio personagem):
 			-- alterna o centro com cliques direitos em volta, perto do centro (WBOT_NPC_VARRE)

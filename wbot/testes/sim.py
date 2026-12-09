@@ -50,6 +50,11 @@ class Mob:
         self.porta = False         # v2.38: portao (Ice Gate): o clique de abrir (interacao/pacote) quebra em PORTAO_TEMPO s
         self.abrindo = None        # (t, quem, x, y)
         self.tab = True            # v2.39: o TAB pega este mob (o Ice Gate no 003 nao)
+        self.area = None           # v2.158: ataque de area (raio) em volta dele e do alvo, a cada area_cada s
+        self.area_dano = 0
+        self.area_cada = 4.0
+        self.prox_area = 0.0
+        self.area_hits = {}        # nome -> vezes atingido pela area
 
     @property
     def vivo(self):
@@ -72,7 +77,7 @@ class Mundo:
         self.estacoes = {}         # v2.87: estacoes de teleporte {id: npc}
         self.linhas = []           # v2.87: (de, para)
         self.teleportes = []       # v2.87: (t, nome, de, para)
-        # v2.104: como no oficial (log do AKG04): o TryFinish so abre a janela de concluir depois que o dialogo do NPC
+        # v2.104: como no oficial (log do Char18): o TryFinish so abre a janela de concluir depois que o dialogo do NPC
         # fecha; falar com o NPC de novo antes disso cancela o pedido
         self.dialogo_bloqueia_fim = False
         self.mapas_sem_caminho = set()   # v2.108: (de, para) sem auto path entre mapas
@@ -106,6 +111,8 @@ class Mundo:
         self.portoes_cortados = 0
         self.itens_sem = set()       # v2.36: itens que o personagem nao tem na bolsa (aperta e nada)
         self.itens_cortados = 0
+        self.rev_pend = []          # v2.156: Revive Spell em preparo (t_fim, fada, alvo, x, y)
+        self.rev_cortados = 0
         self.saidas_cave = []          # v2.97: (t, nome) de quem saiu da cave pelo NPC
         self.ajudante_sit = True     # v2.96: WBOT.bat aberto (grava wbot_sit_<nome>.txt)
         self.sit_seq = 0
@@ -243,6 +250,15 @@ class Mundo:
                     c.usando = None
                     c.cena, c.x, c.y = ITEM_DESTINO[cl]
                     c.destino = None
+        for rp in list(self.rev_pend):                     # v2.156: Revive Spell: 5 s parada; andar corta
+            t1, fada, alvo, fx, fy = rp
+            if fada.morto or dist((fada.x, fada.y), (fx, fy)) > 0.3 or fada.montado:
+                self.rev_pend.remove(rp)
+                self.rev_cortados += 1
+            elif self.t >= t1:
+                self.rev_pend.remove(rp)
+                if alvo.morto:
+                    alvo.rev_pedido = fada.nome         # servidor: sev_user_revive_request (a caixa "Yes/No")
         for m in self.mobs.values():                      # v2.38: portao abrindo: quem abriu se mexeu = cortou
             if m.porta and m.abrindo and m.vivo:
                 t0, quem, ux, uy = m.abrindo
@@ -282,6 +298,13 @@ class Mundo:
                 if d <= 2.0 and self.t >= m.prox_golpe:
                     m.prox_golpe = self.t + 1.0
                     c.levar(m.dano, m)
+                if m.area and d <= 2.0 and self.t >= m.prox_area:   # v2.158: area em volta dele e do alvo (Fa-Yuan)
+                    m.prox_area = self.t + m.area_cada
+                    for o in self.chars.values():
+                        if o.cena == m.cena and not o.morto and (dist((o.x, o.y), (m.x, m.y)) <= m.area
+                                                                  or dist((o.x, o.y), (c.x, c.y)) <= m.area):
+                            m.area_hits[o.nome] = m.area_hits.get(o.nome, 0) + 1
+                            o.levar(m.area_dano, m)
         if self.ajudante_sit:                            # v2.96: o ajudante (WBOT.bat) le 'sentado' na memoria
             self.sit_seq += 1
             for c in self.chars.values():
@@ -591,6 +614,31 @@ class Personagem:
             alvo.hp = min(alvo.maxhp, alvo.hp + int(alvo.maxhp * 0.15))
             L_ref.curas_ok = getattr(L_ref, "curas_ok", 0) + 1
         a.curar = curar
+
+        def reviver_outro():
+            # v2.156: Revive Spell (SIM_LIGAR_REVIVE): aliado morto a ate 7,5, a pe, fora de combate; 5 s de preparo
+            alvo = mundo.char_por_id(L_ref.alvo) if L_ref.alvo else None
+            L_ref.revives_tentados = getattr(L_ref, "revives_tentados", 0) + 1
+            if alvo is None or not alvo.morto or L_ref.montado or alvo.cena != L_ref.cena:
+                return
+            if dist((alvo.x, alvo.y), (L_ref.x, L_ref.y)) > 7.5:
+                L_ref.revives_longe = getattr(L_ref, "revives_longe", 0) + 1
+                return
+            if any(m.vivo and m.aggro == L_ref.nome for m in mundo.mobs.values()):
+                return                                   # IsAttackState=0
+            mundo.rev_pend.append((mundo.t + 5.0, L_ref, alvo, L_ref.x, L_ref.y))
+            L_ref.revives_ok = getattr(L_ref, "revives_ok", 0) + 1
+            L_ref.revive_t = getattr(L_ref, "revive_t", None) or mundo.t
+        a.reviver_outro = reviver_outro
+
+        def aceitar_reviver():
+            # v2.156 "WBOTU": o "Yes" da caixa; sem pedido o servidor ignora
+            L_ref.aceites = getattr(L_ref, "aceites", 0) + 1
+            if L_ref.morto and getattr(L_ref, "rev_pedido", None):
+                L_ref.rev_pedido = None
+                L_ref.morto, L_ref.hp, L_ref.destino = False, int(L_ref.maxhp * 0.3), None
+                L_ref.revivido_pela_fay = getattr(L_ref, "revivido_pela_fay", 0) + 1
+        a.aceitar_reviver = aceitar_reviver
 
         def sentar():                                    # v2.96: X = senta / levanta (montado nao senta)
             if L_ref.morto or L_ref.montado:

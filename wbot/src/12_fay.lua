@@ -13,7 +13,7 @@
 -- Super skill: quando ao menos N membros (contando voce) estao abaixo da %, usa a tecla (em voce).
 WBOT_FAY_BUFF_EFEITO = 424
 WBOT_FAY_INTERVALO = 1.0     -- s entre uma acao da Fay e outra (tempo de lancar)
--- v2.105 (log das Fays AKG04/06/07: 2min44s em "Fay: healing AKG09 (45%)", a vida dele nao subia, e o lider foi
+-- v2.105 (log das Fays Char18/06/07: 2min44s em "Fay: healing Char23 (45%)", a vida dele nao subia, e o lider foi
 -- embora): cura sem efeito = desiste do membro por um tempo; com o Follow e o seguido longe, a Fay nao segura o tick
 WBOT_FAY_SEM_EFEITO = 10     -- s curando sem a vida do membro subir
 WBOT_FAY_DESISTE = 30        -- s sem curar esse membro depois disso
@@ -26,6 +26,22 @@ WBOT_FAY_ALCANCE = 13        -- unidades: dentro disto cura dali (o alcance do j
 WBOT_FAY_CHEGAR = 9          -- unidades: para de andar a esta distancia de quem precisa
 WBOT_FAY_LONGE_MAX = 120     -- mais longe que isto (ou em outro mapa) = nao vai; deixa para depois
 WBOT_FAY_REBUFF = 6          -- s sem tentar de novo o buff no mesmo membro (a lista de buffs demora a chegar)
+-- v2.158 (Happiness Hall, Fa-Yuan: skills 1131/1132 com area de 5 em volta dele e do alvo; as Fays a 0-4 do tank morriam
+-- junto com o time): no Follow, em luta, a Fay fica a uma distancia do seguido (o tank) entre o raio da area do alvo
+-- dele + WBOT_FAY_SEGURA_FOLGA e WBOT_FAY_CURA_MAX (dentro do alcance da cura). O boss fica a ate 3 do tank (alcance de
+-- ataque), por isso a distancia e medida do tank. Area >= 13 (39 bosses tem 15) = fica no limite da cura.
+WBOT_FAY_CURA_MAX = 13       -- unidades: o mais longe do tank (= WBOT_FAY_ALCANCE: dali a cura ainda sai)
+WBOT_FAY_SEGURA_FOLGA = 2    -- unidades alem do raio da area
+WBOT_FAY_SEGURA_PADRAO = 6   -- luta com raio desconhecido
+-- v2.156 (cave mode, pedido do usuario): "Revive key" = Revive Spell (skill 311: TargetRange 150 = 7,5 unidades,
+-- preparo 5000 ms, IsAttackState=0 = nao sai em combate). A Fay anda ate WBOT_FAY_REV_CHEGAR do morto, para, desce da
+-- montaria e lanca; fica parada WBOT_FAY_REV_CAST s (o preparo; andar cancela). "Revive if healed HP % >=": curando
+-- alguem abaixo dessa %, a Fay continua curando e so revive depois.
+WBOT_FAY_REV_ALCANCE = 6     -- unidades: dentro disto lanca dali
+WBOT_FAY_REV_CHEGAR = 4      -- unidades: para de andar a esta distancia do morto
+WBOT_FAY_REV_CAST = 6.5      -- s parada depois de apertar (preparo de 5 s + folga)
+WBOT_FAY_REV_VEZES = 4       -- tentativas no mesmo morto antes de desistir dele por WBOT_FAY_REV_DESISTE
+WBOT_FAY_REV_DESISTE = 45
 
 function WBOT_FayLigada()
 	local cb = WBOT_Filho("cbFay")
@@ -63,6 +79,7 @@ function WBOT_FayCarregar()
 		if l then if ns then l:Show() else l:Hide() end end
 	end
 	-- v2.3: a caixa Fay liga a funcao; a pagina abre pela aba Fay
+	if WBOT_CaveModeCarregar then pcall(WBOT_CaveModeCarregar) end   -- v2.156
 end
 
 function WBOT_FayClique(self)
@@ -174,6 +191,60 @@ function WBOT_FayPosMembro(agora, m)
 	return nil
 end
 
+-- v2.160 (print do usuario: "Failed to auto-path [Happiness Hall Visitor Room(317,199)->Happiness Hall Cella(422,162)]"
+-- sem parar; log da Char18: "Fay: going to revive Char30 (117)" pedindo o caminho reto ate o corpo; dentro da cave o auto
+-- path do jogo nao passa de uma sala para outra): na cave com rota desenhada (WBOT_CAVE_ROTA) e longe do destino, a Fay
+-- vai pela rota da cave (grafo dos pontos, como o Follow) ate o ponto mais perto do destino; so o fim e reto.
+WBOT_FAY_CAVE_RETA = 15      -- ate isso do destino (ou no ponto da rota mais perto dele) vai reto
+WBOT_FAY_CAVE_PONTO = 4      -- chegou no ponto da rota
+WBOT_FAY_CAVE_REPEDE = 3     -- s: pede o mesmo ponto de novo (parado)
+
+function WBOT_FayAndar(agora, fonte, c, dx, dy)
+	local rota = WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[c]
+	local _, x, y = WBOT_Posicao()
+	local destino = {dx, dy}
+	if rota and x and table.getn(rota) >= 2 then
+		local function perto(px, py)
+			local mi, md = 1, nil
+			for k, q in ipairs(rota) do
+				local dd = (q[1] - px) * (q[1] - px) + (q[2] - py) * (q[2] - py)
+				if md == nil or dd < md then mi, md = k, dd end
+			end
+			return mi, math.sqrt(md or 0)
+		end
+		local d = math.sqrt((dx - x) * (dx - x) + (dy - y) * (dy - y))
+		local j = perto(dx, dy)
+		local K = WBOT.fayCaveK
+		if d > WBOT_FAY_CAVE_RETA then
+			-- ponto atual guardado (so avanca ao chegar nele): recalcular o mais perto a cada passo fazia vai-e-volta
+			if K == nil or K.c ~= c or K.j ~= j or agora - K.t > 10 then
+				local i = perto(x, y)
+				K = {c = c, j = j, k = i, t = agora}
+			end
+			local q = rota[K.k]
+			local dk = math.sqrt((q[1] - x) * (q[1] - x) + (q[2] - y) * (q[2] - y))
+			if dk <= WBOT_FAY_CAVE_PONTO and K.k ~= j then
+				K.k = WBOT_RotaGrafoProx(rota, K.k, j, 9) or j
+			end
+			K.t = agora
+			WBOT.fayCaveK = K
+			if not (K.k == j and dk <= WBOT_FAY_CAVE_PONTO) then
+				destino = {rota[K.k][1], rota[K.k][2]}
+			end
+		else
+			WBOT.fayCaveK = nil
+		end
+	end
+	local A = WBOT.fayAnda
+	if A and A.fonte == fonte and A.x == destino[1] and A.y == destino[2] and agora < A.ate then return end
+	WBOT.fayAnda = {fonte = fonte, x = destino[1], y = destino[2], ate = agora + WBOT_FAY_CAVE_REPEDE}
+	if (destino[1] ~= dx or destino[2] ~= dy) and WBOT_Log then
+		pcall(WBOT_Log, string.format("FAY cave route: %s to %d,%d via route point %d,%d", fonte, math.floor(dx),
+			math.floor(dy), math.floor(destino[1]), math.floor(destino[2])))
+	end
+	WBOT_Andar(fonte, c, destino[1], destino[2])
+end
+
 -- v2.122: "ok" = cura dali; "andando" = indo ficar ao alcance; "longe" = outro mapa ou longe demais
 function WBOT_FayAlcance(agora, m)
 	if m.eu then return "ok", 0 end
@@ -184,8 +255,8 @@ function WBOT_FayAlcance(agora, m)
 	local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
 	if d <= WBOT_FAY_ALCANCE then return "ok", d end
 	if d > WBOT_FAY_LONGE_MAX then return "longe", d end
-	local k = WBOT_FAY_CHEGAR / d
-	WBOT_Andar("fay", c, mx + (x - mx) * k, my + (y - my) * k)
+	local k = WBOT_FayChegar(agora) / d   -- v2.158: em luta de boss, para mais longe (fora da area)
+	WBOT_FayAndar(agora, "fay", c, mx + (x - mx) * k, my + (y - my) * k)
 	return "andando", d
 end
 
@@ -260,6 +331,16 @@ function WBOT_Fay(agora)
 	for _, m in ipairs(time) do
 		if m.hp > 0 and m.pct < ini and agora >= (WBOT.fayDesiste[m.id] or 0) then precisa = true end
 	end
+	-- v2.156: lancando o Revive = fica parada; alguem morto com a tecla de reviver = tambem precisa
+	if WBOT.fayRev and agora < WBOT.fayRev.ate then
+		local ok, r = pcall(WBOT_FayReviver, agora, time, ini)
+		if ok and r then return true end
+	end
+	if WBOT_Num("ebFRev", nil) then
+		for _, m in ipairs(time) do
+			if not m.eu and m.hp <= 0 and agora >= ((WBOT.fayRevDesiste or {})[m.id] or 0) then precisa = true end
+		end
+	end
 	-- v2.105: Follow com o seguido longe: a Fay nao segura (o Follow anda; cura de novo perto dele)
 	if not precisa and WBOT_FollowLigado and WBOT_FollowLigado() and WBOT.followDistT and agora - WBOT.followDistT < 2
 			and (WBOT.followDist or 0) > WBOT_FAY_FOLLOW_LONGE then
@@ -293,6 +374,13 @@ function WBOT_Fay(agora)
 		end
 	end
 
+	-- v2.156: reviver quem morreu (respeita a cura em andamento abaixo de "Revive if healed HP % >=")
+	do
+		local ok, r = pcall(WBOT_FayReviver, agora, time, ini)
+		if ok and r then return true end
+		if not ok and WBOT_Log then pcall(WBOT_Log, "FAY revive error: " .. tostring(r)) end
+	end
+
 	-- cura
 	local teclas = WBOT_FayTeclas()
 	if table.getn(teclas) > 0 and menor then
@@ -323,7 +411,7 @@ function WBOT_Fay(agora)
 			local P = WBOT.fayProg
 			if P == nil or P.id ~= atual.id then
 				WBOT.fayProg = {id = atual.id, pct = atual.pct, desde = agora}
-			elseif atual.pct > P.pct + 0.5 then
+			elseif atual.pct > P.pct + 0.5 or atual.pct >= 99.5 then   -- v2.157: vida cheia (Heal nonstop) nao e cura sem efeito
 				P.pct, P.desde = atual.pct, agora
 			elseif agora - P.desde > WBOT_FAY_SEM_EFEITO then
 				WBOT.fayDesiste[atual.id] = agora + WBOT_FAY_DESISTE
@@ -407,6 +495,11 @@ function WBOT_Fay(agora)
 		WBOT.fayTrocou = false
 		WBOT.fayAlvoAntes = nil
 		pcall(uiUserSetTarget, 0)
+		if WBOT_FollowLigado and WBOT_FollowLigado() then   -- v2.158: no Follow a Fay nao puxa mob
+			WBOT_Estado("Fay: done")
+			WBOT.fayProx = agora + 0.3
+			return true
+		end
 		uiSendTestEvent("TargetNearestEnemy")
 		WBOT.proxAlvo = WBOT_Agora() + 0.6
 		WBOT_Estado("Fay: done, TAB")
@@ -414,4 +507,187 @@ function WBOT_Fay(agora)
 		return true
 	end
 	return false
+end
+
+-- v2.156: reviver um membro morto com a tecla "Revive key". true = a Fay esta ocupada com isso (o tick para aqui)
+function WBOT_FayReviver(agora, time, ini)
+	local tecla = WBOT_Num("ebFRev", nil)
+	if not tecla then return false end
+	WBOT.fayRevDesiste = WBOT.fayRevDesiste or {}
+	WBOT.fayRevVezes = WBOT.fayRevVezes or {}
+	local function acha(id)
+		for _, m in ipairs(time) do
+			if m.id == id then return m end
+		end
+		return nil
+	end
+	-- lancando: fica parada ate o preparo acabar; o morto vivo = pronto
+	local R = WBOT.fayRev
+	if R then
+		local m = acha(R.id)
+		if m == nil or m.hp > 0 then
+			if m and WBOT_Log then pcall(WBOT_Log, "FAY revive: " .. tostring(R.nome) .. " is alive again") end
+			if m then WBOT.fayRevVezes[R.id] = nil end
+			WBOT.fayRev = nil
+			return false
+		end
+		if agora < R.ate then
+			WBOT_Estado(string.format("Fay: reviving %s (try %d)", tostring(R.nome), R.n))
+			return true
+		end
+		WBOT.fayRev = nil          -- o preparo passou e ele continua morto: tenta de novo
+	end
+	-- morto mais perto da minha vez (o primeiro da lista que nao foi deixado de lado)
+	local morto = nil
+	for _, m in ipairs(time) do
+		if not m.eu and m.hp <= 0 and agora >= (WBOT.fayRevDesiste[m.id] or 0) then
+			morto = m
+			break
+		end
+	end
+	if morto == nil then
+		WBOT.fayRevParar = nil
+		return false
+	end
+	-- cura em andamento (ou a proxima: o de menor vida abaixo de "Heal at") abaixo da % = continua curando
+	local pct = WBOT_Num("ebFRevPct", 50)
+	local cura = nil
+	if WBOT.fayCura then
+		local c = acha(WBOT.fayCura)
+		if c and c.hp > 0 then cura = c end
+	end
+	if cura == nil then
+		for _, m in ipairs(time) do
+			if m.hp > 0 and m.pct < (ini or 70) and agora >= ((WBOT.fayDesiste or {})[m.id] or 0)
+					and (cura == nil or m.pct < cura.pct) then cura = m end
+		end
+	end
+	if cura and cura.pct < pct then
+		if WBOT.fayRevEspLog ~= morto.id and WBOT_Log then
+			WBOT.fayRevEspLog = morto.id
+			pcall(WBOT_Log, string.format("FAY %s is dead, but healing %s (%d%% < %d%%) first", tostring(morto.nome),
+				tostring(cura.nome), math.floor(cura.pct), pct))
+		end
+		return false
+	end
+	WBOT.fayRevEspLog = nil
+	-- alcance do Revive (7,5): anda ate perto do corpo
+	local c, x, y = WBOT_Posicao()
+	local mc, mx, my = WBOT_FayPosMembro(agora, morto)
+	if c and mc and x and mx then
+		if mc ~= c then
+			WBOT.fayRevDesiste[morto.id] = agora + WBOT_FAY_REV_DESISTE
+			if WBOT_Log then pcall(WBOT_Log, "FAY " .. tostring(morto.nome) .. " is dead in another map: skipping") end
+			return false
+		end
+		local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
+		if d > WBOT_FAY_LONGE_MAX then
+			WBOT.fayRevDesiste[morto.id] = agora + WBOT_FAY_REV_DESISTE
+			if WBOT_Log then pcall(WBOT_Log, string.format("FAY %s is dead %d away: too far, skipping", tostring(morto.nome), math.floor(d))) end
+			return false
+		end
+		if d > WBOT_FAY_REV_ALCANCE then
+			local k = WBOT_FAY_REV_CHEGAR / d
+			WBOT_FayAndar(agora, "fay:rev", c, mx + (x - mx) * k, my + (y - my) * k)
+			WBOT.fayRevParar = nil
+			if WBOT.fayRevIndo ~= morto.id and WBOT_Log then
+				pcall(WBOT_Log, string.format("FAY going to revive %s: %d away", tostring(morto.nome), math.floor(d)))
+			end
+			WBOT.fayRevIndo = morto.id
+			WBOT.fayProx = agora + 0.5
+			WBOT_Estado(string.format("Fay: going to revive %s (%d)", tostring(morto.nome), math.floor(d)))
+			return true
+		end
+	end
+	WBOT.fayRevIndo = nil
+	-- montada: desce
+	if WBOT_Montado() then
+		WBOT.followMontadoAte = 0
+		if WBOT_Desmontar(agora) then
+			WBOT_Estado("Fay: dismounting to revive " .. tostring(morto.nome))
+			return true
+		end
+	end
+	-- parada antes de lancar (o preparo de 5 s e cancelado andando)
+	if WBOT.fayRevParar == nil then
+		WBOT.fayRevParar = agora
+		if c and x then pcall(WBOT_Andar, "fay:revparar", c, x, y) end
+		WBOT_Estado("Fay: stopping to revive " .. tostring(morto.nome))
+		return true
+	end
+	if agora - WBOT.fayRevParar < 0.6 then return true end
+	-- lanca
+	if WBOT_FayLancar(tecla, morto, time) then
+		local n = (WBOT.fayRevVezes[morto.id] or 0) + 1
+		WBOT.fayRevVezes[morto.id] = n
+		WBOT.fayRev = {id = morto.id, nome = morto.nome, ate = agora + WBOT_FAY_REV_CAST, n = n}
+		WBOT.fayRevParar = nil
+		WBOT.fayProx = agora + 0.3
+		if WBOT_Log then pcall(WBOT_Log, string.format("FAY casting Revive (key %s) on %s, try %d", tostring(tecla), tostring(morto.nome), n)) end
+		if n >= WBOT_FAY_REV_VEZES then
+			WBOT.fayRevDesiste[morto.id] = agora + WBOT_FAY_REV_CAST + WBOT_FAY_REV_DESISTE
+			WBOT.fayRevVezes[morto.id] = nil
+			if WBOT_Log then pcall(WBOT_Log, string.format("FAY revive on %s: last try (%d), then skipping %d s",
+				tostring(morto.nome), n, WBOT_FAY_REV_DESISTE)) end
+		end
+		WBOT_Estado(string.format("Fay: reviving %s (try %d)", tostring(morto.nome), n))
+		return true
+	end
+	-- tecla em recarga / sem botao: cura os outros enquanto isso
+	if agora >= (WBOT.fayRevTeclaLog or 0) and WBOT_Log then
+		WBOT.fayRevTeclaLog = agora + 15
+		pcall(WBOT_Log, "FAY revive key " .. tostring(tecla) .. " not ready (cooldown, no button, or in combat)")
+	end
+	return false
+end
+
+-- v2.158: faixa segura (min, max) do tank para um raio de area
+function WBOT_FaySeguraFaixa(area)
+	local mn = (area and area > 0) and (area + WBOT_FAY_SEGURA_FOLGA) or WBOT_FAY_SEGURA_PADRAO
+	local mx = WBOT_FAY_CURA_MAX
+	if mn > mx then mn = mx end
+	return mn, mx
+end
+
+-- distancia de parada ao ir curar alguem: em luta de boss (Follow), fora da area
+function WBOT_FayChegar(agora)
+	local A = WBOT.fayAreaTank
+	if A and agora < A.ate then
+		local mn = WBOT_FaySeguraFaixa(A.area)
+		if mn > WBOT_FAY_CHEGAR then return math.min(mn, WBOT_FAY_ALCANCE) end
+	end
+	return WBOT_FAY_CHEGAR
+end
+
+-- fica entre min e max do tank (tc, tx, ty), na linha tank -> eu; true sempre (a Fay nao ataca)
+function WBOT_FaySegura(agora, tc, tx, ty, area, nome)
+	local c, x, y = WBOT_Posicao()
+	if c == nil or x == nil or tx == nil or c ~= tc then return true end
+	local mn, mx = WBOT_FaySeguraFaixa(area)
+	local dx, dy = x - tx, y - ty
+	local d = math.sqrt(dx * dx + dy * dy)
+	if d >= mn and d <= mx then
+		WBOT.fayLado = {dx / math.max(d, 0.01), dy / math.max(d, 0.01)}
+		WBOT_Estado(string.format("Fay: safe from %s's fight (%d, area %d)", tostring(nome), math.floor(d), math.floor(area or 0)))
+		return true
+	end
+	local ux, uy
+	if d < 0.5 then
+		local L = WBOT.fayLado or {1, 0}
+		ux, uy = L[1], L[2]
+	else
+		ux, uy = dx / d, dy / d
+	end
+	local quer = (d < mn) and math.min(mn + 1, mx) or math.max(mx - 1, mn)
+	if agora >= (WBOT.faySegProx or 0) then
+		WBOT.faySegProx = agora + 1
+		WBOT_Andar("fay:segura", c, tx + ux * quer, ty + uy * quer)
+		if WBOT_Log and (WBOT.faySegLog or 0) <= agora then
+			WBOT.faySegLog = agora + 10
+			pcall(WBOT_Log, string.format("FAY safe distance from %s: %d -> %d (area %d, band %d-%d)", tostring(nome),
+				math.floor(d), math.floor(quer), math.floor(area or 0), mn, mx))
+		end
+	end
+	WBOT_Estado(string.format("Fay: moving to safe distance from %s (%d -> %d)", tostring(nome), math.floor(d), math.floor(quer)))
+	return true
 end

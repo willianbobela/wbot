@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.142, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.182, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,160 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.182
+- Accounts list: new "Open in:" button. Click to choose the world the "+ Open" accounts go into (right click goes back); "last world" = each account's last world.
+- After choosing the world the bot now enters the game, using the existing Auto enter (marked character), or the last character used on that account and world.
+
+Changes in v2.181
+- Login: after a drop at the world list, WBOT.bat no longer presses Enter on the login screen (that sent an empty password: "User name or password error").
+- The world of each account is saved only after the character really enters the game.
+- More details in ui/wbot_ajudante.txt: what the client shows on the login and character screens, marked [game].
+
+Changes in v2.180
+- Login (official client): the saved password is no longer typed. WBOT.bat hands it to the login screen from inside the client, so it never goes wrong when you use the PC while the bot logs in (no keys, no clicks, no window brought to front).
+- Accounts list rebuilt: one click fills the password (and logs in with "Auto enter on click"); "Retry if busy / disconnected" and the world choice after a drop work as before.
+- Run the new WBOT.bat and reopen the clients (or go back to the login screen).
+
+Changes in v2.179
+- Login retries: before pressing Ok, the bot now checks that the password field got exactly the right number of characters. A lost or doubled key (PC in use) clears the field and types the password again (up to 3 times).
+- Run the new WBOT.bat.
+
+Changes in v2.178
+- Potion buying no longer walks to a shop on another map with no known way (it was spamming "Failed to auto-path"). If no reachable shop has the potion, it warns and keeps hunting.
+- Includes v2.177: the bot keeps running after -wbotr; Enhance (away) no longer gives the weapon back right away.
+
+Changes in v2.177
+- The bot keeps running after -wbotr when it was running before (Quest mode comes back as Quest mode).
+- Enhance (away 5 min) no longer gives the weapon back right after taking it off: the HP drop from unequipping is not "being attacked".
+
+Changes in v2.176
+- The Accounts list was missing in v2.175 (empty file): fixed.
+- Fixed "User name or password error" with the password queue: OK is pressed only after the whole password is typed.
+- The relogin does not restart while the client is waiting its turn to get the password.
+- The minimized Accounts bar also shows the WBOT version.
+- Run the new WBOT.bat.
+
+Changes in v2.175
+- Fixed "User name or password error" with the password queue: OK is pressed only after the whole password is typed.
+- The relogin does not restart while the client is waiting its turn to get the password.
+- The minimized Accounts bar also shows the WBOT version.
+- Run the new WBOT.bat.
+
+Changes in v2.174
+- Saved password is typed in one client at a time (8 s between clients), so many logins at once stop getting the password wrong.
+- The Accounts list title shows the WBOT version.
+- Run the new WBOT.bat.
+
+Changes in v2.173
+- Fixed again: after a drop at the world list some clients still re-logged with the account from config.ini (account1 instead of account3/account8). The account the bot typed in a client now stays until someone types another account in that client.
+
+Changes in v2.172
+- Fixed: after a drop at the world list, clients re-logged with the wrong account (the one shown in the Account field when the login screen opens), so the password was wrong. Each client now re-logs with the account it actually used.
+- The world for the re-login comes from the account's game folder; the world marked on the list is only saved if the client really got in (no drop for 10 s).
+
+Changes in v2.171
+- Login retries no longer give up (no limit on drops, login tries or world tries); the world is picked again after 20 s instead of 60 s.
+- Stuck on the world screen after "Connection interrupted": the bot keeps pressing Enter / closing the box / going back until it leaves the screen.
+- The WBOT.bat window is also saved in ui/wbot_ajudante.txt.
+
+Changes in v2.170
+- Relogin picks the world of the account from the game's own folders (misc/account/<account>/<world>).
+- "Connection interrupted": WBOT.bat presses Enter on it right away (back to login), no 6 s wait.
+- Accounts list: a box on each account and "+ Open" at the top: opens one new client per checked account (same command line the launcher uses), logs in with the saved password and enters the account's world. Needs the account password saved and WBOT.bat open.
+
+Changes in v2.169
+- Saved password typing: each letter was typed twice. Fixed (needs the new WBOT.bat).
+
+Changes in v2.168
+- Accounts list (login screen): new "+ Add account" button (adds the account typed in Account; with text in the password box it saves the password too) and "Refresh" (reloads the list).
+
+Changes in v2.167
+- Saved password is typed in the background: the game window is never brought to the front.
+- Trips to the NPC (potions, sell, warehouse, mail, auctioneer): no fighting on the way; after dying it goes on to the NPC at once, then back to the hunt point.
+- "Fight back" and "Pull at HP% [60]" moved to the main column (above Start): with HP below the %, the bot does not pull new mobs; when attacked it fights back only with "Fight back" checked.
+
+Changes in v2.165
+- Saved password: typed again (the v2.164 insert gave "password error"), now fast, and your window and mouse go back where they were.
+- Run the new WBOT.bat.
+
+Changes in v2.164
+- Saved password is now inserted inside the client: no typing, the game window is not brought to the front, you can keep using the PC.
+- World list: use the Up/Down arrow keys to move the selection (WBOT.bat open).
+- Run the new WBOT.bat.
+
+Changes in v2.163
+- Reconnect after "Connection interrupted": the world is now the one this account picked on the world list (saved per account), not the last world of any account. Fixes going to character creation in the wrong world.
+- An account with no saved world goes back to login and enters again, but you choose the world.
+- Run the new WBOT.bat.
+
+Changes in v2.162
+
+
+Changes in v2.161
+- Stop during an automatic trip (out of potions / bag full) now cancels the trip and stops the character. Start again: it buys and comes back to the hunt point.
+
+Changes in v2.160
+- Fay inside a cave with a route: goes to heal/revive along the cave route instead of a straight line (no more "Failed to auto-path" between rooms).
+
+Changes in v2.159
+- Fay with Follow attacks again: she only stays back without attacking when the fight target is a boss with a known area attack. Healing still comes first.
+
+Changes in v2.158
+- Fay + Follow: the Fay never attacks. In a fight she keeps a safe distance from the followed character (the tank): out of the boss's area attack (radius from the game tables + 2) and within heal range (13). Happiness Hall Fa-Yuan: 7 to 13.
+- After healing, a Fay in Follow no longer presses TAB.
+
+Changes in v2.157
+- Follow: the team still defends each other, but no longer opens fire on idle mobs after a fight. A member only counts as "under attack" for 2.5 s after a real hit, and only after the last kill; a mob that was just selected (full HP, not fighting) is dropped instead of attacked.
+- Fay: "Heal nonstop" on a full-HP member no longer counts as a failed heal.
+
+Changes in v2.156
+- Cave mode (Team tab): when the team leader turns it on, nobody in the team revives alone (leader too). The dead wait for the Fay's revive and accept it at once (no need to click the box). Run the new WBOT.bat.
+- Fay tab: "Revive key" (Revive Spell) and "Revive if healed HP % >=": the Fay walks to the dead, dismounts, stands still and revives; while healing someone below that %, she keeps healing first.
+
+Changes in v2.155
+- Several clients from different folders: each client now uses the WBOT files (ui/) of its own folder. Before, opening WBOT.bat in one folder made the client of the other folder load the WBOT and its settings from the wrong folder.
+
+Changes in v2.154
+- Saved password on the login screen: now typed with real key presses (the game window comes to the front for a moment). Before, the login said "password error".
+
+Changes in v2.153
+- Login accounts list: type the password in the box under the list and press Save (account = the one in the Account field). It is stored as PLAIN TEXT in ui/wbot_senhas.txt: not safe, your own risk. Clicking the account fills the password (WBOT.bat open). SENHA.bat and the encryption were removed.
+
+Changes in v2.152
+- Saving passwords: the game never keeps the real password in the login field, so it cannot be read. Run the new SENHA.bat, pick the account and type its password (hidden, twice); it is saved encrypted. Then clicking the account on the login screen fills it. The "Save password" box was removed.
+
+Changes in v2.151
+- Accounts list: clicking an account with no saved password now says "No saved password: type it + Ok". Type the password once with "Save password" checked and log in; next time the click fills it.
+
+Changes in v2.150
+- Login screen: "Save password" now reads the password even when WBOT.bat was opened after the login screen appeared. Run the new WBOT.bat, log in once with "Save password" checked.
+
+Changes in v2.149
+- Fix: "Save password" did not work when WBOT.bat was opened again while a client was already on the login screen.
+- An account removed from the list (right click) comes back when you log in with it again.
+
+Changes in v2.148
+- Fix: "Save password" did not save: the game clears the password field right after OK, and WBOT.bat lost the password while the login was connecting. The WBOT.bat window now shows "password read from the field ..." and "password saved (encrypted) ...".
+
+Changes in v2.147
+- Fix: the saved password was stored as asterisks (the game only shows "****" to scripts). WBOT.bat now reads the real password from the field the same way the game's OK button does. Old saved passwords with only asterisks are deleted: log in once more with "Save password" checked.
+- New "Auto enter on click" box (off by default): on = clicking an account with a saved password also presses OK; off = it only fills Account and Password.
+
+Changes in v2.146
+- Login account list: new "Save password" box. With it checked, the password you type is saved encrypted by Windows (only this Windows user on this PC can read it) after the login works. Accounts with a saved password show "*": one click fills the password and presses OK. Right click removes the account and its saved password. Needs WBOT.bat open.
+
+Changes in v2.145
+- Login account list: alphabetical order.
+- Accounts already logged in on another client show in yellow-green (#CDDD22), updated every second.
+- The account box can be minimized ("-") and starts minimized: click "+" to open it.
+
+Changes in v2.144
+- Official client: the login screen shows a list of the accounts already used on this PC (right of the login box). Click one to fill Account, then type the password. Right click removes an account from the list. Needs the new WBOT.bat open before the login screen appears.
+
+Changes in v2.143
+- Fix: after guarding a team member who was enhancing, the bot now goes back to its own hunt point (it stayed where the enhancer was).
+- Fix: going back to the hunt point no longer gets stuck on an unreachable target ("Fighting while going back" / "Skipping unreachable target" loop).
 
 Changes in v2.142
 

@@ -375,7 +375,7 @@ function WBOT_QFimFalta(agora, membros)
 					if M.tem[q] and (feitas[q] or not M.pronta[q]) then
 						local k = m.nome .. ":" .. q
 						local e = WBOT.qFimEsp[k]
-						-- v2.133 (log do AKG11: 1h10 esperando o AKG14 terminar a 112): antes um intervalo de 10 s sem
+						-- v2.133 (log do Char25: 1h10 esperando o Char28 terminar a 112): antes um intervalo de 10 s sem
 						-- conferir (luta, entrega) recomecava a conta dos 300 s; agora so esquece depois de 30 min
 						if e == nil or agora - e.ult > WBOT_QESPERA_ESQUECE then e = {desde = agora}; WBOT.qFimEsp[k] = e end
 						e.ult = agora
@@ -953,7 +953,7 @@ function WBOT_SyncQuest(agora)
 		if WBOT_EsperaTimeLigado() and (WBOT.qProx == nil or WBOT_QProxLonge()) then
 			local quem2, q2 = WBOT_QFimFalta(agora, membros)
 			if quem2 then
-				-- v2.131 (log do AKG, quest 275: o lider entregou no Sun Nan e esperou ali 300 s o AKG04 terminar; os
+				-- v2.131 (log do Char30, quest 275: o lider entregou no Sun Nan e esperou ali 300 s o Char18 terminar; os
 				-- Guards ficam longe): espera cacando no lugar onde cacou essa quest
 				local lg = WBOT.qLugar and WBOT.qLugar[q2]
 				if lg and lg[1] == c then

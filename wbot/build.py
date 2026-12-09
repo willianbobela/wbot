@@ -213,7 +213,8 @@ def versao(mods):
     return "?"
 
 
-FILA = ("frm_wbot_fila.lua", "frm_wbot_fila1.xml", "frm_wbot_fila2.xml")
+FILA = ("frm_wbot_fila.lua", "frm_wbot_fila1.xml", "frm_wbot_fila2.xml",
+        "frm_wbot_contas.lua", "frm_wbot_contas.xml", "frm_wbot_mundo.xml")   # v2.144: contas na tela de login
 CYC = ("wbot_cyc_o.lua", "wbot_cyc_n.lua")   # v2.119: dados da aba Cyclopedia (ferramentas/evtool/wbot_cyclo.py)
 
 
@@ -225,7 +226,9 @@ def montar(gravar=True, saida=SAIDA):
         luabc.compilar(tudo, "frm_wbot.lua")
     except SyntaxError as e:
         raise Falha("sintaxe do arquivo inteiro: %s" % e)
-    luabc.compilar(open(os.path.join(AQUI, "fila", FILA[0]), "rb").read().decode("latin-1"), FILA[0])
+    for n in FILA:
+        if n.endswith(".lua"):
+            luabc.compilar(open(os.path.join(AQUI, "fila", n), "rb").read().decode("latin-1"), n)
     if gravar:
         open(saida, "wb").write(tudo.replace("\n", "\r\n").encode("latin-1"))
         # v2.3: a janela tambem e fonte (src/frm_wbot.xml): vai igual para o release

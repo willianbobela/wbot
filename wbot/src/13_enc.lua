@@ -195,7 +195,7 @@ function WBOT_EncAviso(txt)
 	WBOT_Estado(txt)
 end
 
--- v2.138 (logs Char12/AKG14: "ENC item ... not found" e 30 min sem encantar, energia perdida): o id do objeto muda
+-- v2.138 (logs Char12/Char28: "ENC item ... not found" e 30 min sem encantar, energia perdida): o id do objeto muda
 -- quando o personagem reloga; antes so a arma com o id antigo era achada no corpo. Agora: id; senao o mesmo tipo
 -- equipado (arma / assistente 1 / 2); senao o mesmo tipo na bolsa. Devolve id, parte (equipado) ou nil.
 function WBOT_EncResolver(oid, cls)
@@ -301,18 +301,21 @@ function WBOT_EncTick()
 	E.prox1 = agora + 1
 	local mx, my = uiGetMousePosition()
 	local c, x, y = WBOT_Posicao()
-	local hp = uiGetMyInfo("Hp")
+	local hp, hpMax = uiGetMyInfo("Hp")
 	-- v2.139 (logs Char11/Char12/Char9: tirava a arma e 1 s depois devolvia, 30+ vezes, sem encantar): no encantar pedido
 	-- pelo bot (E.forcar = a tarefa, que agora vai ate a arma voltar) so conta apanhar; andar e o mouse nao cancelam
 	-- (o tick segura o bot parado). No "away 5 min" vale a regra antiga (mouse, posicao ou HP).
-	local apanhou = hp and E.hp and hp < E.hp
+	-- v2.177 (log do Char6 em 09/12: a cada 5 min tirava a arma e 1 s depois devolvia, sem encantar): tirar a arma
+	-- baixa a vida maxima e a vida, e isso contava como apanhar. Vida maxima menor ou logo depois de tirar = nao conta.
+	local apanhou = hp and E.hp and hp < E.hp and not (hpMax and E.hpMax and hpMax < E.hpMax)
+		and not (E.tirouAte and agora < E.tirouAte - 7)
 	local mexeu
 	if E.forcar then
 		mexeu = apanhou
 	else
 		mexeu = (mx ~= E.mx or my ~= E.my) or (x ~= nil and E.x ~= nil and (math.abs(x - E.x) + math.abs(y - E.y) > 1)) or apanhou
 	end
-	E.mx, E.my, E.x, E.y, E.hp = mx, my, x, y, hp
+	E.mx, E.my, E.x, E.y, E.hp, E.hpMax = mx, my, x, y, hp, hpMax
 	if WBOT.pagina == "enc" and math.mod(math.floor(agora), 2) == 0 then pcall(WBOT_EncStatus) end
 	-- v1.81: desiste de esperar o personagem parar depois de WBOT_ENC_SEGURA s
 	-- v2.138: lutando (alvo vivo em batalha) o prazo do pedido nao corre: encanta quando a luta acabar
@@ -657,7 +660,7 @@ function WBOT_EncDepoisQuests()
 	WBOT_EncForcar("quests done")
 end
 
--- v2.141 (print do usuario: AKG09 lutando com os Fierce Tiger sem arma; "em hipotese nenhuma o jogador deve ficar sem
+-- v2.141 (print do usuario: Char23 lutando com os Fierce Tiger sem arma; "em hipotese nenhuma o jogador deve ficar sem
 -- arma durante batalha, forcar o uso dela"): com o bot ligado, arma (talisma principal) fora do corpo = equipa antes
 -- de qualquer luta: a arma que estava no corpo por ultimo (WBotArmaOid/WBotArmaCls, gravados enquanto equipada), o
 -- item da vez do Enhance ou qualquer arma da bolsa. Tenta a cada WBOT_ARMA_TENTAR s; sem apanhar nao puxa mob;

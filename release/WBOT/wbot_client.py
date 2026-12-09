@@ -42,6 +42,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # v2.180: o Python portatil nao poe a pasta do script
+import wbot_login                                                 # noqa: E402  (login automatico)
+
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.OpenProcess.restype = W.HANDLE
 k32.VirtualAllocEx.restype = ctypes.c_void_p
@@ -130,6 +133,31 @@ OFICIAL_6403 = {
     # widget com o pai escolhido (this = ui_mgr; 0, pai, no, 0; ret 0x10), o mesmo que o ui_carrega chama
     "fila": 0x7A2360, "fila_orig": bytes.fromhex("6aff6818ebdf00"),
     "ui_filho": 0xC9C310, "ui_filho_orig": bytes.fromhex("6aff689893e400"),
+    # v2.144: tela de login (UiLayerLogin, vtable 0xEADBB4 entrada 14 = ao entrar na tela: mostra o layLogin, poe o foco
+    # no edtUsername e le [User] Account do config.ini). [this+0xbc] = layLogin, +0xf4 = frmLogin, +0xc0 = edtUsername,
+    # +0xc4 = edtPassword (UiLayerLogin 0x79F520)
+    "login": 0x79E9E0, "login_orig": bytes.fromhex("6aff6898e7df00"),
+    # v2.180: senha entregue por dentro do client ("WBOTJ", montar_senha; ver wbot_login.py). A senha do login nao fica
+    # no campo: cada letra vai ao script de protecao help_lgs.xml ([UiLayerLogin+0x2ac], Lua proprio chamado por
+    # 0x4568A0(obj, nome, formato, ...)), que injeta letras falsas pelo teclado do Windows (PE 0x79CA30 -> evento "SI"
+    # -> 0x79CE60 -> OnSI -> keybd_event) e descarta letra real igual a uma falsa que nao voltou.
+    "telas": 0x113E2F8, "tela_login": 0x10, "login_vt": 0xEADBB4,     # gerente de telas; [gerente+0x10] = UiLayerLogin
+    "lua_chama": 0x4568A0, "lua_chama_orig": bytes.fromhex("558bec83e4c0"),
+    "ok_login": 0x79E290, "ok_login_orig": bytes.fromhex("568bf1e868fbffff"),   # clique no OK (thiscall, ret 8)
+    "pe_fn": 0x79CA30, "pe_orig": bytes.fromhex("83ec088b4c2410"),            # PE do script = poe o evento "SI"
+    "si_fn": 0x79CE60, "si_orig": bytes.fromhex("568bf190"),                  # tratador do "SI" (thiscall, ret 4)
+    # poe 1 letra no desenho do EditBox (thiscall, arg = letra; ret 4), a mesma que o OnChar do campo chama
+    "senha_letra": 0xC2F570, "senha_letra_orig": bytes.fromhex("6aff681711e400"),
+    # v2.162 (pedido do usuario: "Connection interrupted" na pre-fila do mundo volta a selecao de mundos e tenta de novo
+    # sem digitar a senha): o mundo escolhido fica na tela de personagens (UiLayerSelectCharacter/1/2, vtable entrada
+    # 17 = conexao caiu: caixa "server_disconnect" cujo OK vai ao gs_start). Gancho conta as quedas (diag+0x1D0); a
+    # entrada 14 (0x7A48E0, comum as 3; [this+0xbc] = laySelectChar) carrega frm_wbot_mundo.xml (diag+0x1D4 = ultimo
+    # laySelectChar com ele). "WBOTX" fecha as caixas de mensagem abertas (0xBDE700, ecx = 0x12C52B8; o proprio jogo
+    # chama ao trocar de tela).
+    "desc": (0x7A4520, 0x7A4660, 0x7A47A0),
+    "desc_orig": (bytes.fromhex("6aff6860eedf00"), bytes.fromhex("6aff6890eedf00"), bytes.fromhex("6aff68c0eedf00")),
+    "selchar": 0x7A48E0, "selchar_orig": bytes.fromhex("568bf18b8ebc000000"),
+    "msg_fecha": 0xBDE700, "ui_msgs": 0x12C52B8,
     "assinaturas": {
         0xEABBC0: b"TargetNearestEnemy\x00",
         0xE5E4D9: bytes.fromhex("68c0bbea00b9f0cf1301"),   # push "TargetNearestEnemy"; mov ecx,0x113cff0
@@ -298,6 +326,22 @@ def montar_tab(a, p, diag=None, xml_addr=None):
             a.b += b"\xE9" + bytes(4)   # jmp c_carrega_i (montar_chat)
             a.fix.append((len(a.b) - 4, "c_carrega_i", 4))
             a.label("t_naor")
+        if p.get("revive"):
+            # v2.156 "WBOTU": aceita o reviver da Fay (o mesmo que o "Yes" da caixa); sem pedido o servidor ignora
+            a("80f955")              # cmp cl,'U'
+            a.j8(0x75, "t_naou")
+            a("6a006a00")            # push 0; push 0
+            a.call(p["revive"])      # ret 8 (nao usa ecx)
+            a("33c0c3")              # xor eax,eax; ret
+            a.label("t_naou")
+        if p.get("msg_fecha"):
+            # v2.162 "WBOTX": fecha as caixas de mensagem abertas ("Login server is busy", "Connection interrupted")
+            a("80f958")              # cmp cl,'X'
+            a.j8(0x75, "t_naox")
+            a("b9", p["ui_msgs"])    # mov ecx,ui_msgs
+            a.call(p["msg_fecha"])   # thiscall, sem argumentos
+            a("33c0c3")              # xor eax,eax; ret
+            a.label("t_naox")
         if p.get("fila"):
             # v2.77 "WBOTQ": a janelinha da fila esta viva (o gancho nao carrega outra)
             a("80f951")              # cmp cl,'Q'
@@ -365,6 +409,18 @@ def montar_tab(a, p, diag=None, xml_addr=None):
         a.label("t_v_fim")
         a("33c0c3")                  # xor eax,eax; ret
         a.label("t_naov")
+        if p.get("lua_chama"):
+            # v2.180 "WBOTJ<f>": entrega a senha que o WBOT.bat pos em diag+0x130 ao script de protecao do login e, com
+            # f = '1', aperta o OK (montar_senha, no bloco do login; endereco em diag+0x1B0, 0 = sem o recurso)
+            a("80f94a")              # cmp cl,'J'
+            a.j8(0x75, "t_naoj")
+            a("a1", diag + 0x1B0)    # mov eax,[diag+0x1B0]
+            a("85c0")                # test eax,eax
+            a.j8(0x74, "t_j_nada")
+            a("ffe0")                # jmp eax  ([esp+4] = texto, o retorno e o do uiSendTestEvent)
+            a.label("t_j_nada")
+            a("33c0c3")              # xor eax,eax; ret
+            a.label("t_naoj")
         a("80f945")                  # cmp cl,'E'
         a.j8(0x75, "t_conta")
         a("56")                      # push esi
@@ -485,7 +541,13 @@ def montar_fila(a, p, diag, xml1, xml2):
     a.label("f_orig")
     a(p["fila_orig"].hex())
     a.jmp(p["fila"] + len(p["fila_orig"]))
-    a.label("f_carrega")             # stdcall (xml, pai)
+    emitir_carrega(a, p, "f_")
+    return ini
+
+
+def emitir_carrega(a, p, pre):
+    """stdcall carrega(xml, pai): le o xml e cria o widget dentro do pai (0 = camada atual). Rotulo pre + "carrega"."""
+    a.label(pre + "carrega")
     a("558bec")
     a("81ec", 0x200)
     a("53")                          # push ebx (a flag fica guardada na pilha)
@@ -497,31 +559,30 @@ def montar_fila(a, p, diag, xml1, xml2):
     a("8d8d", -0x200)
     a.call(p["doc_parse"])           # ret 0x10
     a("84c0")
-    a.j8(0x74, "f_fim")
+    a.j8(0x74, pre + "fim")
     a("8b85", -0x200 + 0x40)         # raiz
     a("85c0")
-    a.j8(0x74, "f_fim")
+    a.j8(0x74, pre + "fim")
     a("8a1d", p["mesmo_nome"])
     a("c605", p["mesmo_nome"]); a("01")
     a("8b0d", p["ui_mgr"])
     a("8b550c")                      # mov edx,[ebp+0xc]  (pai)
     a("85d2")
-    a.j8(0x74, "f_camada")
+    a.j8(0x74, pre + "camada")
     a("6a005052")                    # push 0; push raiz; push pai
     a("6a00")
     a.call(p["ui_filho"])            # ret 0x10
-    a.j8(0xEB, "f_carregou")
-    a.label("f_camada")
+    a.j8(0xEB, pre + "carregou")
+    a.label(pre + "camada")
     a("6a0050")
     a.call(p["ui_carrega"])          # ret 8
-    a.label("f_carregou")
+    a.label(pre + "carregou")
     a("881d", p["mesmo_nome"])
-    a.label("f_fim")
+    a.label(pre + "fim")
     a("8d8d", -0x200)
     a.call(p["doc_dtor"])
     a("5b8be55d")                    # pop ebx; mov esp,ebp; pop ebp
     a("c20800")                      # ret 8
-    return ini
 
 
 def xml_fila(pasta):
@@ -568,8 +629,422 @@ def por_fila(h, p, diag):
             and escrever(h, p["fila"], desvio(p["fila"], ini, len(p["fila_orig"]))))
 
 
+# ===== v2.144: lista das contas ja logadas na tela de login (so client oficial 6403) =====
+# A tela de login do oficial e nativa (lay_login.dat criptografado, quase sem Lua). Gancho na entrada da tela
+# (UiLayerLogin, p["login"]): na 1a vez para cada layLogin carrega frm_wbot_contas.xml dentro dele; o Lua
+# (frm_wbot_contas.lua) mostra as contas ao lado do quadro de login e, no clique, poe o nome no Account (a senha fica
+# com o jogador). A lista vem das pastas misc/account/<conta> que o proprio jogo cria ao logar: este programa grava
+# ui/wbot_contas.txt (a mais recente primeiro).
+def xml_contas(pasta):
+    base = os.path.join(pasta_dos_arquivos(pasta), "ui")
+    lua = os.path.join(base, "frm_wbot_contas.lua")
+    try:
+        x = open(os.path.join(base, "frm_wbot_contas.xml"), "rb").read()
+    except OSError:
+        return None
+    if not os.path.isfile(lua):
+        return None
+    lua = caminho_curto(lua).replace(os.sep, "/")
+    d = lua[:lua.rindex("/") + 1]
+    return x.replace(b"@DIR@", d.encode()).replace(b"@LUA@", lua.encode()).strip() + b"\0"
+
+
+def montar_login(a, p, diag, xml):
+    """Entrada da tela de login (thiscall, ecx = UiLayerLogin). Na 1a vez para cada layLogin ([ecx+0xbc]) carrega o
+    xml dentro dele (diag+0x100 = ultimo layLogin com a lista). Depois segue o original."""
+    ini = a.here()
+    a("890d", diag + 0x104)          # v2.147: mov [diag+0x104],ecx  (UiLayerLogin, para o "WBOTG")
+    a("8b81", 0xBC)                  # mov eax,[ecx+0xbc]
+    a("85c0")
+    a.j8(0x74, "l_orig")
+    a("3b05", diag + 0x100)          # cmp eax,[diag+0x100]
+    a.j8(0x74, "l_orig")
+    a("60")                          # pushad
+    a("a3", diag + 0x100)
+    a("50")                          # push pai (layLogin)
+    a("68", xml)
+    a.b += b"\xE8" + bytes(4); a.fix.append((len(a.b) - 4, "l_carrega", 4))
+    a("61")                          # popad
+    a.label("l_orig")
+    a(p["login_orig"].hex())
+    a.jmp(p["login"] + len(p["login_orig"]))
+    emitir_carrega(a, p, "l_")
+    return ini
+
+
+# ===== v2.180: senha entregue por dentro do client (ver wbot_login.py: por que a senha digitada saia errada) =====
+SENHA_NOMES = (b"d1\0", b"OnKC\0", b"ii:\0", b"iiii:\0")     # funcoes do script de protecao e formatos do 0x4568A0
+SENHA_LIMPA_FALSAS = 24      # d1(2,0): a fila de letras falsas tem no maximo 6
+SENHA_LIMPA_COPIA = 80       # d1(1,0): a copia escondida da senha (o campo aceita ate 31 letras)
+
+
+def montar_senha(a, p, diag, dados):
+    """Rotina do "WBOTJ<f>" (chamada pelo desvio do uiSendTestEvent com [esp+4] = texto). dados = endereco dos nomes
+    (SENHA_NOMES, nessa ordem, a partir de dados). Ver o roteiro em wbot_login.py."""
+    d1, kc = dados, dados + 3
+    f2, f4 = kc + 5, kc + 9
+    sen = diag + 0x130
+    ini = a.here()
+    a("60")                              # pushad  ([esp+0x24] = texto)
+    a("ff05", diag + 0x1B8)              # inc dword [diag+0x1B8]  (chamadas)
+    a("c705", diag + 0x1B4, 1)           # status 1 = nada esperando
+    a("803d", sen); a("00")              # cmp byte [senha],0
+    a.j32(0x74, "s_fim")
+    a("c705", diag + 0x1B4, 2)           # status 2 = sem a tela de login
+    a("a1", p["telas"])                  # mov eax,[gerente de telas]
+    a("85c0")
+    a.j32(0x74, "s_apaga")
+    a("8b58" + "%02x" % p["tela_login"]) # mov ebx,[eax+0x10]  (UiLayerLogin)
+    a("85db")
+    a.j32(0x74, "s_apaga")
+    a("813b", p["login_vt"])             # cmp dword [ebx],vtable
+    a.j32(0x75, "s_apaga")
+    a("c705", diag + 0x1B4, 3)           # status 3 = sem o script
+    a("8bbbac020000")                    # mov edi,[ebx+0x2ac]
+    a("85ff")
+    a.j32(0x74, "s_apaga")
+    a("c705", diag + 0x1B4, 4)           # status 4 = sem o campo de senha
+    a("8bb3c4000000")                    # mov esi,[ebx+0xc4]
+    a("85f6")
+    a.j32(0x74, "s_apaga")
+    # 1. um '*' por letra no desenho do campo (o OK confere que o campo nao esta vazio)
+    a("33ed")                            # xor ebp,ebp
+    a.label("s_ast")
+    a("80bd", sen); a("00")              # cmp byte [ebp+senha],0
+    a.j8(0x74, "s_ast_fim")
+    a("6a2a")                            # push '*'
+    a("8bce")                            # mov ecx,esi
+    a.call(p["senha_letra"])             # ret 4
+    a("45")                              # inc ebp
+    a("83fd7f")                          # cmp ebp,0x7f
+    a.j8(0x72, "s_ast")
+    a.label("s_ast_fim")
+    # 2. zera a fila de letras falsas e a copia escondida: d1(2,0) e d1(1,0) do proprio script
+    for qual, vezes, rot in ((2, SENHA_LIMPA_FALSAS, "s_l2"), (1, SENHA_LIMPA_COPIA, "s_l1")):
+        a("68", vezes)                   # push contador
+        a.label(rot)
+        a("6a00")                        # push 0
+        a("6a%02x" % qual)               # push 2 / 1
+        a("68", f2)                      # push "ii:"
+        a("68", d1)                      # push "d1"
+        a("57")                          # push edi
+        a.call(p["lua_chama"])           # cdecl
+        a("83c414")                      # add esp,0x14
+        a("ff0c24")                      # dec dword [esp]
+        a.j8(0x75, rot)
+        a("83c404")                      # add esp,4
+    # 3. cada letra ao script, como o campo faz: OnKC(0, posicao, 3, letra)
+    a("33ed")                            # xor ebp,ebp
+    a.label("s_kc")
+    a("0fb685", sen)                     # movzx eax,byte [ebp+senha]
+    a("85c0")
+    a.j8(0x74, "s_kc_fim")
+    a("50")                              # push letra
+    a("6a03")                            # push 3 (tipo "letra")
+    a("55")                              # push posicao
+    a("6a00")                            # push 0 (this: so vai ao PE, desligado)
+    a("68", f4)                          # push "iiii:"
+    a("68", kc)                          # push "OnKC"
+    a("57")                              # push edi
+    a.call(p["lua_chama"])
+    a("83c41c")                          # add esp,0x1c
+    a("45")
+    a("83fd7f")
+    a.j8(0x72, "s_kc")
+    a.label("s_kc_fim")
+    a("8d8500010000")                    # lea eax,[ebp+0x100]
+    a("a3", diag + 0x1B4)                # status 0x100+n
+    # 4. apaga a senha da memoria e, com "WBOTJ1", aperta o OK do login
+    a("bf", sen); a("b980000000"); a("33c0"); a("f3aa")     # rep stosb
+    a("8b442424")                        # mov eax,[esp+0x24]  (texto)
+    a("80780531")                        # cmp byte [eax+5],'1'
+    a.j8(0x75, "s_fim")
+    a("6a006a00")                        # push 0; push 0
+    a("8bcb")                            # mov ecx,ebx
+    a.call(p["ok_login"])                # ret 8
+    a.j8(0xEB, "s_fim")
+    a.label("s_apaga")
+    a("bf", sen); a("b980000000"); a("33c0"); a("f3aa")
+    a.label("s_fim")
+    a("61")                              # popad
+    a("33c0c3")                          # xor eax,eax; ret
+    return ini
+
+
+def com_senha(h, p):
+    """O recurso do WBOTJ so se todos os trechos usados batem (as letras falsas podem ja estar desligadas por nos)."""
+    if not p.get("lua_chama"):
+        return False
+    for ad, orig, nosso in ((p["lua_chama"], p["lua_chama_orig"], None), (p["ok_login"], p["ok_login_orig"], None),
+                            (p["senha_letra"], p["senha_letra_orig"], None), (p["pe_fn"], p["pe_orig"], b"\xC3"),
+                            (p["si_fn"], p["si_orig"], b"\xC2\x04\x00")):
+        b = ler(h, ad, len(orig))
+        if not b or not (b == orig or (nosso and b.startswith(nosso))):
+            return False
+    return True
+
+
+def por_senha(h, p, diag):
+    """Monta o WBOTJ num bloco proprio, desliga as letras falsas e grava o endereco em diag+0x1B0."""
+    if not com_senha(h, p):
+        return False
+    cave = k32.VirtualAllocEx(h, None, 0x400, 0x3000, 0x40)
+    if not cave:
+        return False
+    dados = cave + 0x380
+    a = Asm(cave)
+    ini = montar_senha(a, p, diag, dados)
+    cod = a.bytes()
+    if len(cod) > 0x380 or not escrever(h, cave, cod) or not escrever(h, dados, b"".join(SENHA_NOMES)):
+        return False
+    if not (escrever(h, p["pe_fn"], b"\xC3") and escrever(h, p["si_fn"], b"\xC2\x04\x00")):
+        return False
+    return escrever(h, diag + 0x1B0, struct.pack("<I", ini))
+
+
+def com_login(h, p):
+    """Perfil com o gancho do login so se a entrada da tela (original ou ja desviada por nos) e o carregador batem."""
+    if "login" in p:
+        b = ler(h, p["login"], len(p["login_orig"]))
+        u = ler(h, p["ui_filho"], len(p["ui_filho_orig"]))
+        if u == p["ui_filho_orig"] and b and (b == p["login_orig"] or (b[:1] == b"\xE9" and b[5:] == b"\x90\x90")):
+            return p
+    return {k: v for k, v in p.items() if k != "login"}
+
+
+def por_login(h, p, diag):
+    """Monta o gancho da tela de login num bloco proprio e o liga. Falhou = o resto do WBOT continua igual."""
+    p = com_login(h, p)
+    if not p.get("login"):
+        return False
+    pasta = pasta_do_client(h) or ""
+    wbot_login.Contas(pasta, os.path.join(pasta_dos_arquivos(pasta), "ui")).gravar_lista()
+    x = xml_contas(pasta)
+    if not x:
+        return False
+    cave = k32.VirtualAllocEx(h, None, 0x400 + len(x), 0x3000, 0x40)
+    if not cave:
+        return False
+    a = Asm(cave)
+    ini = montar_login(a, p, diag, cave + 0x400)
+    cod = a.bytes()
+    ok = (len(cod) <= 0x400 and escrever(h, cave, cod) and escrever(h, cave + 0x400, x)
+          and escrever(h, p["login"], desvio(p["login"], ini, len(p["login_orig"]))))
+    if ok and not por_senha(h, p, diag):
+        print("login: this client does not have the expected login code: saved passwords cannot be delivered",
+              flush=True)
+    return ok
+
+
+# ===== v2.162: queda na tela de personagens / selecao de mundos (so oficial 6403) =====
+def xml_mundo(pasta):
+    base = os.path.join(pasta_dos_arquivos(pasta), "ui")
+    lua = os.path.join(base, "frm_wbot_contas.lua")
+    try:
+        x = open(os.path.join(base, "frm_wbot_mundo.xml"), "rb").read()
+    except OSError:
+        return None
+    if not os.path.isfile(lua):
+        return None
+    lua = caminho_curto(lua).replace(os.sep, "/")
+    d = lua[:lua.rindex("/") + 1]
+    return x.replace(b"@DIR@", d.encode()).replace(b"@LUA@", lua.encode()).strip() + b"\0"
+
+
+def com_mundo(h, p):
+    """Perfil com os ganchos da tela de personagens so se todos os trechos (originais ou ja desviados) batem."""
+    if "selchar" in p:
+        ok = ler(h, p["ui_filho"], len(p["ui_filho_orig"])) == p["ui_filho_orig"]
+        for ad, orig in list(zip(p["desc"], p["desc_orig"])) + [(p["selchar"], p["selchar_orig"])]:
+            b = ler(h, ad, len(orig))
+            n = len(orig) - 5
+            if not b or not (b == orig or (b[:1] == b"\xE9" and b[5:] == b"\x90" * n)):
+                ok = False
+        if ok:
+            return p
+    return {k: v for k, v in p.items() if k not in ("selchar", "desc")}
+
+
+def montar_mundo(a, p, diag, xml):
+    """Devolve [(endereco, inicio do desvio, tamanho)]: as 3 entradas 'conexao caiu' (somam 1 em diag+0x1D0) e a
+    entrada da tela de personagens (carrega o xml no laySelectChar uma vez por laySelectChar)."""
+    r = []
+    for k, (ad, orig) in enumerate(zip(p["desc"], p["desc_orig"])):
+        r.append((ad, a.here(), len(orig)))
+        a("ff05", diag + 0x1D0)      # inc dword [diag+0x1D0]
+        a(orig.hex())
+        a.jmp(ad + len(orig))
+    r.append((p["selchar"], a.here(), len(p["selchar_orig"])))
+    a("8b81", 0xBC)                  # mov eax,[ecx+0xbc]  (laySelectChar)
+    a("85c0")
+    a.j8(0x74, "m_orig")
+    a("3b05", diag + 0x1D4)
+    a.j8(0x74, "m_orig")
+    a("60")                          # pushad
+    a("a3", diag + 0x1D4)
+    a("50")
+    a("68", xml)
+    a.b += b"\xE8" + bytes(4); a.fix.append((len(a.b) - 4, "m_carrega", 4))
+    a("61")                          # popad
+    a.label("m_orig")
+    a(p["selchar_orig"].hex())
+    a.jmp(p["selchar"] + len(p["selchar_orig"]))
+    emitir_carrega(a, p, "m_")
+    return r
+
+
+def por_mundo(h, p, diag):
+    p = com_mundo(h, p)
+    if not p.get("selchar"):
+        return False
+    x = xml_mundo(pasta_do_client(h) or "")
+    if not x:
+        return False
+    cave = k32.VirtualAllocEx(h, None, 0x400 + len(x), 0x3000, 0x40)
+    if not cave:
+        return False
+    a = Asm(cave)
+    ganchos = montar_mundo(a, p, diag, cave + 0x400)
+    cod = a.bytes()
+    if len(cod) > 0x400 or not escrever(h, cave, cod) or not escrever(h, cave + 0x400, x):
+        return False
+    return all(escrever(h, ad, desvio(ad, ini, n)) for ad, ini, n in ganchos)
+
+
+# v2.180: o que o wbot_login usa daqui (amb)
+def log(*a):
+    print(*a, flush=True)
+
+
+def pasta_ui(pasta):
+    return os.path.join(pasta_dos_arquivos(pasta), "ui")
+
+
+def pasta_do_pid(pid):
+    h = k32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return None
+    try:
+        return pasta_do_client(h)
+    finally:
+        k32.CloseHandle(h)
+
+
+def tecla(vk):
+    return u32.GetAsyncKeyState(vk)
+
+
+def enter(pid):
+    return enter_em(pid)
+
+
+def pid_da_frente():
+    fg = u32.GetForegroundWindow()
+    if not fg:
+        return 0
+    dono = W.DWORD()
+    u32.GetWindowThreadProcessId(fg, ctypes.byref(dono))
+    return dono.value
+
+
+def enter_em(pid):
+    """Enter na janela do jogo (PostMessage, segundo plano): fecha a caixa de mensagem pelo OK dela."""
+    j = janela_do_pid(pid)
+    if j is None:
+        return False
+    sc = u32.MapVirtualKeyW(0x0D, 0)
+    for alvo in {j[0], _janela_no_ponto(j[0], W.POINT(j[1] // 2, j[2] // 2))[0]}:
+        u32.PostMessageW(alvo, 0x0100, 0x0D, 1 | (sc << 16))
+        u32.PostMessageW(alvo, 0x0101, 0x0D, 1 | (sc << 16) | 0xC0000000)
+    return True
+
+
+# v2.170 (pedido do usuario): "+ Open" na lista Accounts abre as contas marcadas, cada uma num client novo, e entra com
+# a senha salva no mundo da conta. O launcher (game.exe) so chama client.exe com a linha " ur;name=..;ip=..;port=..;ra=.."
+# (strings 0xfc9a8..; o "ra" vem do GetAdaptersAddresses): o WBOT.bat copia essa linha de um client aberto (guardada em
+# ui/wbot_launch.txt) e abre o client.exe direto com ela, sem a tela do launcher. O Lua grava ui/wbot_abrir.txt =
+# "seq TAB conta TAB conta..."; cada client novo recebe "abrir TAB conta" quando a tela de login dele avisa.
+def linha_launcher(pasta):
+    """Linha de comando que o launcher passa ao client (de um client aberto desta pasta; senao a guardada)."""
+    arq = os.path.join(pasta_dos_arquivos(pasta), "ui", "wbot_launch.txt")
+    exe = os.path.normcase(os.path.join(pasta, "client.exe"))
+    try:
+        cmd = ("Get-CimInstance Win32_Process -Filter \"Name='client.exe'\" | ForEach-Object { $_.ExecutablePath + "
+               "[char]9 + $_.CommandLine }")
+        saida = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True,
+                               errors="replace", timeout=20, creationflags=0x08000000).stdout
+        for l in saida.splitlines():
+            ex, _, linha = l.partition("\t")
+            if " ur;" in " " + linha and ex.strip() and os.path.normcase(ex.strip()) == exe:
+                linha = " " + linha[linha.index("ur;"):].strip()
+                try:
+                    with open(arq, "w", encoding="utf-8", newline="") as f:
+                        f.write(linha + "\n")
+                except OSError:
+                    pass
+                return linha
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        l = open(arq, encoding="utf-8").readline().rstrip("\r\n")
+        return l if "ur;" in l else None
+    except OSError:
+        return None
+
+
+def abrir_client(pasta, linha):
+    try:
+        p = subprocess.Popen(linha, executable=os.path.join(pasta, "client.exe"), cwd=pasta)
+        return p.pid
+    except OSError as e:
+        print("could not open client.exe:", e, flush=True)
+        return None
+
+
+# v2.156 cave mode: o "Yes" da caixa "[X] is trying to revive you here" chama uma funcao que manda
+# cev_user_revive_response(true) = EvParam {'b', 1} (Nimbus 0x827F50: sub esp,8; push esi; push <canal>; mov byte
+# [esp+8],'b'; mov esi,1; call; mov ecx,eax; call; mov ecx,[esp+4]; push esi; push ecx; push <evento>; push 0; mov
+# ecx,eax; call <envia>; ...; ret 8). O servidor (CGsSkillSvr::ProcessClient_UserReviveResponse) so revive se ha um
+# pedido pendente ([user+0xdb4] = quem lancou o Revive); sem pedido nao faz nada. Achado por padrao na memoria e
+# conferido pelo construtor do evento ("cev_user_revive_response").
+REVIVE_OK = re.compile(rb"\x83\xec\x08\x56\x68....\xc6\x44\x24\x08\x62\xbe\x01\x00\x00\x00\xe8....\x8b\xc8"
+                       rb"\xe8....\x8b\x4c\x24\x04\x56\x51\x68(....)\x6a\x00\x8b\xc8\xe8....\x5e\x83\xc4\x08"
+                       rb"\xc2\x08\x00", re.S)
+_REVIVE_CACHE = {}
+
+
+def revive_de(h):
+    """Endereco da funcao do "Yes" do reviver (0 = nao achou)."""
+    try:
+        pid = k32.GetProcessId(h)
+    except Exception:
+        pid = 0
+    if pid and pid in _REVIVE_CACHE:
+        return _REVIVE_CACHE[pid]
+    img = b"".join(ler(h, a, 0x10000) or bytes(0x10000) for a in range(0x401000, 0x1600000, 0x10000))
+    achou = 0
+    s = img.find(b"cev_user_revive_response\0")
+    if s >= 0:
+        sva = 0x401000 + s
+        m = re.search(re.escape(b"\x68" + struct.pack("<I", sva)) + rb"\xb9(....)", img, re.S)
+        if m:
+            ev = m.group(1)
+            for r in REVIVE_OK.finditer(img):
+                if r.group(1) == ev:
+                    achou = 0x401000 + r.start()
+                    break
+    if pid:
+        _REVIVE_CACHE[pid] = achou
+    return achou
+
+
 def com_time(h, p):
     """Perfil com o time (sair/aceitar) so se o tratador do convite e o esperado (ou ja desviado por nos)."""
+    if "revive" not in p:
+        try:
+            p = dict(p, revive=revive_de(h))
+        except Exception:
+            p = dict(p, revive=0)
     if "convite" not in p:
         return p
     b = ler(h, p["convite"], 7)
@@ -705,9 +1180,26 @@ def pasta_do_client(h):
 AQUI = os.path.dirname(os.path.abspath(sys.argv[0] if __name__ == "__main__" else __file__))
 
 
+def _lua_mtime(pasta):
+    try:
+        if os.path.isfile(os.path.join(pasta, "ui", "frm_wbot.xml")):
+            return os.path.getmtime(os.path.join(pasta, "ui", "frm_wbot.lua"))
+    except OSError:
+        pass
+    return None
+
+
 def pasta_dos_arquivos(pasta_client):
-    """Onde estao ui/frm_wbot.xml e ui/frm_wbot.lua: a pasta do WBOT extraido (a deste script) ou a do client."""
-    if os.path.isfile(os.path.join(AQUI, "ui", "frm_wbot.xml")):
+    """Onde estao ui/frm_wbot.xml e ui/frm_wbot.lua de UM client.
+    v2.155: cada client usa a ui/ da PROPRIA pasta quando ela tem o WBOT (igual ou mais novo que o da pasta deste
+    script). Antes era sempre a pasta do script: com clients de pastas diferentes, o WBOT.bat de uma pasta fechava o
+    ajudante da outra e refazia o patch do client de la com a ui/ errada (Lua, config e arquivos do time em outra
+    pasta: o WBOT "parava" naquele client). Sem WBOT na pasta do client = a pasta do script (WBOT extraido a parte)."""
+    mc = _lua_mtime(pasta_client) if pasta_client else None
+    ma = _lua_mtime(AQUI)
+    if mc is not None and (ma is None or mc >= ma - 2):
+        return pasta_client
+    if ma is not None:
         return AQUI
     return pasta_client
 
@@ -835,7 +1327,7 @@ def aplicar(pid):
     try:
         p = qual_client(h)
         if p is not None:
-            p = com_fila(h, com_time(h, dict(p, cam=camera_de(h, p))))
+            p = com_mundo(h, com_fila(h, com_time(h, dict(p, cam=camera_de(h, p)))))
         if p is None:
             atual = ler(h, NIMBUS["teste"], 8)
             if atual is None or atual == b"\0" * 8:
@@ -891,6 +1383,8 @@ def aplicar(pid):
         if not escrever(h, p["teste"], desvio(p["teste"], ini_tab, len(UI_TESTE_ORIG))):
             return "failed to write the TAB hook"
         por_fila(h, p, diag)   # v2.77
+        por_login(h, p, diag)  # v2.144
+        por_mundo(h, p, diag)  # v2.162
         extra = ' (type -wbot in chat to load the window, -interface for the default settings)' if xml else ""
         return f"patched {p['nome']} client (code at {cave:#x}){extra}"
     finally:
@@ -900,7 +1394,7 @@ def aplicar(pid):
 # v2.63: marca da versao do patch (diag+0x1C0). Um ajudante antigo ainda aberto (um --esperar por abertura de client)
 # aplicava o patch velho num client novo e o WBOT.bat novo via "already patched" e nao trocava (Nimbus sem o sair do
 # time da v2.62). Agora: patch sem esta marca = refeito; e o ajudante novo fecha os ajudantes antigos.
-PATCH_VER = b"WBOTP277"
+PATCH_VER = b"WBOTP2180"
 
 
 def marca_do_client(h, p):
@@ -951,9 +1445,23 @@ def reaplicar_chat(h, p):
     return f"chat hook replaced (flag at {flag:#x})"
 
 
+def login_do_patch_antigo(h, p):
+    """v2.149: layLogin (diag+0x100) e UiLayerLogin (diag+0x104) do patch que esta no client agora. O gancho da tela
+    de login so grava ao ENTRAR na tela: com o WBOT.bat aberto de novo e o client ja no login, o patch novo ficava sem
+    o UiLayerLogin e o "WBOTG" nao lia a senha (teste do usuario: "Save password" nao salvava)."""
+    b = ler(h, p["teste"], 5)
+    if not b or b[:1] != b"\xE9":
+        return None
+    cave = p["teste"] + 5 + struct.unpack("<i", b[1:5])[0]
+    v = ler(h, cave + 0xE00 + 0x100, 8)
+    if not v or v == bytes(8):
+        return None
+    return v
+
+
 def reaplicar_diag(h, p, so_lua, sufixo):
     """Refaz os dois desvios (TAB com diagnostico + chat) num client que ja tem o patch. Devolve o endereco do diag."""
-    p = com_fila(h, com_time(h, dict(p, cam=camera_de(h, p))))
+    p = com_mundo(h, com_fila(h, com_time(h, dict(p, cam=camera_de(h, p)))))
     xml, caminho = xml_da_janela(pasta_do_client(h) or "", so_lua, sufixo)
     if xml is None:
         return None, f"{caminho} not found"
@@ -962,6 +1470,7 @@ def reaplicar_diag(h, p, so_lua, sufixo):
     if not cave:
         return None, f"VirtualAllocEx failed ({ctypes.get_last_error()})"
     flag, diag = cave + 0xFF0, cave + 0xE00
+    herdado = login_do_patch_antigo(h, p)   # v2.149
     a = Asm(cave)
     ini_tab = montar_tab(a, p, diag, cave + 0x1000)
     ini_chat = montar_chat(a, p, cave + 0x1000, flag, (cave + 0x1000 + len(xml)) if xi else None)
@@ -975,8 +1484,12 @@ def reaplicar_diag(h, p, so_lua, sufixo):
           and escrever(h, p["teste"], desvio(p["teste"], ini_tab, len(UI_TESTE_ORIG))))
     if ok and ini_conv:
         ok = escrever(h, p["convite"], desvio(p["convite"], ini_conv, len(p["convite_orig"])))
+    if ok and herdado:
+        escrever(h, diag + 0x100, herdado)
     if ok:
         por_fila(h, p, diag)   # v2.77
+        por_login(h, p, diag)  # v2.144
+        por_mundo(h, p, diag)  # v2.162
     return cave, ("ok" if ok else "failed to write")
 
 
@@ -1027,6 +1540,12 @@ u32.IsIconic.argtypes = [W.HWND]
 u32.ShowWindow.argtypes = [W.HWND, ctypes.c_int]
 u32.AttachThreadInput.argtypes = [W.DWORD, W.DWORD, W.BOOL]
 u32.keybd_event.argtypes = [W.BYTE, W.BYTE, W.DWORD, ctypes.c_size_t]
+u32.VkKeyScanW.argtypes = [W.WCHAR]
+u32.VkKeyScanW.restype = ctypes.c_short
+u32.MapVirtualKeyW.argtypes = [W.UINT, W.UINT]
+u32.MapVirtualKeyW.restype = W.UINT
+u32.GetKeyState.argtypes = [ctypes.c_int]
+u32.GetKeyState.restype = ctypes.c_short
 u32.mouse_event.argtypes = [W.DWORD, W.DWORD, W.DWORD, W.DWORD, ctypes.c_size_t]
 u32.BringWindowToTop.argtypes = [W.HWND]
 
@@ -1174,11 +1693,45 @@ class Vagas:
         return n
 
 
+class _Tee:
+    """v2.171: o que sai na janela do WBOT.bat vai tambem para ui/wbot_ajudante.txt (com hora; ate 2 MB)."""
+
+    def __init__(self, orig, arq):
+        self.orig, self.arq, self.ini = orig, arq, True
+
+    def write(self, t):
+        try:
+            self.orig.write(t)
+        except Exception:
+            pass
+        try:
+            if os.path.exists(self.arq) and os.path.getsize(self.arq) > 2 << 20:
+                os.replace(self.arq, self.arq + ".old")
+            with open(self.arq, "a", encoding="utf-8", errors="replace") as fl:
+                for parte in t.splitlines(True):
+                    if self.ini and parte.strip():
+                        fl.write(time.strftime("%d/%m %H:%M:%S "))
+                    fl.write(parte)
+                    self.ini = parte.endswith("\n")
+        except OSError:
+            pass
+        return len(t)
+
+    def flush(self):
+        try:
+            self.orig.flush()
+        except Exception:
+            pass
+
+
 def ajudante_clique(ja_feitos=()):
+    if not isinstance(sys.stdout, _Tee):
+        sys.stdout = _Tee(sys.stdout, os.path.join(AQUI, "ui", "wbot_ajudante.txt"))
     print("Click helper running: keep this window open (it right-clicks quest objects for the bot). Ctrl+C to quit.",
           flush=True)
     vistos = {}      # pid -> [handle, endereco, ultimo valor]
     prox_busca = 0
+    login = wbot_login.Gerente(sys.modules[__name__])   # v2.180: login automatico (wbot_login.py)
     vagas = Vagas()   # v2.50
     sits = {}         # v2.96: pid -> {"info": (G, desl) / False, "nome": bytes, "pastas": [...]}
     sit_seq, prox_sit = 0, 0
@@ -1188,6 +1741,8 @@ def ajudante_clique(ja_feitos=()):
             print("client limit released (you can open more clients)", flush=True)
         if agora >= prox_busca:
             prox_busca = agora + 3
+            if login.busca_rapida():
+                prox_busca = agora + 0.5     # v2.170: client novo do "+ Open": aplica antes da tela de login abrir
             atuais = set(clients())
             for pid in list(vistos):
                 if pid not in atuais:
@@ -1208,6 +1763,10 @@ def ajudante_clique(ja_feitos=()):
                     d = diag_do_client(pid)
                     if d:
                         vistos[pid] = _estado(d)
+        try:
+            login.passo(agora, {pid: (d[0], d[1] - 2) for pid, d in vistos.items()})    # v2.180
+        except Exception as e:
+            print("login: error", repr(e), flush=True)
         for pid, d in vistos.items():
             v = ler(d[0], d[1] - 2, 16)          # contadores A..P (C = clique direito no centro, K = clique esquerdo)
             if v is None:

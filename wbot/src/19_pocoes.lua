@@ -174,6 +174,13 @@ function WBOT_PotCusto(c, x, y, tc, tx, ty, agora)
 	local ruim = (WBOT.follow and WBOT.follow.ruim) or {}
 	local daqui = WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, ruim, agora)
 	local como = "walk/stations"
+	-- v2.178 (Char12 09/12: "Failed to auto-path [Market of Clear Water Dam -> Violent Wind Valley]"): outro mapa sem
+	-- caminho conhecido (sem estacoes que levem ate la) dava o custo fixo de "outro mapa" e o bot ia pelo auto path
+	-- do jogo, que nao passa de um mapa para o outro. Sem plano = sem caminho.
+	if c ~= tc then
+		local okP, pl = pcall(WBOT_FollowPlano, c, x, y, tc, tx, ty, lv, ruim, agora)
+		if not (okP and pl) then daqui, como = 99999, "no known way" end
+	end
 	local okI, itens = pcall(WBOT_FollowScItens, c)
 	if okI and itens and table.getn(itens) > 0 and not WBOT_EmStoneCity(c, x, y) then
 		local deSC = WBOT_FOLLOW_SC_CUSTO + WBOT_FollowCusto(1, 178, -516, tc, tx, ty, lv, ruim, agora)
@@ -204,14 +211,16 @@ function WBOT_PotEscolherLoja(agora, faltam)
 			end
 		end
 	end
+	-- v2.178: a melhor soma entre as lojas que tem caminho (antes so as de melhor soma, alcancaveis ou nao)
 	local esc, txts = nil, {}
 	for _, k in ipairs(cands) do
-		if k.soma == melhorSoma then
-			local l = k.loja
-			k.custo, k.como = WBOT_PotCusto(c, x, y, l[3], l[4], l[5], agora)
-			if k.custo < 99999 and (esc == nil or k.custo < esc.custo) then esc = k end
-			table.insert(txts, string.format("%s %d,%d map %d = %d (%s)", l[2], l[4], l[5], l[3], math.floor(math.min(k.custo, 99999)), k.como))
-		end
+		local l = k.loja
+		k.custo, k.como = WBOT_PotCusto(c, x, y, l[3], l[4], l[5], agora)
+		if k.custo < 99999 and (esc == nil or k.soma > esc.soma or (k.soma == esc.soma and k.custo < esc.custo)) then esc = k end
+		table.insert(txts, string.format("%s %d,%d map %d = %d (%s)", l[2], l[4], l[5], l[3], math.floor(math.min(k.custo, 99999)), k.como))
+	end
+	if esc == nil and table.getn(cands) > 0 and WBOT_Log then
+		pcall(WBOT_Log, "POT no shop with a known way for " .. table.concat(faltam, ", "))
 	end
 	if WBOT_Log then pcall(WBOT_Log, "POT shops for " .. table.concat(faltam, ", ") .. " (lv " .. lv .. "): " .. table.concat(txts, "; ")) end
 	return esc
@@ -360,7 +369,8 @@ function WBOT_PotIr(agora, faltam, botao)
 	local l = esc.loja
 	local npc = {l[3], l[4], l[5], l[2], l[1]}
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = "comprar", pot = {npc = npc, faltam = faltam}}
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = "comprar", pot = {npc = npc, faltam = faltam},
+		auto = not botao}   -- v2.161: sem botao = ida automatica (o Stop cancela)
 	local txt = string.format("out of %s: going to %s (%d,%d map %d, %s)", table.concat(faltam, ", "), tostring(l[2]), l[4], l[5], l[3], esc.como)
 	WBOT_PotSt(txt)
 	if WBOT_Log then pcall(WBOT_Log, "POT " .. txt .. (botao and " [button]" or "")) end

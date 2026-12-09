@@ -74,7 +74,14 @@ local TECLAS = {["Shortcut(16,1)"] = "W", ["Shortcut(16,2)"] = "J", ["Shortcut(1
 function uiHotkeyGetHotkeyName(ev) return TECLAS[ev] end
 function uiItemGetBagItemMaskValueByObjectId() return 0 end
 function uiSkill_GetMySkillMaskValue() return 0 end
-function Shortcut_TemplateShortcutShortcutButton_Process(bt) if bt == btMonta then PY.montar() elseif btUsos[bt] then PY.usar_item(btUsos[bt]) elseif bt == SIM_BT_CURA then PY.curar() end end
+function Shortcut_TemplateShortcutShortcutButton_Process(bt) if bt == btMonta then PY.montar() elseif btUsos[bt] then PY.usar_item(btUsos[bt]) elseif bt == SIM_BT_CURA then PY.curar() elseif bt == SIM_BT_REV then PY.reviver_outro() end end
+-- v2.156: tecla 8 da barra principal = Revive Spell da Fay
+function SIM_LIGAR_REVIVE()
+	SIM_WIDGET("MainBarShortcutGroup1")._visivel = true
+	SIM_BT_REV = SIM_WIDGET("btShortcut8")
+	SIM_BT_REV._dados = {EV_UI_SHORTCUT_TYPE_KEY = "EV_SHORTCUT_OBJECT_SKILL", EV_UI_SHORTCUT_CLASSID_KEY = 9002}
+	Local_Skill_UseSkillDispatcher = {IsProcessing = function() return false end, Target = function() end}
+end
 -- v2.122: tecla 7 da barra principal = cura da Fay (so nos cenarios que chamam)
 function SIM_LIGAR_CURA()
 	SIM_WIDGET("MainBarShortcutGroup1")._visivel = true
@@ -117,6 +124,7 @@ function uiSendTestEvent(ev)
 	end
 	if ev == "WBOTC" then PY.clique_centro() return end            -- v2.9: clique direito no centro da tela                 -- clique de verdade (Accept da janela da quest)
 	if ev == "WBOTL" then PY.sair_time() return end                 -- v2.49
+	if ev == "WBOTU" then PY.aceitar_reviver() return end           -- v2.156: aceita o Revive da Fay
 	local _, _, evid = string.find(ev, "^WBOTY(%d*)$")
 	if evid then PY.armar(evid) return end
 	local _, _, oid = string.find(ev, "^WBOTI(%d+)$")             -- clique no NPC pelo id do objeto

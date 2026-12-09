@@ -47,21 +47,41 @@ function WBOT_GuardaTime(agora)
 	return r
 end
 
+-- v2.143: fim da guarda: o ponto de caca volta a ser o de antes. Log do Char6 (07/12): a luta da guarda punha o
+-- WBOT.ini na posicao de quem encantava (133 de distancia) e nunca devolvia; depois disso o bot voltava ao lugar
+-- errado e, perto da loja, ficou 1,5 h em "Skipping unreachable target".
+function WBOT_GuardaIniCaca()
+	local G = WBOT.guarda
+	if G and G.ini then return G.ini end
+	return WBOT.ini
+end
+
+function WBOT_GuardaFim()
+	local G = WBOT.guarda
+	WBOT.guarda = nil
+	if G and G.ini and G.iniTrocado then
+		WBOT.ini = G.ini
+		WBOT.voltando, WBOT.voltaLuta = false, false
+		if WBOT_Log and G.ini[2] then pcall(WBOT_Log, string.format("GUARD back to the hunt point %d,%d",
+			math.floor(G.ini[2]), math.floor(G.ini[3]))) end
+	end
+end
+
 -- true = a guarda cuidou do tick; "cacar" = luta ali (a caca normal); false = nada a guardar
 function WBOT_Guarda(agora)
 	if not WBOT_GuardaLigada() or WBOT_EncantandoEu() then
-		WBOT.guarda = nil
+		WBOT_GuardaFim()
 		return false
 	end
 	-- v2.114: entregando/concluindo quest = termina antes (log: a guarda parava a entrega do Follow por 2 s)
 	if (WBOT.qEntregando or WBOT.qConcluir or WBOT_FilaOcupada()) and agora >= (WBOT.hpCaiuAte or 0) then
-		WBOT.guarda = nil
+		WBOT_GuardaFim()
 		return false
 	end
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return false end
 	if WBOT.caveRun or WBOT_FollowNaCave(c) or agora < (WBOT.rotaCaveAte or 0) then   -- cave / speed run: nada
-		WBOT.guarda = nil
+		WBOT_GuardaFim()
 		return false
 	end
 	local time = WBOT_GuardaTime(agora)
@@ -75,7 +95,7 @@ function WBOT_Guarda(agora)
 	if alvo == nil then
 		if WBOT.guarda then
 			if WBOT_Log then pcall(WBOT_Log, "GUARD " .. WBOT.guarda.nome .. " finished enhancing: back to normal") end
-			WBOT.guarda = nil
+			WBOT_GuardaFim()
 			WBOT_PerseguirFim()
 			WBOT_IrFim()
 		end
@@ -83,7 +103,7 @@ function WBOT_Guarda(agora)
 	end
 	local G = WBOT.guarda
 	if G == nil or G.nome ~= alvo.nome then
-		G = {nome = alvo.nome}
+		G = {nome = alvo.nome, ini = (G and G.ini) or WBOT.ini}   -- v2.143: ponto de caca de antes (volta no fim)
 		WBOT.guarda = G
 		if WBOT_Log then pcall(WBOT_Log, string.format("GUARD %s is enhancing at %d,%d: going to guard (%d away)",
 			alvo.nome, alvo.pos[2], alvo.pos[3], math.floor(ad))) end
@@ -111,6 +131,7 @@ function WBOT_Guarda(agora)
 			if WBOT_Log then pcall(WBOT_Log, "GUARD team attacked near " .. alvo.nome .. ": fighting") end
 		end
 		WBOT.ini = {c, alvo.pos[2], alvo.pos[3]}
+		G.iniTrocado = true
 		WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = false, false, false
 		WBOT.followAte = agora + 1
 		return "cacar"

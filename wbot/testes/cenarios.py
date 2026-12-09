@@ -2,6 +2,9 @@ import glob
 """Cenarios de teste do WBOT (rodar.py roda todos). Cada cenario devolve (ok, [linhas do relatorio])."""
 import math
 import os
+import shutil
+import tempfile
+import struct
 import sys
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -403,7 +406,7 @@ def quest_objetivos():
 
 
 def time_espera_vence_com_intervalos():
-    """v2.133 (log do AKG11: 1h10 em "Team: waiting AKG14 to finish quest 112"): um intervalo de mais de 10 s sem conferir
+    """v2.133 (log do Char25: 1h10 em "Team: waiting Char28 to finish quest 112"): um intervalo de mais de 10 s sem conferir
     (luta, entrega, morte) recomecava a conta dos 300 s e o lider esperava para sempre um membro (em Follow) que nunca
     termina o objetivo. Agora a espera vence em 300 s somados e so recomeca depois de 30 min sem conferir."""
     r = Relatorio("Time no modo Quest: espera pelo membro vence mesmo com intervalos")
@@ -421,11 +424,11 @@ def time_espera_vence_com_intervalos():
             SIM_ESP = {}
             local t = 1000
             for i = 1, 60 do
-                local quem = WBOT_QFimFalta(t, {{nome = "AKG14"}})
+                local quem = WBOT_QFimFalta(t, {{nome = "Char28"}})
                 table.insert(SIM_ESP, quem and 1 or 0)
                 t = t + 15   -- confere a cada 15 s (mais que os 10 s antigos)
             end
-            SIM_ESP_FIM = WBOT_QFimFalta(t + 1900, {{nome = "AKG14"}}) and 1 or 0
+            SIM_ESP_FIM = WBOT_QFimFalta(t + 1900, {{nome = "Char28"}}) and 1 or 0
         """)
         esp = [int(c.L.eval("SIM_ESP[%d]" % (i + 1))) for i in range(60)]
         ultimo = max([i for i, v in enumerate(esp) if v == 1] or [-1])
@@ -434,7 +437,7 @@ def time_espera_vence_com_intervalos():
         r.checa(sum(esp[25:]) == 0, "nao volta a esperar enquanto continua conferindo")
         r.checa(int(c.L.eval("SIM_ESP_FIM")) == 1, "depois de 30 min sem conferir, espera de novo")
         log = "".join(open(p2, encoding="latin-1").read() for p2 in glob.glob(w.dir + "/wbot_follow_Lider*"))
-        r.checa("gave up waiting AKG14 to finish quest 112" in log, "log da desistencia")
+        r.checa("gave up waiting Char28 to finish quest 112" in log, "log da desistencia")
         checa_erros(r, [c])
     finally:
         w.fechar()
@@ -826,6 +829,47 @@ WBOT_SetCfg('WBotLoot', '1'); WBOT_LootCarregar()
     return r
 
 
+def guarda_volta_ao_ponto():
+    """v2.143 (log do Char6 e do Char11, 07/12: "os jogadores nao retornaram a caca"): (1) a luta da guarda do
+    encantamento punha o ponto de caca na posicao de quem encantava e nunca devolvia; (2) na volta ao ponto um alvo
+    inalcancavel (ignorado) segurava a "luta na volta" para sempre ("Fighting while going back" / "Skipping unreachable
+    target"). Agora a guarda devolve o ponto e a volta anda."""
+    r = Relatorio("Guarda devolve o ponto de caca e a volta anda com alvo inalcancavel")
+    w = sim.Mundo(143)
+    try:
+        enc = w.add_char("Encanta", x=-90, y=0, campos=CAMPOS, hp=90000)
+        g = w.add_char("Guarda", x=35, y=0, campos=CAMPOS, hp=90000, dano=150)
+        w.formar_time("Encanta", ["Encanta", "Guarda"])
+        enc.carregar()
+        g.carregar()
+        g.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        ini0 = g.L.eval("WBOT.ini[2]")
+        enc.lua("WBOT.enc.rodando = true; WBOT.enc.rodandoDesde = WBOT_Agora() + 9999")
+        sim.rodar(w, 25)
+        lobo = w.add_mob(7002, "Raider", 1, enc.x + 4, enc.y + 2, hp=300, agressivo=10)
+        sim.rodar(w, 20)
+        r.checa(not lobo.vivo, "matou o mob que atacou perto de quem encanta")
+        enc.lua("WBOT.enc.rodando = false")
+        sim.rodar(w, 40)
+        ini = g.L.eval("WBOT.ini[2]")
+        r.checa(ini is not None and abs(float(ini) - float(ini0)) < 1, "ponto de caca de volta (%s, era %s)" % (ini, ini0))
+        r.checa(math.hypot(g.x - float(ini0), g.y) <= 40, "voltou para perto do ponto (%.0f,%.0f)" % (g.x, g.y))
+        # (2) na volta, com um mob inalcancavel atras de uma parede selecionado e ignorado
+        w.paredes = [((50, 4), (120, 4))]
+        mob = w.add_mob(7003, "Wall Wolf", 1, 100, 8, hp=300)
+        g.x, g.y = 100.0, 0.0
+        g.alvo = mob.id
+        g.lua("WBOT.voltando = true; WBOT.voltaLuta = true; WBOT.ignorados = WBOT.ignorados or {}; "
+              "WBOT.ignorados[%d] = WBOT_Agora() + 600" % mob.id)
+        sim.rodar(w, 40)
+        r.checa(math.hypot(g.x - float(ini0), g.y) <= 40, "andou de volta ao ponto com o alvo inalcancavel (%.0f,%.0f)" % (g.x, g.y))
+        checa_erros(r, [g])
+    finally:
+        w.fechar()
+    return r
+
+
 def volta_sem_caminho():
     """v2.74 (print do usuario: "Failed to auto-path" sem parar no Floating Ice Area): longe do ponto do Start e sem
     caminho de volta, o bot tenta trechos menores e depois caca onde esta, sem pedir o mesmo caminho para sempre."""
@@ -1046,7 +1090,7 @@ def fay_longe_e_montada():
 
 
 def follow_fay_cura_sem_efeito():
-    """v2.105 (log do AKG e das Fays AKG04/06/07): as Fays em Follow ficaram 2min44s em "Fay: healing AKG09 (45%)" (a
+    """v2.105 (log do Char30 e das Fays Char18/06/07): as Fays em Follow ficaram 2min44s em "Fay: healing Char23 (45%)" (a
     vida dele nao subia) e nao seguiram o lider, que foi 180 a frente. A cura que nao muda a vida e desistida e, com o
     seguido longe, a Fay segue em vez de ficar curando."""
     r = Relatorio("Follow: Fay presa curando nao larga o lider")
@@ -1075,7 +1119,7 @@ def follow_fay_cura_sem_efeito():
 
 
 def time_quest_reputacao():
-    """v2.113 (usuario: "peguei quest com AKG e os membros do time nao pegaram"): quest de reputacao fica fora da
+    """v2.113 (usuario: "peguei quest com Char30 e os membros do time nao pegaram"): quest de reputacao fica fora da
     tabela da rota (WBOT_QROTA); o time e o Follow so achavam quem da por ela. Agora WBOT_QDADOR (todas as quests).
     Um membro ja tinha feito a quest antes (reputacao se repete)."""
     r = Relatorio("Time e Follow: membros pegam a quest de reputacao do lider")
@@ -1197,7 +1241,7 @@ def correio_caixa_wbot():
 
 
 def bolsa_teste_mail():
-    """v2.111 (log do AKG07: o -wbotmail foi feito a 3 do Post Officer e a v2.110 dizia "OPENED away" so porque o
+    """v2.111 (log do Char21: o -wbotmail foi feito a 3 do Post Officer e a v2.110 dizia "OPENED away" so porque o
     servidor respondeu; a janela tinha fechado): o teste diz a distancia ate o Post Officer, avisa quando esta perto e
     so da OK se a janela continuar aberta; senao diz se o servidor nao respondeu ou se o client fechou a janela."""
     r = Relatorio("-wbotmail: distancia e janela que fica aberta")
@@ -1228,7 +1272,7 @@ def bolsa_teste_mail():
 
 
 def bolsa_cheia_vende():
-    """v2.110 (pedido do usuario; o AKG nao entregou a quest 86 com a bolsa cheia): bolsa cheia = vai ao NPC com
+    """v2.110 (pedido do usuario; o Char30 nao entregou a quest 86 com a bolsa cheia): bolsa cheia = vai ao NPC com
     "Sell Item" e vende so o que esta marcado na tabela Auto sell (aba Loot), em mais de uma venda se o carrinho
     encher; depois volta ao ponto de caca."""
     r = Relatorio("Bolsa cheia: vende os marcados")
@@ -1295,7 +1339,7 @@ def bolsa_nao_vende():
 
 
 def bolsa_marca_depois():
-    """v2.116 (log do AKG09: Others marcado depois do aviso "nothing marked" e o bot nao foi vender): marcar a tabela
+    """v2.116 (log do Char23: Others marcado depois do aviso "nothing marked" e o bot nao foi vender): marcar a tabela
     depois do aviso confere a bolsa na hora; o log diz por que nada contava."""
     r = Relatorio("Bolsa cheia: marcar depois do aviso vende na hora")
     w = sim.Mundo(116)
@@ -1469,7 +1513,7 @@ def follow_bolsa_junto():
 
 
 def bolsa_nao_volta_ao_time():
-    """v2.136 (log do AKG13: bolsa cheia, saiu para vender, o seguido entrou em luta e o Follow o trouxe de volta;
+    """v2.136 (log do Char27: bolsa cheia, saiu para vender, o seguido entrou em luta e o Follow o trouxe de volta;
     morreu e so depois vendeu): com a ida da bolsa em andamento quem segue nao volta para ajudar o time."""
     r = Relatorio("Bolsa cheia: indo vender nao volta para ajudar o time")
     w = sim.Mundo(236)
@@ -1506,7 +1550,7 @@ def bolsa_nao_volta_ao_time():
             if len(seg.vendidos) >= 10:
                 break
         mirou_b = any(al == b.id for (_t, _x, _y, al, _m, _h) in seg.amostras)
-        r.checa(mirou_b, "se defendeu: mirou o mob que o atacou no caminho")
+        r.checa(not mirou_b and len(seg.vendidos) >= 10, "v2.166: nao para para lutar no caminho, vai direto vender")
         r.checa(a.dano_de.get("Seguidor", 0) == 0, "nao voltou para bater no mob do time (dano %s)" % a.dano_de.get("Seguidor", 0))
         r.checa(volta == 0, "nao andou de volta para o seguido (%.0f)" % volta)
         r.checa(len(seg.vendidos) == 10, "vendeu os 10 itens (%d)" % len(seg.vendidos))
@@ -1619,18 +1663,18 @@ def bolsa_independentes():
 
 
 def follow_nao_monta_no_link():
-    """v2.118 (log da AKG09: Sync Mount apertou a montaria no mesmo segundo do clique no link da Snake Cave e a
+    """v2.118 (log da Char23: Sync Mount apertou a montaria no mesmo segundo do clique no link da Snake Cave e a
     entrada foi cancelada): repetindo o link de um NPC o Sync Mount nao monta (nem 8 s depois)."""
     r = Relatorio("Follow: Sync Mount nao monta durante o link da cave")
     w = sim.Mundo(119)
     try:
         c = w.add_char("Tamer", campos=CAMPOS, cfg={"WBotFollowMonta": "1", "WBotMonta": "w", "WBotMontar": "1"})
         c.carregar()
-        c.lua("SIM_F1 = {npcV = {r = {}}}; SIM_R1 = WBOT_FollowMontaSync(100, SIM_F1, {c = 2, nome = 'AKG', montado = false}, 99999, 1)")
+        c.lua("SIM_F1 = {npcV = {r = {}}}; SIM_R1 = WBOT_FollowMontaSync(100, SIM_F1, {c = 2, nome = 'Char30', montado = false}, 99999, 1)")
         r.checa(c.L.eval("SIM_R1 == false and SIM_F1.montaN == nil and SIM_F1.montaFalhou == nil"), "com o link em andamento nao aperta a montaria")
-        c.lua("SIM_F1.npcV = nil; SIM_R2 = WBOT_FollowMontaSync(104, SIM_F1, {c = 2, nome = 'AKG', montado = false}, 99999, 1)")
+        c.lua("SIM_F1.npcV = nil; SIM_R2 = WBOT_FollowMontaSync(104, SIM_F1, {c = 2, nome = 'Char30', montado = false}, 99999, 1)")
         r.checa(c.L.eval("SIM_R2 == false and SIM_F1.montaN == nil and SIM_F1.montaFalhou == nil"), "4 s depois do link ainda nao monta")
-        c.lua("SIM_R3 = WBOT_FollowMontaSync(110, SIM_F1, {c = 2, nome = 'AKG', montado = false}, 99999, 1)")
+        c.lua("SIM_R3 = WBOT_FollowMontaSync(110, SIM_F1, {c = 2, nome = 'Char30', montado = false}, 99999, 1)")
         r.checa(c.L.eval("(SIM_F1.montaN or 0) > 0 or SIM_F1.montaFalhou ~= nil"), "depois de 8 s volta a montar no caminho")
         checa_erros(r, [c])
     finally:
@@ -1682,11 +1726,11 @@ def bolsa_cheia_armazem_correio():
 
 
 def akg_entrega_travada_e_desequipar():
-    """v2.109 (logs do AKG e do AKG04): (1) o lider ficou 5h30 em "Click Coward Aborigine to deliver" com a quest 86
+    """v2.109 (logs do Char30 e do Char18): (1) o lider ficou 5h30 em "Click Coward Aborigine to deliver" com a quest 86
     pronta (o dialogo nunca trouxe o link de entrega) e o time inteiro esperando; agora em 120 s a quest fica de lado
-    e o bot segue para a outra marcada; (2) o AKG04 ficou 50 min em "Away: unequipping to enhance" a cada 2 s (a arma
+    e o bot segue para a outra marcada; (2) o Char18 ficou 50 min em "Away: unequipping to enhance" a cada 2 s (a arma
     nao saia do corpo); agora desiste depois de 3 pedidos."""
-    r = Relatorio("AKG: entrega que nao sai e arma que nao desequipa")
+    r = Relatorio("Char30: entrega que nao sai e arma que nao desequipa")
     w = sim.Mundo(109)
     try:
         w.add_quest_matar(30986, "Wolf Tail Sim", 8986, "Timber Wild Wolf", 1, 10, 0, 3, npc_entrega=("Coward", 1, 10, 0))
@@ -1725,11 +1769,11 @@ def akg_entrega_travada_e_desequipar():
 
 
 def follow_loot_e_entrega():
-    """v2.104 (logs do AKG e dos seguidores AKG04/06/07/09): no Follow (1) o seguidor abria o corpo ("Opening body") e no
-    tick seguinte o Follow ("next to AKG") passava na frente e o item da quest ficava no chao; (2) na entrega o seguidor
+    """v2.104 (logs do Char30 e dos seguidores Char18/06/07/09): no Follow (1) o seguidor abria o corpo ("Opening body") e no
+    tick seguinte o Follow ("next to Char30") passava na frente e o item da quest ficava no chao; (2) na entrega o seguidor
     falava com a Talisman Fairy, clicava no TryFinish e nunca concluia: o dialogo do NPC ficava aberto (o modo Quest o
     esconde 0,3 s depois do clique) e a janela de concluir nao abria."""
-    r = Relatorio("Follow: cata o corpo e entrega a quest (AKG)")
+    r = Relatorio("Follow: cata o corpo e entrega a quest (Char30)")
     # (1) loot
     w = sim.Mundo(97)
     try:
@@ -1796,7 +1840,7 @@ WBOT_LigarDesligar()
 
 
 def follow_pega_no_clique():
-    """v2.128 (usuario: "melhore o tempo de pegar e entregar quest de quem esta seguindo"; log do AKG13: o AKG11 clicou o
+    """v2.128 (usuario: "melhore o tempo de pegar e entregar quest de quem esta seguindo"; log do Char27: o Char25 clicou o
     TryAccept da 101 as 01:28:00, o seguidor so viu a quest na lista dele as 01:28:07 e aceitou as 01:28:12; na 103 a
     1a tentativa de abrir o dialogo foi o pacote WBOTI, que nao abre, e esperou 3 s). Agora o clique dele no TryAccept
     ja conta, a 1a tentativa e a interacao pelo tipo e a nova tentativa sai em 1,5 s. Duas quests seguidas no mesmo NPC."""
@@ -1873,7 +1917,7 @@ def follow_nao_puxa_depois():
 
 
 def follow_entrega_no_clique():
-    """v2.114 (usuario: "demorando muito pros membros que seguem entregarem a quest"; log: o AKG clicou o TryFinish as
+    """v2.114 (usuario: "demorando muito pros membros que seguem entregarem a quest"; log: o Char30 clicou o TryFinish as
     22:29:16 e os membros so entregaram as 22:29:55, quando a quest saiu da lista dele): o clique do seguido no link de
     entrega ja conta; quem segue entrega junto."""
     r = Relatorio("Follow: entrega quando o seguido clica para entregar")
@@ -2014,7 +2058,7 @@ def follow_anda_junto():
 
 
 def follow_busca_quest_longe():
-    """v2.131 (log do AKG, quest 275): o lider no modo Quest esperava o AKG04 (Follow + "Take leader's quests") pegar a
+    """v2.131 (log do Char30, quest 275): o lider no modo Quest esperava o Char18 (Follow + "Take leader's quests") pegar a
     quest, mas o Sun Nan estava a 241 e quem segue so pegava a ate 60; depois o lider entregou e esperou ao lado do NPC,
     longe dos Guards. Agora quem segue vai buscar a quest pedida a qualquer distancia e o lider espera no lugar da caca."""
     r = Relatorio("Follow: busca a quest longe que o lider espera; lider espera no lugar da caca")
@@ -2055,8 +2099,11 @@ def follow_busca_quest_longe():
                     if 30131 in lider.feitas:
                         break
                 r.checa(30131 in lider.feitas, "lider completou e entregou")
-                seg.dar_quest(30131, marcar=False)              # quem segue pega depois (como o AKG04) e nao completa
+                seg.dar_quest(30131, marcar=False)              # quem segue pega depois (como o Char18) e nao completa
                 seg.quests[30131]["qtd"] = 99
+                # v2.157: o arquivo do seguidor e regravado a cada poucos segundos; sem isto era corrida com o "nada a
+                # fazer" do lider no mesmo meio segundo (a v2.156 passava por sorte de fase)
+                seg.lua("WBOT.qTemProx = 0; pcall(WBOT_QTemGravar, WBOT_Agora(), WBOT_CfgNome(), true)")
                 t1 = w.t
                 sim.rodar(w, 70)
                 xs = [s[1] for s in lider.amostras if s[0] >= t1 + 40]
@@ -2070,7 +2117,7 @@ def follow_busca_quest_longe():
 
 def follow_cave_reta():
     """v2.130 (usuario: "o follow dentro da BV esta muito ruim, priorize a linha reta, se nao der, pega rota; o seguidor
-    nao pode ficar para tras"): log do AKG12/13/15 na Bamboo Valley: com o seguido a 20 e a reta livre, o modo rota
+    nao pode ficar para tras"): log do Char26/13/15 na Bamboo Valley: com o seguido a 20 e a reta livre, o modo rota
     entrava so pela distancia e ia para o lado contrario. Cave aberta com a rota dando a volta pelo leste; o seguido
     anda para oeste e sul. O seguidor vai reto, chega logo e nao sai para o leste."""
     r = Relatorio("Follow: na cave vai em linha reta (rota so se travar)")
@@ -2949,7 +2996,6 @@ def cave_time_ajuda_em_combate():
     return r
 
 
-
 def _reset_char(w, nome, cena=4, x=105, y=-195, caixa="1", run=True):
     c = w.add_char(nome, cena=cena, x=x, y=y, campos=CAMPOS, cfg={"WBotCaveReset": caixa})
     c.carregar()
@@ -3105,7 +3151,6 @@ def quest_bc_mystic_key():
     finally:
         w.fechar()
     return r
-
 
 
 def bestiario():
@@ -3371,6 +3416,7 @@ def bestiario_arquivo_pela_metade():
     finally:
         w.fechar()
     return r
+
 
 def login_fila():
     """v2.77: depois da fila entra no personagem marcado (ou na posicao escolhida); nunca sem fila, sem marca, com PIN
@@ -3803,7 +3849,6 @@ def rota_lote_perto():
     return r
 
 
-
 def follow_sync_sit():
     """v2.96: Follow com "Sync Sit Down (X)": o seguido senta (X), quem segue senta junto, nao ataca enquanto ele esta
     sentado (mesmo com o alvo dele apanhando de outro) e levanta quando ele levanta. Caixa desmarcada = nao senta."""
@@ -4138,11 +4183,11 @@ def encantar_cacando():
     return r
 
 def akg11_boss_e_follow():
-    """v2.140 (log do AKG11: morreu 11 vezes em 25 min sozinho no Callet Head Young Stand-in, quest 179; os 4 que o
+    """v2.140 (log do Char25: morreu 11 vezes em 25 min sozinho no Callet Head Young Stand-in, quest 179; os 4 que o
     seguiam iam ao Fellow Liao Yi pegar a 183, que o NPC nao oferecia, enquanto ele lutava): (1) morrer 2 vezes na mesma
     quest em 10 min = quest de lado; (2) o boss e reconhecido pela ficha do Bestiary; (3) no Follow, ele entrando em
     luta = quem segue larga a ida ao NPC e vai ajudar; quest nao oferecida = 30 min sem tentar."""
-    r = Relatorio("AKG11: mortes no boss de quest e Follow que larga o lider")
+    r = Relatorio("Char25: mortes no boss de quest e Follow que larga o lider")
     # (1) e (2): mortes
     w = sim.Mundo(140)
     try:
@@ -4207,7 +4252,7 @@ def akg11_boss_e_follow():
     return r
 
 def sem_arma_na_luta():
-    """v2.141 (print do usuario: AKG09 lutando sem arma; "em hipotese nenhuma sem arma durante batalha"): arma fora do
+    """v2.141 (print do usuario: Char23 lutando sem arma; "em hipotese nenhuma sem arma durante batalha"): arma fora do
     corpo = o bot equipa antes de qualquer luta (a ultima arma, ou qualquer arma da bolsa) e nao puxa mob sem ela."""
     r = Relatorio("Sem arma: equipa antes de lutar")
     w = sim.Mundo(142)
@@ -4341,7 +4386,7 @@ def follow_defende_time():
     return r
 
 def encantar_seguindo_montado():
-    """v2.142 (usuario, print do AKG04 seguindo montado: "ele desce da montaria mas nao encanta; quando o jogador estiver
+    """v2.142 (usuario, print do Char18 seguindo montado: "ele desce da montaria mas nao encanta; quando o jogador estiver
     em movimento nao pode nem tentar descer da montaria"): energia cheia seguindo montado = so aperta a tecla de descer
     depois de parado; depois encanta, devolve a arma e segue o lider."""
     r = Relatorio("Enhance seguindo montado: so desce parado")
@@ -4421,5 +4466,262 @@ def encantar_seguindo_montado():
         w.fechar()
     return r
 
-TODOS = [encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+
+def cave_mode_fay_revive():
+    """v2.156 (pedido do usuario): "Cave mode" do lider = ninguem revive sozinho (nem o lider), a Fay revive quem morre
+    (Fay > Revive key) e o morto aceita na hora (WBOTU = o "Yes" da caixa). "Revive if healed HP % >=": curando alguem
+    abaixo da %, a Fay continua curando e so revive depois."""
+    r = Relatorio("Cave mode: a Fay revive e ninguem revive sozinho")
+    for parte in ("revive", "prioridade", "sem cave mode"):
+        w = sim.Mundo(156)
+        try:
+            cm = "0" if parte == "sem cave mode" else "1"
+            lider = w.add_char("Lider", x=0, y=0, campos=CAMPOS, cfg={"WBotCaveMode": cm, "WBotRev": "1"})
+            morto = w.add_char("Caido", x=25, y=0, campos=CAMPOS, cfg={"WBotRev": "1"})
+            morto.renasce = (-80, 0)
+            fcfg = {"WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "60", "WBotFAte": "95", "WBotFRev": "8",
+                    "WBotFRevPct": "50", "WBotRev": "1"}
+            fay = w.add_char("Fada", x=0, y=3, classe="EV_PARTY_BH", campos=CAMPOS, cfg=fcfg)
+            nomes = ["Lider", "Caido", "Fada"]
+            ferido = None
+            if parte == "prioridade":
+                ferido = w.add_char("Ferido", x=2, y=-2, campos=CAMPOS)
+                nomes.append("Ferido")
+            w.formar_time("Lider", nomes)
+            for c in [lider, morto, fay] + ([ferido] if ferido else []):
+                c.carregar()
+            fay.lua("SIM_LIGAR_CURA(); SIM_LIGAR_REVIVE(); SIM_CAMPO('ebFKeys', '7'); SIM_CAMPO('ebFIni', '60'); "
+                    "SIM_CAMPO('ebFAte', '95'); SIM_CAMPO('ebFRev', '8'); SIM_CAMPO('ebFRevPct', '50'); WBOT_FayCarregar()")
+            for c in (lider, morto):
+                c.lua("WBOT_LigarDesligar()")
+            fay.lua("WBOT_FayLigarDesligar()")
+            sim.rodar(w, 3)
+            morto.hp, morto.morto, morto.destino = 0, True, None
+            if ferido:
+                ferido.hp = int(ferido.maxhp * 0.2)
+            t_morte = w.t
+            pct_quando = []
+            for _ in range(60):
+                sim.rodar(w, 1)
+                if ferido and getattr(fay, "revive_t", None) and not pct_quando:
+                    pct_quando.append(100.0 * ferido.hp / ferido.maxhp)
+                if not morto.morto:
+                    break
+            if parte == "sem cave mode":
+                r.checa(getattr(morto, "mortes_char", 0) >= 1, "sem cave mode: revive sozinho como antes (uiUserRevive %d)"
+                        % getattr(morto, "mortes_char", 0))
+            else:
+                r.checa(getattr(morto, "mortes_char", 0) == 0, "%s: o morto nao revive sozinho (uiUserRevive %d)" % (
+                    parte, getattr(morto, "mortes_char", 0)))
+                r.checa(not morto.morto and getattr(morto, "revivido_pela_fay", 0) == 1,
+                        "%s: a Fay reviveu (vivo %s, em %d,%d, %.0f s, aceites %d, lancou %d, cortados %d, longe %d)" % (
+                            parte, not morto.morto, morto.x, morto.y, w.t - t_morte, getattr(morto, "aceites", 0),
+                            getattr(fay, "revives_ok", 0), w.rev_cortados, getattr(fay, "revives_longe", 0)))
+                r.checa(morto.x > 10, "%s: revive no lugar, nao no ponto de renascer (x %d)" % (parte, morto.x))
+                r.checa(w.rev_cortados == 0, "%s: a Fay fica parada no preparo (cortados %d)" % (parte, w.rev_cortados))
+            if parte == "prioridade":
+                r.checa(bool(pct_quando) and pct_quando[0] >= 50, "prioridade: curou o ferido ate 50%% antes de reviver (%s)"
+                        % ("%.0f%%" % pct_quando[0] if pct_quando else "nao reviveu"))
+            if parte == "revive":
+                cm2 = morto.lua("WBOT.cmCache = nil; local v = WBOT_CaveModeAtivo(WBOT_Agora()); return v and 1 or 0")
+                r.checa(cm2 == 1, "o membro (sem a caixa) segue o cave mode do lider (%s)" % cm2)
+            checa_erros(r, [lider, morto, fay] + ([ferido] if ferido else []))
+        finally:
+            w.fechar()
+    return r
+
+
+def follow_defesa_sem_puxar():
+    """v2.157 (log do time do Char30 numa cave, usuario: "o time tem que defender o time, mas pos batalha ele esta abrindo
+    fogo contra novos mobs que nem em batalha estao"): a defesa pelo TAB pegava o mob parado mais perto e o "apanhando"
+    (4 s) seguia valendo depois da morte do mob. Agora o time mata quem ataca e nao toca nos mobs parados em volta."""
+    r = Relatorio("Follow: defende o time sem puxar mob parado")
+    w = sim.Mundo(1157); w.renascer = 9999
+    try:
+        cfg = {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"}
+        guia = w.add_char("Guia", x=0, y=0, campos=CAMPOS)
+        s1 = w.add_char("Seg1", x=3, y=0, campos=CAMPOS, cfg=dict(cfg), hp=90000)
+        s2 = w.add_char("Seg2", x=0, y=3, campos=CAMPOS, cfg=dict(cfg), hp=90000)
+        ter = w.add_char("Terceiro", x=10, y=6, campos=CAMPOS, cfg=dict(cfg), hp=90000)   # revida (no jogo quem apanha revida)
+        w.formar_time("Guia", ["Guia", "Seg1", "Seg2", "Terceiro"])
+        for c in (guia, s1, s2, ter):
+            c.carregar()
+        for c in (s1, s2, ter):
+            c.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        parados = [w.add_mob(8992, "Idle Wolf", 1, x, y, hp=600, dano=15) for (x, y) in ((14, -10), (-12, 8), (-10, -10), (-14, 0))]
+        m = w.add_mob(8991, "Grey Wolf", 1, 12, 8, hp=600, dano=15)
+        m.aggro = "Terceiro"
+        sim.rodar(w, 40)
+        r.checa(not m.vivo, "o time matou o mob que atacava o colega (dano %s)" % m.dano_de)
+        tocados = [(p.nome, p.dano_de) for p in parados if p.dano_de]
+        r.checa(not tocados, "nenhum mob parado foi atacado (%s)" % tocados)
+        # um mob ataca um dos seguidores: ele se defende e, morto o mob, ninguem puxa outro
+        m2 = w.add_mob(8991, "Grey Wolf", 1, 4, 1, hp=600, dano=15)
+        m2.aggro = "Seg1"
+        sim.rodar(w, 40)
+        r.checa(not m2.vivo, "o seguidor atacado se defendeu (dano %s)" % m2.dano_de)
+        tocados = [(p.nome, p.dano_de) for p in parados if p.dano_de]
+        r.checa(not tocados, "depois da luta ninguem abriu fogo em mob parado (%s)" % tocados)
+        checa_erros(r, [s1, s2])
+    finally:
+        w.fechar()
+    return r
+
+
+def fay_fora_da_area_do_boss():
+    """v2.158 (log do time do Char30 na Happiness Hall: o Fa-Yuan tem area de 5 em volta dele e do tank; as Fays ficavam a
+    0-4 do tank atacando o alvo do lider e o time todo morria junto): a Fay no Follow nao ataca e fica numa faixa segura
+    do tank (area + 2 ate 13), curando dali."""
+    r = Relatorio("Fay: fora da area do boss, curando o tank")
+    w = sim.Mundo(1158); w.renascer = 9999
+    try:
+        guia = w.add_char("Tank", x=0, y=0, campos=CAMPOS, hp=200000, dano=60)
+        cfg = {"WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "80", "WBotFAte": "95", "WBotFollow": "1",
+               "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"}
+        fay = w.add_char("Fada", x=2, y=1, classe="EV_PARTY_BH", campos=dict(CAMPOS, ebSkills="1"), cfg=cfg, hp=3000, dano=60)
+        w.formar_time("Tank", ["Tank", "Fada"])
+        for c in (guia, fay):
+            c.carregar()
+        fay.lua("SIM_LIGAR_CURA(); SIM_CAMPO('ebFKeys', '7'); SIM_CAMPO('ebFIni', '80'); SIM_CAMPO('ebFAte', '95'); "
+                "WBOT_FayCarregar(); WBOT_LigarDesligar()")
+        sim.rodar(w, 2)
+        boss = w.add_mob(263, "Fa-Yuan", 1, 2, 0, hp=400000, dano=400)
+        boss.area, boss.area_dano = 5.0, 900
+        boss.aggro = "Tank"
+        guia.alvo = boss.id
+        ds = []
+        hits5 = None
+        for k in range(int(60 / 0.2)):
+            if boss.vivo and not guia.morto:
+                guia.atacar()
+            w.passo(0.2)
+            ds.append(((fay.x - guia.x) ** 2 + (fay.y - guia.y) ** 2) ** 0.5)
+            if k == 25:
+                hits5 = boss.area_hits.get("Fada", 0)   # comeca colada no tank (como no log): conta depois de 5 s
+        tarde = ds[len(ds) // 3:]
+        depois = boss.area_hits.get("Fada", 0) - (hits5 or 0)
+        r.checa(depois == 0, "depois de se afastar a area do boss nao pegou a Fay (%d; antes %d; tank %d)" % (
+            depois, hits5 or 0, boss.area_hits.get("Tank", 0)))
+        r.checa(boss.dano_de.get("Fada", 0) == 0, "a Fay nao atacou o boss (dano %s)" % boss.dano_de.get("Fada", 0))
+        r.checa(min(tarde) >= 6.5 and max(tarde) <= 15, "ficou na faixa segura (dist %.1f a %.1f)" % (min(tarde), max(tarde)))
+        r.checa(getattr(fay, "curas_ok", 0) > 0 and not guia.morto and not fay.morto,
+                "curou o tank de fora (curas %d, longe %d; tank vivo %s, Fay viva %s)" % (getattr(fay, "curas_ok", 0),
+                getattr(fay, "curas_longe", 0), not guia.morto, not fay.morto))
+        checa_erros(r, [fay])
+    finally:
+        w.fechar()
+    return r
+
+def fay_ataca_mob_comum():
+    """v2.159 (usuario: "as fadas nao estao healando no modo cave, e nao atacam mais"): a v2.158 tirou o ataque da Fay
+    no Follow em toda luta. Agora so o boss com area conhecida segura a Fay na faixa; mob comum ela ataca o alvo do
+    seguido como antes e continua curando quando ele cai abaixo do "Heal at"."""
+    r = Relatorio("Fay: ataca mob comum no Follow e cura")
+    w = sim.Mundo(1159); w.renascer = 9999
+    try:
+        guia = w.add_char("Tank", x=0, y=0, campos=CAMPOS, hp=20000, dano=40)
+        cfg = {"WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "80", "WBotFAte": "95", "WBotFollow": "1",
+               "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"}
+        fay = w.add_char("Fada", x=2, y=1, classe="EV_PARTY_BH", campos=dict(CAMPOS, ebSkills="9"), cfg=cfg, hp=3000, dano=60)
+        w.formar_time("Tank", ["Tank", "Fada"])
+        for c in (guia, fay):
+            c.carregar()
+        fay.lua("SIM_LIGAR_CURA(); SIM_CAMPO('ebFKeys', '7'); SIM_CAMPO('ebFIni', '80'); SIM_CAMPO('ebFAte', '95'); "
+                "WBOT_FayCarregar(); WBOT_LigarDesligar()")
+        sim.rodar(w, 2)
+        lobo = w.add_mob(8991, "Grey Wolf", 1, 3, 0, hp=60000, dano=120)
+        lobo.aggro = "Tank"
+        guia.alvo = lobo.id
+        for k in range(int(60 / 0.2)):
+            if lobo.vivo and not guia.morto:
+                guia.atacar()
+            w.passo(0.2)
+        # tecla 9 = livre no simulador (1 = montaria, 2/3 = itens): sem skill pronta a Fay usa o ataque normal
+        est = set(e for _, e in fay.estados)
+        mirou = sum(1 for am in fay.amostras if am[3] == lobo.id)
+        r.checa(lobo.dano_de.get("Fada", 0) > 0 and "Fighting" in est and not any(e.startswith("Fay: safe") for e in est),
+                "a Fay atacou o mob do seguido (dano %s, mirou %d amostras)" % (lobo.dano_de, mirou))
+        r.checa(getattr(fay, "curas_ok", 0) > 0 and not guia.morto,
+                "curou o tank (curas %d; tank vivo %s)" % (getattr(fay, "curas_ok", 0), not guia.morto))
+        checa_erros(r, [fay])
+    finally:
+        w.fechar()
+    return r
+
+def fay_cura_pela_rota_da_cave():
+    """v2.160 (print do usuario: "Failed to auto-path [Happiness Hall Visitor Room(317,199)->Happiness Hall Cella(422,162)]"
+    sem parar; a Fay Char18 pedia o caminho reto ate o corpo do Char30): na cave, quem precisa de cura do outro lado da pedra
+    = a Fay vai pela rota da cave, nao em linha reta."""
+    r = Relatorio("Fay: na cave vai curar pela rota (nao em linha reta)")
+    w = sim.Mundo(1160)
+    try:
+        w.paredes = [((-80, 20), (40, 20))]          # pedra entre os dois bracos (passagem em x 40-60)
+        ferido = w.add_char("Ferido", x=-20, y=40, campos=CAMPOS, hp=10000)
+        cfg = {"WBotFay": "1", "WBotFKeys": "7", "WBotFIni": "80", "WBotFAte": "95"}
+        fay = w.add_char("Fada", x=0, y=0, classe="EV_PARTY_BH", campos=CAMPOS, cfg=cfg, hp=3000)
+        w.formar_time("Ferido", ["Ferido", "Fada"])
+        pts = [(x, 0) for x in range(-10, 51, 10)] + [(50, y) for y in range(10, 41, 10)] + [(x, 40) for x in range(40, -51, -10)]
+        rota = "{" + ",".join("{%d,%d,0,5}" % p for p in pts) + "}"
+        for c in (ferido, fay):
+            c.carregar()
+            c.lua("WBOT_CAVE_ROTA[1] = %s; if WBOT_CAVE_ACAO then WBOT_CAVE_ACAO[1] = nil end" % rota)
+        fay.lua("SIM_LIGAR_CURA(); SIM_CAMPO('ebFKeys', '7'); SIM_CAMPO('ebFIni', '80'); SIM_CAMPO('ebFAte', '95'); "
+                "WBOT_FayCarregar(); WBOT_LigarDesligar()")
+        sim.rodar(w, 2)
+        ferido.hp = 4000
+        sim.rodar(w, 60)
+        d = math.hypot(fay.x - ferido.x, fay.y - ferido.y)
+        r.checa(getattr(fay, "curas_ok", 0) > 0 and ferido.hp > 4000,
+                "a Fay chegou e curou (curas %d, hp %d, dist %.0f, fay em %.0f,%.0f)" % (getattr(fay, "curas_ok", 0),
+                ferido.hp, d, fay.x, fay.y))
+        checa_erros(r, [fay])
+    finally:
+        w.fechar()
+    return r
+
+def pocoes_stop_na_ida():
+    """v2.161 (usuario: "ao comprar potion o personagem nao volta pro ponto... tive que parar e startar"; log do Char30: o
+    Start foi apertado durante a ida automatica, a ida continuou com o bot parado, comprou e ficou parado na loja): o Stop
+    cancela a ida automatica; no Start seguinte o bot vai comprar e volta ao ponto de caca."""
+    r = Relatorio("Pocoes: Stop durante a ida cancela; Start compra e volta ao ponto")
+    w = sim.Mundo(2161)
+    try:
+        w.add_item(357, "Healing Potion (lvl 2)", 20, contavel=True, mx=99, init=5)
+        loja = w.add_npc(9600, "Apothecary", 1, 80, 0)
+        loja["func"], loja["loja"] = ["shop"], [(357, 10)]
+        c = w.add_char("Pocao", campos=dict(CAMPOS, ebPotQtd="20"), cfg={"WBotPot": "1", "WBotPotQtd": "20"})
+        c.nivel = 10
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        c.lua("SIM_LIGAR_USO(); WBOT_POT_ITEM_O = {[357]={'Healing Potion',5,1}}; "
+              "WBOT_POT_LOJA_O = {{9600,'Apothecary',1,80,0,{357}}}; WBOT_POT_ITEM_N, WBOT_POT_LOJA_N = WBOT_POT_ITEM_O, WBOT_POT_LOJA_O")
+        c.lua("local b = SIM_WIDGET('btShortcut5'); b._dados = {EV_UI_SHORTCUT_TYPE_KEY = 'EV_SHORTCUT_OBJECT_ITEM', "
+              "EV_UI_SHORTCUT_CLASSID_KEY = 357, EV_UI_SHORTCUT_OBJECTID_KEY = 999}")
+        c.lua("WBOT_LigarDesligar()")
+        for _ in range(50):
+            sim.rodar(w, 0.2)
+            if c.L.eval("WBOT.bolsa ~= nil"):
+                break
+        r.checa(c.L.eval("WBOT.bolsa ~= nil"), "saiu para comprar")
+        sim.rodar(w, 2)
+        c.lua("WBOT_LigarDesligar()")   # Stop no meio da ida
+        x0 = c.x
+        sim.rodar(w, 20)
+        r.checa(c.L.eval("WBOT.bolsa == nil") and not c.comprados and abs(c.x - x0) < 3,
+                "Stop cancelou a ida (ida %s, compras %d, andou %.0f)" % (c.L.eval("WBOT.bolsa ~= nil"), len(c.comprados), c.x - x0))
+        c.lua("WBOT_LigarDesligar()")   # Start de novo
+        sim.rodar(w, 90)
+        total = sum(n for _t, cid, n in c.comprados)
+        r.checa(total >= 20, "no Start comprou (%d)" % total)
+        d = math.hypot(c.x - x0, c.y)
+        r.checa(c.L.eval("WBOT.bolsa == nil") and d <= 15, "voltou ao ponto do Start (%.0f)" % d)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+import cen_login  # noqa: E402
+
+TODOS = cen_login.TODOS + [pocoes_stop_na_ida, fay_cura_pela_rota_da_cave, fay_ataca_mob_comum, fay_fora_da_area_do_boss, follow_defesa_sem_puxar, cave_mode_fay_revive, guarda_volta_ao_ponto, encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

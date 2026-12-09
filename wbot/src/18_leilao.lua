@@ -421,7 +421,7 @@ function WBOT_LeilaoIr(fase)
 		return
 	end
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT.ini, correio = {}, so = fase}
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = fase}
 	WBOT_LeSt(fase == "leilao" and "Going to the Auctioneer..." or "Going to read the market...")
 	if WBOT_Log then pcall(WBOT_Log, "AUCTION go " .. fase .. " (button)") end
 end

@@ -1,0 +1,77 @@
+<Widget Location="0,0,1,1" Name="wbWConta" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
+<Form Inherit="NoTitleBarForm" Location="0,0,170,460" Name="frmWC" Show="false">
+<Label BackgroundColor="#C0000000" Inherit="" Location="0,0,170,460" Name="lbWCf" Show="true" />
+<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v2.182" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="144,4,22,20" Name="btWCmin" Show="true" Text="-"><Scripts><OnLClick>WCONTA_Minimizar(true)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="6,28,50,20" Name="btWCadd" Show="true" Text="Add"><Scripts><OnLClick>WCONTA_Adicionar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="58,28,52,20" Name="btWCref" Show="true" Text="Refresh"><Scripts><OnLClick>WCONTA_Atualizar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="112,28,52,20" Name="btWCopen" Show="true" Text="+ Open"><Scripts><OnLClick>WCONTA_Abrir()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="6,52,158,20" Name="btWCw" Show="true" Text="Open in: last world"><Scripts><OnLClick>WCONTA_MundoAbrir(1)</OnLClick><OnRClick>WCONTA_MundoAbrir(-1)</OnRClick></Scripts></Button>
+<CheckButton Inherit="DefaultChkBtn" Location="6,74,20,20" Name="cbWM1" Show="false"><Scripts><OnLClick>WCONTA_Marcar(1, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,74,136,20" Name="btWC1" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(1)</OnLClick><OnRClick>WCONTA_Ocultar(1)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,74,136,20" MouseEvent="false" Pick="false" Name="lbWC1" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,74,136,20" MouseEvent="false" Pick="false" Name="lbWC1on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,96,20,20" Name="cbWM2" Show="false"><Scripts><OnLClick>WCONTA_Marcar(2, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,96,136,20" Name="btWC2" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(2)</OnLClick><OnRClick>WCONTA_Ocultar(2)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,96,136,20" MouseEvent="false" Pick="false" Name="lbWC2" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,96,136,20" MouseEvent="false" Pick="false" Name="lbWC2on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,118,20,20" Name="cbWM3" Show="false"><Scripts><OnLClick>WCONTA_Marcar(3, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,118,136,20" Name="btWC3" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(3)</OnLClick><OnRClick>WCONTA_Ocultar(3)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,118,136,20" MouseEvent="false" Pick="false" Name="lbWC3" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,118,136,20" MouseEvent="false" Pick="false" Name="lbWC3on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,140,20,20" Name="cbWM4" Show="false"><Scripts><OnLClick>WCONTA_Marcar(4, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,140,136,20" Name="btWC4" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(4)</OnLClick><OnRClick>WCONTA_Ocultar(4)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,140,136,20" MouseEvent="false" Pick="false" Name="lbWC4" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,140,136,20" MouseEvent="false" Pick="false" Name="lbWC4on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,162,20,20" Name="cbWM5" Show="false"><Scripts><OnLClick>WCONTA_Marcar(5, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,162,136,20" Name="btWC5" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(5)</OnLClick><OnRClick>WCONTA_Ocultar(5)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,162,136,20" MouseEvent="false" Pick="false" Name="lbWC5" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,162,136,20" MouseEvent="false" Pick="false" Name="lbWC5on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,184,20,20" Name="cbWM6" Show="false"><Scripts><OnLClick>WCONTA_Marcar(6, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,184,136,20" Name="btWC6" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(6)</OnLClick><OnRClick>WCONTA_Ocultar(6)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,184,136,20" MouseEvent="false" Pick="false" Name="lbWC6" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,184,136,20" MouseEvent="false" Pick="false" Name="lbWC6on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,206,20,20" Name="cbWM7" Show="false"><Scripts><OnLClick>WCONTA_Marcar(7, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,206,136,20" Name="btWC7" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(7)</OnLClick><OnRClick>WCONTA_Ocultar(7)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,206,136,20" MouseEvent="false" Pick="false" Name="lbWC7" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,206,136,20" MouseEvent="false" Pick="false" Name="lbWC7on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,228,20,20" Name="cbWM8" Show="false"><Scripts><OnLClick>WCONTA_Marcar(8, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,228,136,20" Name="btWC8" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(8)</OnLClick><OnRClick>WCONTA_Ocultar(8)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,228,136,20" MouseEvent="false" Pick="false" Name="lbWC8" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,228,136,20" MouseEvent="false" Pick="false" Name="lbWC8on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,250,20,20" Name="cbWM9" Show="false"><Scripts><OnLClick>WCONTA_Marcar(9, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,250,136,20" Name="btWC9" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(9)</OnLClick><OnRClick>WCONTA_Ocultar(9)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,250,136,20" MouseEvent="false" Pick="false" Name="lbWC9" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,250,136,20" MouseEvent="false" Pick="false" Name="lbWC9on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="6,272,20,20" Name="cbWM10" Show="false"><Scripts><OnLClick>WCONTA_Marcar(10, self)</OnLClick></Scripts></CheckButton>
+<Button Inherit="PushButton" Location="28,272,136,20" Name="btWC10" Show="false" Text=""><Scripts><OnLClick>WCONTA_Clique(10)</OnLClick><OnRClick>WCONTA_Ocultar(10)</OnRClick></Scripts></Button>
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,272,136,20" MouseEvent="false" Pick="false" Name="lbWC10" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="28,272,136,20" MouseEvent="false" Pick="false" Name="lbWC10on" Show="false" Text="" TextColor="#FFCDDD22" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="6,296,36,20" Name="btWCa" Show="true" Text="&lt;"><Scripts><OnLClick>WCONTA_Pagina(-1)</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Location="44,298,82,18" Name="lbWCp" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="128,296,36,20" Name="btWCb" Show="true" Text="&gt;"><Scripts><OnLClick>WCONTA_Pagina(1)</OnLClick></Scripts></Button>
+<EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="8,320,100,20" MaxChar="31" Name="ebWCs" Show="true" />
+<Button Inherit="PushButton" Location="112,320,52,20" Name="btWCs" Show="true" Text="Save"><Scripts><OnLClick>WCONTA_SenhaSalvar()</OnLClick></Scripts></Button>
+<CheckButton Inherit="DefaultChkBtn" Location="8,342,20,20" Name="cbWCe" Show="true"><Scripts><OnLClick>WCONTA_EntrarClique(self)</OnLClick></Scripts></CheckButton>
+<Label Location="30,344,136,18" Name="lbWCe" Show="true" Text="Auto enter on click" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="8,364,20,20" Name="cbWCr" Show="true"><Scripts><OnLClick>WCONTA_RetryClique(self)</OnLClick></Scripts></CheckButton>
+<Label Location="30,366,136,18" Name="lbWCr" Show="true" Text="Retry if busy / disconnected" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="CENTER" Location="4,388,162,18" Name="lbWCd" Show="true" Text="[x] = open in new client | * = saved" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="CENTER" Location="4,406,162,16" Name="lbWCw1" Show="true" Text="WARNING: saved passwords are" TextColor="#FFFF6060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="CENTER" Location="4,422,162,16" Name="lbWCw2" Show="true" Text="plain text on this PC, NOT safe." TextColor="#FFFF6060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="CENTER" Location="4,438,162,16" Name="lbWCw3" Show="true" Text="Saving them is your own risk." TextColor="#FFFF6060" TextFont="$L:1$" TextSize="11" />
+</Form>
+<Form Inherit="NoTitleBarForm" Location="0,0,170,26" Name="frmWCm" Show="false">
+<Label BackgroundColor="#C0000000" Inherit="" Location="0,0,110,26" Name="lbWCmf" Show="true" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v2.182" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="144,3,22,20" Name="btWCmax" Show="true" Text="+"><Scripts><OnLClick>WCONTA_Minimizar(false)</OnLClick></Scripts></Button>
+</Form>
+<Scripts><OnUpdate>
+if self.wcGer == nil then
+WCONTA_GER = (WCONTA_GER or 0) + 1; self.wcGer = WCONTA_GER
+WCONTA_DIR = "@DIR@"; pcall(dofile, "@LUA@")
+end
+if self.wcGer ~= WCONTA_GER then for _, n in ipairs({"frmWC", "frmWCm"}) do local f = SAPI.GetChild(self, n); if f then f:Hide() end end; self:Hide(); return end
+if WCONTA_Tick then pcall(WCONTA_Tick, self, delta) end
+</OnUpdate></Scripts>
+</Widget>

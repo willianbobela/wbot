@@ -199,7 +199,7 @@ function WBOT_QDesenhar()
 	local ct = WBOT_QFilho("cbQTodas")
 	if ct then ct:SetChecked(WBOT_QTodasLigado()) end
 	-- v1.49: CAVE
-	local ca = WBOT_QFilho("cbCvAtac")
+	local ca = WBOT_Filho("cbCvAtac")
 	if ca then ca:SetChecked(WBOT_GetCfg("WBotCvAtac") ~= "0") end
 	for _, par in ipairs({{"cbQProx", "WBotQProx"}, {"cbQPxS", "WBotQPxS"}, {"cbQPxE", "WBotQPxE"}, {"cbQPxO", "WBotQPxO"}, {"cbQPxM", "WBotQPxM"}, {"cbQRota", "WBotQRota"}}) do
 		local cb = WBOT_QFilho(par[1])   -- v1.111
@@ -213,9 +213,9 @@ function WBOT_QDesenhar()
 	if cz then cz:SetChecked(WBOT_GetCfg("WBotQMontaZona") ~= "0") end
 	WBOT_QPontoMostrar()   -- v1.63
 	WBOT_QObjCarregar()   -- v2.134
-	local ch = WBOT_QFilho("cbCvHp")
+	local ch = WBOT_Filho("cbCvHp")
 	if ch then ch:SetChecked(WBOT_GetCfg("WBotCvHpOn") == "1") end
-	local eh = WBOT_QFilho("ebCvHp")
+	local eh = WBOT_Filho("ebCvHp")
 	if eh then
 		local v = WBOT_GetCfg("WBotCvHp")
 		if v == nil or v == "" then v = "60" end
@@ -764,13 +764,13 @@ function WBOT_QEhBoss(q, o)
 	local n = o and o[4]
 	if type(n) ~= "string" then return false end
 	if string.find(n, "Elite") ~= nil or string.find(n, " King") ~= nil or string.find(n, "Boss") ~= nil then return true end
-	-- v2.140 (log do AKG11: 11 mortes no Callet Head Young Stand-in, quest 179, e a vigia nao pegou pelo nome): a ficha
+	-- v2.140 (log do Char25: 11 mortes no Callet Head Young Stand-in, quest 179, e a vigia nao pegou pelo nome): a ficha
 	-- do Bestiary marca boss (DropType 2/5/6/8)
 	local f = WBOT_BestFicha and WBOT_BestFicha(n, nil)
 	return f ~= nil and f[7] == 1
 end
 
--- v2.140 (log do AKG11: morreu 11 vezes em 25 min no mesmo boss de quest): morrer WBOT_Q_MORTES_MAX vezes na mesma
+-- v2.140 (log do Char25: morreu 11 vezes em 25 min no mesmo boss de quest): morrer WBOT_Q_MORTES_MAX vezes na mesma
 -- quest em WBOT_Q_MORTES_JANELA s = quest de lado por WBOT_Q_MORTES_DEPOIS s (o time, que segue o lider, vai junto);
 -- o alvo que me matou fica ignorado o mesmo tempo. Chamado uma vez por morte (90_tick).
 WBOT_Q_MORTES_MAX = 2
@@ -963,7 +963,7 @@ function WBOT_QEvento(event, arg)
 	end
 end
 
--- v2.109 (log do AKG: 5h30 em "Click Coward Aborigine to deliver" com a quest 86 pronta; o time inteiro esperando):
+-- v2.109 (log do Char30: 5h30 em "Click Coward Aborigine to deliver" com a quest 86 pronta; o time inteiro esperando):
 -- a entrega nao tinha limite. Perto do NPC sem entregar por WBOT_Q_ENTREGA_MAX s = a quest fica de lado
 -- WBOT_Q_ENTREGA_DEPOIS s e o log diz se o dialogo abriu e quais links ele trouxe.
 WBOT_Q_ENTREGA_MAX = 120
@@ -1769,7 +1769,7 @@ function WBOT_Quest(agora)
 		-- v1.100: o ponto do link pode ser inalcancavel (dentro de templo/parede): sem chegar mais perto por
 		-- WBOT_Q_SEM_CHEGAR s e ja a ate 2x o raio = chegou; caca a partir de onde parou
 		local m = WBOT.qMelhor
-		-- v2.140 (log do AKG11: depois de morrer e reviver longe, a melhor distancia era a de antes da morte; nunca
+		-- v2.140 (log do Char25: depois de morrer e reviver longe, a melhor distancia era a de antes da morte; nunca
 		-- "melhorava" e o bot dava por chegado no meio do caminho): ficou bem mais longe = recomeca a conta
 		if m == nil or m.chave ~= chave or dq > m.d + 30 then
 			m = {chave = chave, d = dq, t = agora}

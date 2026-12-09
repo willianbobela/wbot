@@ -73,6 +73,15 @@ WBOT_ESPERA_ENTREGA = 0.67     -- depois de entregar, antes de abrir o dialogo d
 WBOT.fila, WBOT.proxAcao = {}, 0
 
 function WBOT_Desligar(motivo)
+	-- v2.161 (usuario: "ao comprar potion o personagem nao volta pro ponto"; log do Char30: o Start foi apertado durante a
+	-- ida automatica para comprar pocao, a ida continuou com o bot parado, comprou e ficou ali): o Stop cancela a ida
+	-- automatica (pocao acabou / bolsa cheia). Idas pelos botoes (Go sell, Go buy now...) seguem como antes.
+	if WBOT.bolsa and WBOT.bolsa.auto and WBOT_BolsaCancelar then
+		pcall(WBOT_BolsaCancelar, WBOT_Agora())
+		if WBOT_Log then pcall(WBOT_Log, "BAG automatic trip cancelled by Stop") end
+		local c0, x0, y0 = WBOT_Posicao()   -- o caminho ja pedido continuaria: para onde esta
+		if x0 then pcall(WBOT_Andar, "bag:parar", c0, x0, y0) end
+	end
 	WBOT.ligado = false
 	WBOT.fila = {}
 	WBOT.voltando = false
@@ -337,6 +346,14 @@ end
 
 WBOT_ALVO_PRESO = 8          -- v1.67: s sem tirar HP do alvo (sem apanhar) = inalcancavel (cobre a corrida ate ele)
 WBOT_ALVO_IGNORA = 60        -- v1.67: s que o alvo inalcancavel fica ignorado
+
+-- v2.143: alvo marcado como inalcancavel (WBOT.ignorados). Na volta ao ponto um alvo assim nao segura a "luta na volta":
+-- log do Char11 (07/12): "Fighting while going back" / "Skipping unreachable target" a cada segundo por mais de 15 min (o
+-- TAB pegava sempre o mesmo mob inalcancavel e a volta nunca andava).
+function WBOT_AlvoIgnorado(agora, id)
+	if id == nil or id == 0 or WBOT.ignorados == nil then return false end
+	return (WBOT.ignorados[id] or 0) > agora
+end
 
 function WBOT_Atacar(agora)
 	WBOT.ultLuta = agora                    -- v1.84: para WBOT_EmBatalha

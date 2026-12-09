@@ -138,7 +138,7 @@
     </Form>
     <Form Inherit="NoTitleBarForm" Location="180,120,990,480" MouseEvent="true" MouseMove="true" Movable="true" Name="frmWBot" ClipChildren="false" Pick="false" Show="false" Size="990,480">
       <Label BackgroundColor="#A0000000" Inherit="" Location="0,0,990,480" Name="lbFundo" Show="true" />
-      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.142">
+      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.182">
         <BackgroundImage Blend="true" File="tz_012" Source="366,368,147,24" />
         <Scripts>
           <OnLDown>WBOT_Arrastar_Inicio(self)</OnLDown>
@@ -361,19 +361,6 @@
           </Scripts>
         </CheckButton>
         <Label Inherit="" Location="242,104,170,20" Name="lbQTodas" Show="true" Text="Do all first, then deliver" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="218,128,20,20" Name="cbCvAtac" Show="true">
-          <Scripts>
-            <OnLClick>WBOT_CvClique(self, "WBotCvAtac")</OnLClick>
-          </Scripts>
-        </CheckButton>
-        <Label Inherit="" Location="242,128,170,20" Name="lbCvAtac" Show="true" Text="Attack target if attacked" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="218,152,20,20" Name="cbCvHp" Show="true">
-          <Scripts>
-            <OnLClick>WBOT_CvClique(self, "WBotCvHpOn")</OnLClick>
-          </Scripts>
-        </CheckButton>
-        <Label Inherit="" Location="242,152,120,20" Name="lbCvHp" Show="true" Text="Attack target if HP % &gt;=" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="364,152,46,20" MaxChar="3" Name="ebCvHp" NumberOnly="true" Show="true" />
         <CheckButton Inherit="DefaultChkBtn" Location="218,176,20,20" Name="cbQPonto" Show="true">
           <Scripts>
             <OnLClick>WBOT_CvClique(self, "WBotQPontoOn")</OnLClick>
@@ -504,6 +491,17 @@
         <Label Inherit="" Location="10,120,290,20" Name="lbTm5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,142,290,20" Name="lbTm6" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,164,290,20" Name="lbTm7" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label BackgroundColor="#A0302040" Inherit="" Location="6,200,296,120" Name="lbCaveModeFundo" Show="true" />
+        <CheckButton Inherit="DefaultChkBtn" Location="12,208,20,20" Name="cbCaveMode" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CaveModeClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="36,208,260,20" Name="lbCaveMode" Show="true" Text="Cave mode (leader turns it on)" TextColor="#FFFFD040" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="12,234,286,20" Name="lbCaveMode1" Show="true" Text="Nobody revives alone (leader too)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="12,254,286,20" Name="lbCaveMode2" Show="true" Text="The Fay revives the dead (Fay > Revive key)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="12,274,286,20" Name="lbCaveMode3" Show="true" Text="The dead accept the Fay's revive at once." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="12,296,286,20" Name="lbCaveModeSt" Show="true" Text="Cave mode: off" TextColor="#FF60FF90" TextFont="$L:1$" TextSize="13" />
         <CheckButton Inherit="DefaultChkBtn" Location="318,16,20,20" Name="cbFollow" Show="true">
           <Scripts>
             <OnLClick>WBOT_FollowClique(self)</OnLClick>
@@ -2795,6 +2793,13 @@
         <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="162,240,62,20" MaxChar="1" Name="ebFSupN" NumberOnly="true" Show="true" />
         <Label Inherit="" Location="9,270,150,20" Name="lbFSupPct" Show="true" Text="below HP %" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
         <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="162,270,62,20" MaxChar="2" Name="ebFSupPct" NumberOnly="true" Show="true" />
+        <Label Inherit="" Location="9,304,216,20" Name="lbFRevT" Show="true" Text="Revive (cave mode)" TextColor="#FF60FF90" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,328,150,20" Name="lbFRev" Show="true" Text="Revive key" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="162,328,62,20" MaxChar="1" Name="ebFRev" NumberOnly="true" Show="true" />
+        <Label Inherit="" Location="9,358,150,20" Name="lbFRevPct" Show="true" Text="Revive if healed HP % &gt;=" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="162,358,62,20" MaxChar="2" Name="ebFRevPct" NumberOnly="true" Show="true" />
+        <Label Inherit="" Location="9,384,224,20" Name="lbFRevD1" Show="true" Text="Healing someone below this %:" TextColor="#FF909090" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="9,404,224,20" Name="lbFRevD2" Show="true" Text="keeps healing, revives after." TextColor="#FF909090" TextFont="$L:1$" TextSize="13" />
         <CheckButton Inherit="DefaultChkBtn" Location="255,40,20,20" Name="cbFayNonstop" Show="true">
           <Scripts>
             <OnLClick>WBOT_FayNonstopClique(self)</OnLClick>
@@ -3730,30 +3735,43 @@
         </Scripts>
       </CheckButton>
       <Label Inherit="" Location="782,338,196,20" Name="lbEsperaTime" Show="true" Text="Wait for team members" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <Button Inherit="PushButton" Location="756,368,70,26" Name="btLigar" Show="true" Text="Start">
+      <CheckButton Inherit="DefaultChkBtn" Location="756,362,20,20" Name="cbCvAtac" Show="true">
+        <Scripts>
+          <OnLClick>WBOT_CvClique(self, "WBotCvAtac")</OnLClick>
+        </Scripts>
+      </CheckButton>
+      <Label Inherit="" Location="780,362,76,20" Name="lbCvAtac" Show="true" Text="Fight back" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="856,362,20,20" Name="cbCvHp" Show="true">
+        <Scripts>
+          <OnLClick>WBOT_CvClique(self, "WBotCvHpOn")</OnLClick>
+        </Scripts>
+      </CheckButton>
+      <Label Inherit="" Location="880,362,70,20" Name="lbCvHp" Show="true" Text="Pull at HP%" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="950,362,30,20" MaxChar="3" Name="ebCvHp" NumberOnly="true" Show="true" />
+      <Button Inherit="PushButton" Location="756,392,70,26" Name="btLigar" Show="true" Text="Start">
         <Scripts>
           <OnLClick>WBOT_LigarDesligar();</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="830,368,64,26" Name="btQPonto" Show="true" Text="Set here">
+      <Button Inherit="PushButton" Location="830,392,64,26" Name="btQPonto" Show="true" Text="Set here">
         <Scripts>
           <OnLClick>WBOT_QPontoMarcar();</OnLClick>
         </Scripts>
       </Button>
-      <Label Inherit="" Location="898,364,82,16" Name="lbQPontoXY" Show="true" Text="(no point)" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-      <Label Inherit="" Location="898,380,82,16" Name="lbQPontoXY2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,406,20,20" Name="cbEntra" Show="true">
+      <Label Inherit="" Location="898,388,82,16" Name="lbQPontoXY" Show="true" Text="(no point)" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+      <Label Inherit="" Location="898,404,82,16" Name="lbQPontoXY2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,430,20,20" Name="cbEntra" Show="true">
         <Scripts>
           <OnLClick>WBOT_EntraClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="782,406,198,20" Name="lbEntra" Show="true" Text="Auto enter after login queue" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <CheckButton Inherit="DefaultChkBtn" Location="772,430,20,20" Name="cbEntraStart" Show="true">
+      <Label Inherit="" Location="782,430,198,20" Name="lbEntra" Show="true" Text="Auto enter after login queue" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="772,454,20,20" Name="cbEntraStart" Show="true">
         <Scripts>
           <OnLClick>WBOT_EntraClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="798,430,182,20" Name="lbEntraStart" Show="true" Text="then open WBOT and Start" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <Label Inherit="" Location="798,454,182,20" Name="lbEntraStart" Show="true" Text="then open WBOT and Start" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
     </Form>
   </Layer>
 </Ui>
