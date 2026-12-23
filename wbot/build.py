@@ -214,7 +214,8 @@ def versao(mods):
 
 
 FILA = ("frm_wbot_fila.lua", "frm_wbot_fila1.xml", "frm_wbot_fila2.xml",
-        "frm_wbot_contas.lua", "frm_wbot_contas.xml", "frm_wbot_mundo.xml")   # v2.144: contas na tela de login
+        "frm_wbot_contas.lua", "frm_wbot_contas.xml", "frm_wbot_mundo.xml",
+        "frm_wbot_sys.lua", "frm_wbot_sys.xml")   # v2.185: botao Re-Login do menu System   # v2.144: contas na tela de login
 CYC = ("wbot_cyc_o.lua", "wbot_cyc_n.lua")   # v2.119: dados da aba Cyclopedia (ferramentas/evtool/wbot_cyclo.py)
 
 

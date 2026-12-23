@@ -1,0 +1,10 @@
+<Widget Location="0,0,1,1" Name="wbWSys" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
+<Scripts><OnUpdate>
+if self.wsGer == nil then
+WSYS_GER = (WSYS_GER or 0) + 1; self.wsGer = WSYS_GER
+pcall(dofile, "@LUA@")
+end
+if self.wsGer ~= WSYS_GER then self:Hide(); return end
+if WSYS_Tick then pcall(WSYS_Tick, self, delta) end
+</OnUpdate></Scripts>
+</Widget>

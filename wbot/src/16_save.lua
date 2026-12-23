@@ -18,12 +18,15 @@ WBOT_SAVE_NOME_MAX = 24
 WBOT_SAVE_FORA = {
 	WBotPagina = true, WBotMin = true, WBotLog = true,
 	WBotQSel = true, WBotQDes = true, WBotQPonto = true, WBotNpcAus = true,
-	WBotArmaOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true,
-	WBotEntra = true, WBotEntraT = true,
+	WBotArmaOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true, WBotEqFix1Oid = true, WBotEqFix1Cls = true, WBotEqFix2Oid = true, WBotEqFix2Cls = true, WBotEqFix3Oid = true, WBotEqFix3Cls = true, WBotEncV2 = true,
+	WBotEntra = true, WBotEntraT = true, WBotEntraMundo = true,
 	WBotBestVis = true, WBotBestVer = true,
 	WBotTravaRangePos = true, WBotConf = true,
+	WBotCaveFeita = true,   -- v2.229
+	WBotVivo = true, WBotLiderVolta = true, WBotTimeUlt = true,   -- v2.225: volta depois da queda
+	WBotHlContas = true, WBotHlHome = true, WBotHlPedraT = true,   -- v2.205: contas, Return Spot e recarga da pedra
 }
-WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink"}
+WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink", "WBotBestVis_"}
 
 function WBOT_SaveFora(k)
 	if WBOT_SAVE_FORA[k] then return true end

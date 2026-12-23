@@ -2,37 +2,51 @@
 
     python ferramentas/wbot/testes/rodar.py            # todos
     python ferramentas/wbot/testes/rodar.py follow     # so os cenarios cujo nome contem "follow"
+
+Os cenarios nao dependem um do outro (cada mundo tem a sua pasta temporaria): rodam em WBOT_TESTES_PROC processos
+(padrao 4; 1 = um depois do outro). A saida sai na ordem da lista.
 """
+import multiprocessing
 import os
 import sys
 import time
+import traceback
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 import cenarios  # noqa: E402
 
 
+def um(i):
+    """roda o cenario i; devolve (ok, texto)"""
+    f = cenarios.TODOS[i]
+    t = time.time()
+    try:
+        r = f()
+    except Exception as e:
+        return False, "[ERRO] %s: %s\n%s" % (f.__name__, e, traceback.format_exc())
+    return bool(r.ok), "\n".join(["[%s] %s (%.1fs)" % ("ok" if r.ok else "FALHOU", r.nome, time.time() - t)] +
+                                 [str(l) for l in r.linhas])
+
+
 def main(filtro=None):
-    falhas = 0
     t0 = time.time()
-    for f in cenarios.TODOS:
-        if filtro and filtro not in f.__name__:
-            continue
-        t = time.time()
-        try:
-            r = f()
-        except Exception as e:
-            import traceback
-            print("[ERRO] %s: %s" % (f.__name__, e))
-            traceback.print_exc()
-            falhas += 1
-            continue
-        print("[%s] %s (%.1fs)" % ("ok" if r.ok else "FALHOU", r.nome, time.time() - t))
-        for l in r.linhas:
-            print(l)
-        if not r.ok:
-            falhas += 1
-    print("%s: %d cenario(s) com falha (%.0fs)" % ("TESTES FALHARAM" if falhas else "TESTES OK", falhas, time.time() - t0))
+    quais = [i for i, f in enumerate(cenarios.TODOS) if not filtro or filtro in f.__name__]
+    if not quais:
+        print("TESTES FALHARAM: nenhum cenario com \"%s\"" % filtro)
+        return 1
+    n = min(int(os.environ.get("WBOT_TESTES_PROC", "4")), len(quais))
+    falhas = 0
+    pool = multiprocessing.Pool(n, maxtasksperchild=5) if n > 1 else None
+    try:
+        for ok, txt in (pool.imap(um, quais, 1) if pool else map(um, quais)):
+            print(txt, flush=True)
+            falhas += 0 if ok else 1
+    finally:
+        if pool:
+            pool.terminate()
+    print("%s: %d cenario(s) com falha de %d (%.0fs)" % ("TESTES FALHARAM" if falhas else "TESTES OK", falhas, len(quais),
+                                                         time.time() - t0))
     return falhas
 
 

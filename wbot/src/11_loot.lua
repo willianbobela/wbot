@@ -89,6 +89,15 @@ function WBOT_Bloq_Alternar()
 	WBOT_Pagina("loot")   -- v2.3: aba Loot
 end
 
+-- v2.204: peca de conjunto (as roxas; WBOT_CONJ_O/_N gerados por ferramentas/evtool/wbot_conjuntos.py do itemsuit.csv)
+function WBOT_ItemConjunto(cid)
+	cid = tonumber(cid)
+	if cid == nil then return false end
+	local t
+	if WBOT_FORM_OBJ == nil then t = WBOT_CONJ_N or WBOT_CONJ_O else t = WBOT_CONJ_O or WBOT_CONJ_N end
+	return t ~= nil and t[cid] ~= nil
+end
+
 -- ===== Equipamento a manter (painel "Ext.", abaixo da grade) =====
 -- Tabela parte x cor: marcado = MANTER; desmarcado = o item e apagado quando cai na bolsa (bot ligado). Parte =
 -- m_Type da tabela de itens (classInfo.Type), cor = Color da instancia (uiItemGetBagItemInfoByObjectId). As cores
@@ -306,6 +315,13 @@ function WBOT_Bloq_OnEvent(self, event, arg)
 		pcall(log, "kept (not a drop: " .. jan .. " open)")
 		return
 	end
+	-- v2.204 (relato de jogador: bot apagou a armadura do conjunto roxo de nivel 40, que o jogo informa como cor
+	-- branca/verde/azul): peca de conjunto (itemsuit.csv) nunca e apagada, nem pela grade nem pela tabela Keep
+	if WBOT_ItemConjunto(c) then
+		WBOT.conhecidos[id] = true
+		pcall(log, "kept (set piece: never deleted)")
+		return
+	end
 	for _, v in pairs(WBOT_BLOQ) do
 		if v == c then
 			uiItemDeleteItem(id)
@@ -331,7 +347,7 @@ end
 -- mesmo pedido do clique no corpo (EV_C2S_ViewDropItem); o servidor abre a janela de loot e o bot pega, um por um
 -- (uiLootBody_LootOne), o ouro e os itens que NAO estao na grade "Ext." (compara icone e nome, que a janela de loot
 -- mostra: uiLootBody_GetBodyItemInfo). Depois fecha a janela (o OnHide dela cancela a visao do corpo).
-WBOT_LOOT_ESPERA = 3        -- s esperando a lista do corpo antes de desistir
+WBOT_LOOT_ESPERA = 1.5        -- s esperando a lista do corpo antes de desistir
 WBOT_LOOT_MAX = 10          -- s no maximo por corpo
 WBOT_LOOT_INTERVALO = 0.3   -- s entre um item e outro
 
@@ -355,6 +371,9 @@ function WBOT_LootCarregar()
 	if cv then cv:SetChecked(WBOT_GetCfg("WBotVoltaMorte") == "1") end
 	local ct = WBOT_Filho("cbEsperaTime")         -- v2.27
 	if ct then ct:SetChecked(WBOT_EsperaTimeLigado()) end
+	WBOT_FbCarregar()                              -- v2.228
+	local ceco = WBOT_Filho("cbEco")               -- v2.220
+	if ceco then ceco:SetChecked(WBOT_EcoLigado()) end
 	WBOT_EntraDesenha()                            -- v2.77
 	local ce = WBOT_Filho("cbEnc")
 	if ce then ce:SetChecked(WBOT_GetCfg("WBotEnc") == "1") end
@@ -407,11 +426,47 @@ function WBOT_LootParado(agora)
 end
 
 -- true = esta cuidando do loot (o tick para aqui)
+-- v2.228: corpo no meio da luta (alguem batendo em mim, ou o time em luta com outro mob) fica para depois: abrir o corpo
+-- custava 4 a 6 s por mob e so o tank batia. Fila WBOT.lootFila = {{id, t, cena, x, y}}, lootada quando a briga acaba
+WBOT_LOOT_FILA_VALE = 60
+WBOT_LOOT_FILA_LONGE = 25
+WBOT_LOOT_FILA_CALMA = 1.2     -- s depois da ultima morte (o tank ainda pode estar pegando o proximo alvo)
+function WBOT_LootAdia(agora)
+	if WBOT.ligado ~= true then return false end
+	if WBOT_FollowApanhando(agora) then return true end
+	local T = WBOT.lutaTime
+	return T ~= nil and agora < T.ate
+end
+
+function WBOT_LootFilaTem(agora)
+	local F = WBOT.lootFila
+	if F == nil then return false end
+	local c, x, y = WBOT_Posicao()
+	while F[1] and (agora - F[1][2] > WBOT_LOOT_FILA_VALE or c ~= F[1][3]
+			or math.abs(x - F[1][4]) + math.abs(y - F[1][5]) > WBOT_LOOT_FILA_LONGE) do
+		table.remove(F, 1)
+	end
+	return F[1] ~= nil and agora - F[table.getn(F)][2] >= WBOT_LOOT_FILA_CALMA and not WBOT_LootAdia(agora)
+end
+
 function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 	local L = WBOT.loot
 	if L == nil then
 		-- se o jogo desmarcou o alvo morto, usa o ultimo alvo vivo
 		if (id == nil or id == 0) and WBOT.ultimoAlvo then id, hp = WBOT.ultimoAlvo, 0 end
+		local morto = id ~= nil and id ~= 0 and hp ~= nil and hp <= 0 and not WBOT.lootados[id]
+		if WBOT_LootLigado() and morto and WBOT_LootAdia(agora) then
+			local c0, x0, y0 = WBOT_Posicao()
+			WBOT.lootFila = WBOT.lootFila or {}
+			if c0 then table.insert(WBOT.lootFila, {id, agora, c0, x0, y0}) end
+			WBOT.lootados[id], WBOT.nLootados, WBOT.ultimoAlvo = true, WBOT.nLootados + 1, nil
+			if uiUserGetTargetInfo() == id then pcall(uiUserSetTarget, 0) end
+			return false
+		end
+		if WBOT_LootLigado() and not morto and (hp == nil or hp <= 0 or id == nil or id == 0) and WBOT_LootFilaTem(agora) then
+			id, hp = table.remove(WBOT.lootFila, 1)[1], 0
+			WBOT.lootados[id] = nil
+		end
 		if not WBOT_LootLigado() or id == nil or id == 0 or hp == nil or hp > 0 or WBOT.lootados[id] then
 			return false
 		end

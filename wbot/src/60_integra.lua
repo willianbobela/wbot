@@ -170,6 +170,7 @@ function WBOT_Comando(msg)
 	if msg == "-wbotlog" then WBOT_LogComando(); return true end   -- v1.58
 	if msg == "-wbotmail" then WBOT_BolsaTesteMail(); return true end   -- v2.110: abrir o correio longe do NPC (teste)
 	if msg == "-wbotmapa" or msg == "-wbotmap" then WBOT_MapaComando(); return true end   -- v1.134
+	if WBOT_AstarComando(msg) then return true end   -- v2.212: -wir x y / -wastar
 	if msg ~= "-wbot" and msg ~= "-bot" then return false end
 	if not WBOT_PodeUsar() then return false end   -- jogador comum: segue como texto normal
 	if WBOT_Form() == nil then return false end      -- oficial com o Lua carregado so pelo -interface: o patch carrega a janela

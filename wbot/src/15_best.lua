@@ -14,8 +14,39 @@ WBOT_BEST_ARQ = "wbot_bestiario.txt"
 -- <pasta ui>/wbot_best_<nome>.txt (so este client escreve nele). O botao btBsVer troca a vista entre "All chars"
 -- (o arquivo comum, como antes) e "This char" (WBotBestVer = "eu" no cfg do personagem).
 function WBOT_BestArqEu()
+	return WBOT_BestArqs().eu
+end
+
+-- v2.187 (usuario: "logamos um char em outro mundo na mesma conta e aparece o que o outro char matou"; ha chars com o
+-- mesmo nome em mundos diferentes): o Bestiary e separado por mundo e por personagem. Mundo = o escolhido na lista de
+-- mundos (WLOGIN_MUNDO_ATUAL, frm_wbot_contas.lua) ou o LastLoginServer do config deste client; sem mundo (Nimbus) =
+-- os nomes antigos. Arquivos: wbot_bestiario_<mundo>.txt (todos os chars do PC NESSE mundo), wbot_best_<mundo>_<nome>.txt
+-- (este char), areas visitadas em WBotBestVis_<mundo> no cfg. Os arquivos antigos (sem mundo) ficam como estavam.
+function WBOT_BestMundoNome()
+	local w = WLOGIN_MUNDO_ATUAL
+	if (w == nil or w == "") and uiGetConfigureEntry then
+		local ok, v = pcall(uiGetConfigureEntry, "User", "LastLoginServer")
+		if ok then w = v end
+	end
+	if w == nil or w == "" then return "" end
+	return tostring(w)
+end
+function WBOT_BestArqs()
+	local agora = WBOT_Agora and WBOT_Agora() or 0
+	if WBOT.bestArqsNovo and agora < (WBOT.bestArqsT or 0) then return WBOT.bestArqsNovo end
+	WBOT.bestArqsT = agora + 2
+	local w = string.gsub(WBOT_BestMundoNome(), "[^%w]", "_")
 	local nome = string.gsub(tostring(WBOT_CfgNome and WBOT_CfgNome() or "x"), "[^%w]", "_")
-	return "wbot_best_" .. nome .. ".txt"
+	local sx = (w ~= "") and ("_" .. w) or ""
+	WBOT.bestArqsNovo = {chave = w .. "|" .. nome, mundo = WBOT_BestMundoNome(),
+		todos = "wbot_bestiario" .. sx .. ".txt", bak = "wbot_bestiario" .. sx .. ".bak",
+		tmp = "wbot_bestiario" .. sx .. "_" .. nome .. ".tmp", eu = "wbot_best" .. sx .. "_" .. nome .. ".txt",
+		vis = (w ~= "") and ("WBotBestVis_" .. w) or "WBotBestVis"}
+	return WBOT.bestArqsNovo
+end
+-- arquivos em uso (os do momento em que o bestiario foi carregado)
+function WBOT_BestUso()
+	return WBOT.bestArqs or WBOT_BestArqs()
 end
 
 function WBOT_BestVerEu()
@@ -94,7 +125,7 @@ end
 function WBOT_BestLer(arq)
 	local B = WBOT_BestNovo()
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return B, false end
-	local ok, f = pcall(io.open, WBOT_CFG_DIR .. (arq or WBOT_BEST_ARQ), "r")
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. (arq or WBOT_BestUso().todos), "r")
 	if not ok or f == nil then return B, false end
 	for linha in f:lines() do
 		linha = string.gsub(linha, "\r", "")
@@ -156,9 +187,25 @@ WBOT_BEST_BAK = "wbot_bestiario.bak"   -- v2.75: copia de seguranca (a maior ja 
 WBOT_BEST_BAK_CADA = 600                -- s entre copias
 
 function WBOT_BestEstado()
+	-- v2.187: mudou o mundo ou o personagem neste client (Re-Login, outro char): grava o de antes e carrega o novo
+	if not WBOT.bestTrocando then
+		local A = WBOT_BestArqs()
+		if WBOT.bestArqs and WBOT.bestArqs.chave ~= A.chave then
+			if WBOT.best then
+				WBOT.bestTrocando = true
+				pcall(WBOT_BestGravar, WBOT_Agora(), true)
+				WBOT.bestTrocando = nil
+			end
+			WBOT.best, WBOT.bestEu, WBOT.bestVis, WBOT.bestViuFim = nil, nil, nil, nil
+			WBOT.bestBakTotal, WBOT.bestBakProx, WBOT.bestPag = nil, nil, 0
+			WBOT.bestMudou = true
+			if WBOT_Log then pcall(WBOT_Log, "BEST now world/char " .. A.chave .. " (" .. A.todos .. ")") end
+		end
+		if WBOT.best == nil then WBOT.bestArqs = A end
+	end
 	if WBOT.best == nil then
 		local B = WBOT_BestLer()
-		local K = WBOT_BestLer(WBOT_BEST_BAK)
+		local K = WBOT_BestLer(WBOT_BestUso().bak)
 		-- arquivo principal perdido/menor que a copia: fica com a copia
 		if WBOT_BestTotal(K) > WBOT_BestTotal(B) then
 			B = K
@@ -171,7 +218,7 @@ function WBOT_BestEstado()
 		WBOT.bestGravar = 0
 	end
 	if WBOT.bestEu == nil then   -- v2.101
-		WBOT.bestEu = WBOT_BestLer(WBOT_BestArqEu())
+		WBOT.bestEu = WBOT_BestLer(WBOT_BestUso().eu)
 		WBOT.bestEuSujo = false
 	end
 	return WBOT.best
@@ -197,13 +244,14 @@ end
 -- temporario do personagem e troca pelo principal; leitura sem o arquivo, sem a marca de fim ou com menos mortes que
 -- o ultimo visto = usa o que este client ja tem (WBOT.best, que ja inclui o que mudou aqui); copia .bak a cada 10 min.
 function WBOT_BestGravar(agora, forcar)
-	WBOT_BestEstado()
-	if not WBOT.bestSujo then return end
+	if not WBOT.bestTrocando then WBOT_BestEstado() end
+	local U = WBOT_BestUso()
+	if not WBOT.bestSujo and not WBOT.bestEuSujo then return end
 	if not forcar and agora < (WBOT.bestGravar or 0) then return end
 	WBOT.bestGravar = agora + WBOT_BEST_GRAVAR
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
 	if WBOT.bestEuSujo then   -- v2.101: arquivo do personagem (so este client grava)
-		local arq = WBOT_BestArqEu()
+		local arq = U.eu
 		local tmp = arq .. ".tmp"
 		if WBOT_BestEscrever(WBOT.bestEu, tmp) then
 			local okR = false
@@ -219,7 +267,8 @@ function WBOT_BestGravar(agora, forcar)
 			WBOT.bestEuSujo = false
 		end
 	end
-	local B, lido = WBOT_BestLer()
+	if not WBOT.bestSujo then return end
+	local B, lido = WBOT_BestLer(U.todos)
 	if B.fim then WBOT.bestViuFim = true end
 	if lido and (B.fim or not WBOT.bestViuFim) and WBOT_BestTotal(B) >= (WBOT.bestTotalArq or 0) then
 		WBOT_BestSomar(B, WBOT.bestDelta)
@@ -227,24 +276,23 @@ function WBOT_BestGravar(agora, forcar)
 		pcall(WBOT_Log, "BEST file busy or incomplete (" .. WBOT_BestTotal(B) .. " < " .. (WBOT.bestTotalArq or 0) .. "): keeping this client's data")
 		B = WBOT.best
 	end
-	local nome = string.gsub(tostring(WBOT_CfgNome and WBOT_CfgNome() or "x"), "[^%w]", "_")
-	local tmp = "wbot_bestiario_" .. nome .. ".tmp"
+	local tmp = U.tmp
 	if not WBOT_BestEscrever(B, tmp) then return end
 	local okR = false
 	if os and os.rename then
-		pcall(os.remove, WBOT_CFG_DIR .. WBOT_BEST_ARQ)
-		local ok, r = pcall(os.rename, WBOT_CFG_DIR .. tmp, WBOT_CFG_DIR .. WBOT_BEST_ARQ)
+		pcall(os.remove, WBOT_CFG_DIR .. U.todos)
+		local ok, r = pcall(os.rename, WBOT_CFG_DIR .. tmp, WBOT_CFG_DIR .. U.todos)
 		okR = ok and r
 	end
 	if not okR then
-		if not WBOT_BestEscrever(B, WBOT_BEST_ARQ) then return end
+		if not WBOT_BestEscrever(B, U.todos) then return end
 		if os and os.remove then pcall(os.remove, WBOT_CFG_DIR .. tmp) end
 	end
 	local total = WBOT_BestTotal(B)
 	if agora >= (WBOT.bestBakProx or 0) and total >= (WBOT.bestBakTotal or 0) then
-		local K = WBOT_BestLer(WBOT_BEST_BAK)
+		local K = WBOT_BestLer(U.bak)
 		if total >= WBOT_BestTotal(K) then
-			WBOT_BestEscrever(B, WBOT_BEST_BAK)
+			WBOT_BestEscrever(B, U.bak)
 			WBOT.bestBakTotal = total
 		end
 		WBOT.bestBakProx = agora + WBOT_BEST_BAK_CADA
@@ -261,6 +309,105 @@ function WBOT_BestAplicar(fn)
 	WBOT.bestEuSujo = true
 	WBOT.bestSujo = true
 	WBOT.bestMudou = true
+end
+
+-- v2.203 (usuario: "o bestiary e coisa seria, esta contando 4x Titanium Stone, mas dropei somente 1x"): no time cada
+-- client que via o mob morrer contava 1 morte e cada um que abria o corpo contava os mesmos drops (Char18/06/07/09 = 4x
+-- o mesmo Titanium Stone, 4x as mortes no "All chars"). Agora a morte (chave K<id do mob>) e o corpo (C<id>) vao na
+-- hora para o "This char", mas para o arquivo comum so depois de WBOT_BEST_REIVINDICA s: cada client grava o que viu
+-- em <pasta ui>/wbot_bestk_<mundo>_<nome>.txt ("chave TAB hora") e so o primeiro que viu (hora menor; empate = nome
+-- menor) entre os membros do time soma no "All chars". O id do mob e o mesmo em todos os clients (vem do servidor).
+WBOT_BEST_REIVINDICA = 4      -- s esperando os outros clients gravarem o que viram
+WBOT_BEST_REIV_GUARDA = 300   -- s que cada chave fica no arquivo
+
+function WBOT_BestArqK(nome)
+	local w = string.gsub(WBOT_BestUso().mundo or "", "[^%w]", "_")
+	local n = string.gsub(tostring(nome or "x"), "[^%w]", "_")
+	return "wbot_bestk" .. ((w ~= "") and ("_" .. w) or "") .. "_" .. n .. ".txt"
+end
+
+function WBOT_BestReivLer(nome)
+	local r = {}
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return r end
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_BestArqK(nome), "r")
+	if not ok or f == nil then return r end
+	for linha in f:lines() do
+		local _, _, k, t = string.find(linha, "^([^\t]+)\t(%d+)")
+		if k then r[k] = tonumber(t) end
+	end
+	f:close()
+	return r
+end
+
+-- aplica fn no "This char" na hora e no "All chars" so se este client for o primeiro do time que viu a chave
+function WBOT_BestAplicarChave(chave, fn)
+	WBOT_BestEstado()
+	local membros = (WBOT_SyncTime and WBOT_SyncTime()) or {}
+	if os == nil or os.time == nil or table.getn(membros) == 0 then
+		WBOT_BestAplicar(fn)
+		return
+	end
+	fn(WBOT.bestEu)
+	WBOT.bestEuSujo = true
+	WBOT.bestMudou = true
+	WBOT.bestReiv = WBOT.bestReiv or {}
+	local R = WBOT.bestReiv[chave]
+	if R == nil then
+		R = {t = os.time(), agora = WBOT_Agora(), fns = {}}
+		WBOT.bestReiv[chave] = R
+		WBOT.bestReivSujo = true
+	end
+	table.insert(R.fns, fn)
+end
+
+function WBOT_BestReivTick(agora)
+	local RV = WBOT.bestReiv
+	if RV == nil then return end
+	if WBOT.bestReivSujo and agora >= (WBOT.bestReivGrava or 0) and io and io.open and WBOT_CFG_DIR then
+		WBOT.bestReivGrava = agora + 1
+		WBOT.bestReivSujo = false
+		local lim = os.time() - WBOT_BEST_REIV_GUARDA
+		local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_BestArqK(WBOT_CfgNome()), "w")
+		if ok and f then
+			for k, R in pairs(RV) do
+				if R.t >= lim then f:write(k .. "\t" .. R.t .. "\n") end
+			end
+			f:close()
+		end
+	end
+	local outros = nil
+	local me = tostring(WBOT_CfgNome() or "")
+	local lim = os.time() - WBOT_BEST_REIV_GUARDA
+	for k, R in pairs(RV) do
+		if R.fns and agora - R.agora >= WBOT_BEST_REIVINDICA and not WBOT.bestReivSujo then
+			if outros == nil then
+				outros = {}
+				local membros = (WBOT_SyncTime and WBOT_SyncTime()) or {}
+				for _, m in ipairs(membros) do
+					if m.nome ~= me then table.insert(outros, {nome = m.nome, r = WBOT_BestReivLer(m.nome)}) end
+				end
+			end
+			local perdeu = nil
+			for _, o in ipairs(outros) do
+				local t = o.r[k]
+				if t and (t < R.t or (t == R.t and o.nome < me)) then perdeu = o.nome break end
+			end
+			if perdeu == nil then
+				for _, fn in ipairs(R.fns) do
+					fn(WBOT.best)
+					fn(WBOT.bestDelta)
+				end
+				WBOT.bestSujo = true
+				WBOT.bestMudou = true
+			elseif WBOT_Log and agora >= (WBOT.bestReivLog or 0) then
+				WBOT.bestReivLog = agora + 30
+				pcall(WBOT_Log, "BEST " .. k .. " already counted by " .. perdeu .. " (All chars counts it once)")
+			end
+			R.fns = nil
+		elseif R.fns == nil and R.t < lim then
+			RV[k] = nil
+		end
+	end
 end
 
 -- a cada tick: alvo visto vivo e depois morto = 1 morte
@@ -285,6 +432,7 @@ function WBOT_BestTick(agora)
 		end
 		if (WBOT.bestN or 0) > 400 then WBOT.bestVivos, WBOT.bestMortos, WBOT.bestN = {}, {}, 0 end
 	end
+	pcall(WBOT_BestReivTick, agora)   -- v2.203
 	WBOT_BestGravar(agora, false)
 	pcall(WBOT_BestVisitar, agora)   -- v2.60
 	if WBOT.bestMudou and WBOT.pagina == "best" and (WBOT.bestDesenho or 0) < agora then
@@ -300,7 +448,7 @@ function WBOT_BestMorte(id)
 	if not WBOT_BestEhMob(v.nome, id) then return end
 	WBOT.bestMortos[id] = true
 	local area = WBOT_BestAreaDaMorte(v.nome)
-	WBOT_BestAplicar(function(B)
+	WBOT_BestAplicarChave("K" .. tostring(id), function(B)
 		local m = WBOT_BestMob(B, v.nome)
 		m.kills = m.kills + 1
 		m.areas[area] = (m.areas[area] or 0) + 1
@@ -370,9 +518,10 @@ end
 
 -- v2.60: areas por onde o personagem ja passou (so elas aparecem na lista); guardadas no cfg do personagem
 function WBOT_BestVisitas()
+	WBOT_BestEstado()   -- v2.187: troca de mundo/char zera as visitas
 	if WBOT.bestVis == nil then
 		WBOT.bestVis = {}
-		local t = WBOT_GetCfg and WBOT_GetCfg("WBotBestVis") or ""
+		local t = WBOT_GetCfg and WBOT_GetCfg(WBOT_BestUso().vis) or ""
 		local ini = 1
 		while t and t ~= "" do
 			local a = string.find(t, "|", ini, true)
@@ -395,7 +544,7 @@ function WBOT_BestVisitar(agora)
 	local l = {}
 	for nm in pairs(V) do table.insert(l, nm) end
 	table.sort(l)
-	if WBOT_SetCfg then pcall(WBOT_SetCfg, "WBotBestVis", table.concat(l, "|")) end
+	if WBOT_SetCfg then pcall(WBOT_SetCfg, WBOT_BestUso().vis, table.concat(l, "|")) end
 	WBOT.bestMudou = true
 end
 
@@ -421,7 +570,7 @@ function WBOT_BestCorpo(corpo, lista)
 			end
 		end
 	end
-	WBOT_BestAplicar(function(B)
+	WBOT_BestAplicarChave("C" .. tostring(corpo), function(B)
 		local m = WBOT_BestMob(B, v.nome)
 		if ouro and ouro > 0 then
 			if m.gn == 0 or ouro < m.gmin then m.gmin = ouro end

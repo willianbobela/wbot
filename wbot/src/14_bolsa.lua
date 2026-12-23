@@ -461,7 +461,7 @@ end
 
 function WBOT_VendeItem(it, marcados)
 	if it.cid == nil or not WBOT_ItemVendavel(it.cid) or WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid)
-		or WBOT_BolsaItemEnc(it) then return false end
+		or WBOT_BolsaItemEnc(it) or WBOT_ItemConjunto(it.cid) then return false end   -- v2.204: conjunto nunca
 	local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
 	if cls == nil then return false end
 	local linha = WBOT_VendeLinha(cls.Type)
@@ -482,6 +482,7 @@ function WBOT_BolsaPorque(lst)
 		if it.cid == nil then n.semInfo = n.semInfo + 1
 		elseif not WBOT_ItemVendavel(it.cid) then n.naoVende = n.naoVende + 1
 		elseif WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid) then n.grade = n.grade + 1
+		elseif WBOT_ItemConjunto(it.cid) then n.nunca = n.nunca + 1   -- v2.204
 		elseif WBOT_BolsaItemEnc(it) then n.enc = n.enc + 1
 		else
 			local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
@@ -544,6 +545,7 @@ function WBOT_BolsaNpc(func)
 	local tab = WBOT_BolsaDado(WBOT_NPC_FUNC_O, WBOT_NPC_FUNC_N) or {}
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return nil end
+	if c == WBOT_GQ_CENA then c, x, y = WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3] end   -- v2.235: Guild Demesne: sai pelo Janitor
 	local melhor, md = nil, nil
 	local agora = WBOT_Agora()
 	WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
@@ -644,6 +646,7 @@ function WBOT_BolsaEvento(event, arg)
 		if WBOT.bolsa == nil then return true end
 	end
 	local B = WBOT.bolsa
+	if (WBOT.ordemViaja or 0) > WBOT_Agora() then return false end   -- v2.235: dialogo do Janitor (saindo da Guild Demesne)
 	if event == "event_interactive_with_npc" and B and B.fase and arg and type(arg[2]) == "string" then
 		local texto = string.gsub(arg[2], "&amp;", "&")
 		local chave = WBOT_BOLSA_LINKS[B.fase]
@@ -995,6 +998,11 @@ function WBOT_Bolsa(agora)
 			return false
 		end
 	end
+	local naGuilda = c == WBOT_GQ_CENA and B.npc and B.npc[1] ~= c      -- v2.235: sair da Guild Demesne tem prazo proprio
+	if naGuilda then
+		B.guIni = B.guIni or agora
+		if agora - B.guIni < 150 then B.desde = agora end
+	end
 	local prazo = WBOT_BOLSA_PRAZO
 	if B.fase == "leilao" or B.fase == "mercado" then prazo = WBOT_LE_PRAZO end   -- v2.120
 	if B.fase == "comprar" then prazo = WBOT_POT_PRAZO end                     -- v2.142: pode ser longe (teleporte)
@@ -1007,6 +1015,11 @@ function WBOT_Bolsa(agora)
 	end
 	if agora < (B.passo or 0) then return true end
 	B.passo = agora + WBOT_BOLSA_PASSO
+	if naGuilda then
+		WBOT_OrdemViajar(agora, "the city", WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3])
+		WBOT_Estado("Bag: leaving the Guild Demesne")
+		return true
+	end
 	-- v2.112: correio primeiro daqui mesmo (caixa do WBOT); sem resposta ou recusado = vai ao Post Officer
 	if B.fase == "correio" and B.direto ~= false and (B.mail == nil or B.mail.direto) and not WBOT_MailPeloNpc()
 			and not WBOT_BolsaJanelaAberta("correio") and agora >= (WBOT.mailDiretoRuimAte or 0) then
@@ -1029,7 +1042,22 @@ function WBOT_Bolsa(agora)
 	local cc = WBOT_Posicao()
 	local d = WBOT_QDist(loc)
 	if cc ~= loc[1] or d > WBOT_BOLSA_PERTO then
-		WBOT_QIr(agora, loc)
+		local r = WBOT_QIr(agora, loc)
+		-- v2.188 (Char12 11/12: "Failed to auto-path [Mazy Woods -> Violent Wind Valley]" sem parar): sem caminho para o
+		-- mapa do NPC = esta ida acaba na hora e o NPC fica fora; a compra de pocao escolhe outra loja
+		if r == "stuck" then
+			local n = B.npc
+			local k = n and (n[5] .. ":" .. n[2] .. ":" .. n[3])
+			WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
+			if k then WBOT.bolsaNpcRuim[k] = agora + WBOT_Q_MAPA_SEM end
+			if B.fase == "comprar" and k then
+				WBOT.potLojaRuim = WBOT.potLojaRuim or {}
+				WBOT.potLojaRuim[k] = agora + WBOT_Q_MAPA_SEM
+				WBOT.potProx = 0
+			end
+			WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[B.fase] .. ": no way to " .. tostring(loc[4]) .. " (map " .. tostring(loc[1]) .. ")", true)
+			return true
+		end
 		WBOT_Estado(string.format((B.so == "comprar" and "Potions" or "Bag full") .. ": going to %s (%d)", tostring(loc[4]), math.floor(d)))
 		return true
 	end

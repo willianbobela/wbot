@@ -10,7 +10,7 @@
 --         7 tela de personagens (mundos)
 
 -- ===================================================================================================== 1. estado
-WCONTA_VERSAO = "2.182"     -- trocado pelo publicar.py
+WCONTA_VERSAO = "2.237"     -- trocado pelo publicar.py
 WCONTA_N = 10               -- contas por pagina
 WCONTA_RELER = 1            -- s entre leituras dos arquivos da lista
 WCONTA_MARGEM = 8           -- px entre o quadro de login e a lista
@@ -172,7 +172,7 @@ function WCONTA_Respostas()
 		if cmd == "senha" or cmd == "entrar" or cmd == "semsenha" then
 			WCONTA.pend = {cmd = cmd, conta = p[3], n = tonumber(p[4]), ok = p[5], motivo = p[5]}
 		elseif cmd == "voltar" or cmd == "mundo" or cmd == "escolha" or cmd == "jogar" then
-			WMUNDO.pend = {cmd = cmd, nome = p[3]}
+			WMUNDO.pend = {cmd = cmd, nome = p[3], reativar = (p[4] == "R")}
 		end
 	end
 end
@@ -379,6 +379,9 @@ end
 -- a senha esta na memoria do client: entrega pelo WBOTJ (com ok = 1 aperta o OK junto)
 function WCONTA_Entregar(conta, n, ok)
 	WCONTA_Preparar(conta)
+	-- v2.210: no client Nimbus (003) o WBOTJ nao desenha os asteriscos: vao aqui (o OK so confere o tamanho do campo;
+	-- a senha de verdade vai pelo script de protecao)
+	if WCONTA_NIMBUS and n and n > 0 then WCONTA_PorTexto(WCONTA_Campo("edtPassword"), string.rep("*", n)) end
 	pcall(uiSendTestEvent, "WBOTJ" .. ok)
 	WCONTA.enc = {conta = conta, ok = ok, estado = "conferir", t0 = WCONTA.t, n = n,
 		refez = (WCONTA.enc and WCONTA.enc.refez) or 0}
@@ -679,10 +682,10 @@ function WMUNDO_Jogar(fr)
 		end
 		if n == 0 then
 			J.prox, J.vazio = WMUNDO.t + 1, (J.vazio or 0) + 1
-			if J.vazio >= 10 then WMUNDO.jogo = nil; WCONTA_Log("character screen: no character on this world") end
+			if J.vazio >= 10 and not J.reativar then WMUNDO.jogo = nil; WCONTA_Log("character screen: no character on this world") end
 			return
 		end
-		if fila and WLOGIN.modo == "off" then
+		if fila and WLOGIN.modo == "off" and not J.reativar then
 			WMUNDO.jogo = nil
 			WCONTA_Log("character screen: Auto enter is Off (queue box): not entering")
 			return
@@ -717,7 +720,7 @@ function WMUNDO_Jogar(fr)
 			end
 		end
 		WCONTA_Log("character screen: Enter Game with " .. tostring(J.nomeP))
-		if fila and type(J.nomeP) == "string" then pcall(WLOGIN_Mundo, J.nomeP) end   -- abre o WBOT e o Start, se marcado
+		if (fila or J.reativar) and type(J.nomeP) == "string" and WMUNDO_Fila() then pcall(WLOGIN_Mundo, J.nomeP) end   -- abre o WBOT e o Start, se marcado
 		pcall(uiCharEnterGame)
 		WMUNDO.jogo = nil
 	end
@@ -733,6 +736,7 @@ function WMUNDO_Tick(self, delta)
 	if WMUNDO.t >= WMUNDO.prox then
 		WMUNDO.prox = WMUNDO.t + WCONTA_AVISO
 		local w = fr and WMUNDO_Selecionado(l)
+		if w then WLOGIN_MUNDO_ATUAL = w end    -- v2.184: mundo em que este client entra (Start so no mundo certo)
 		local flags = (fr and "L" or "-") .. ((WMUNDO.voltarT and WMUNDO.t - WMUNDO.voltarT > 1.5) and "Q" or "")
 		WCONTA_Enviar("MS\t" .. WCONTA.ficha .. "\t" .. flags .. "\t" .. (w or ""), "M", "aviso")
 		WCONTA_Respostas()
@@ -756,7 +760,9 @@ function WMUNDO_Tick(self, delta)
 		WMUNDO_Status(self, "WBOT: choose the world (none saved for this account)")
 		WMUNDO.msgAte = WMUNDO.t + 15
 	elseif P and P.cmd == "jogar" then
-		WMUNDO.jogo = {nome = P.nome or "", prox = WMUNDO.t + 0.5, passo = 1}
+		WMUNDO.jogo = {nome = P.nome or "", prox = WMUNDO.t + 0.5, passo = 1, reativar = P.reativar}
+		-- v2.191/2.225: volta depois da queda: o personagem e o mesmo e o bot volta como estava (WLOGIN_Mundo)
+		if P.reativar then WLOGIN_REATIVAR = P.nome or "" end
 	elseif P and P.cmd == "mundo" and P.nome then
 		WMUNDO.sel = {nome = P.nome, t0 = WMUNDO.t, passo = 1, prox = WMUNDO.t + 1}
 		WCONTA_Log("character screen: choosing the world " .. P.nome)

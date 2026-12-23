@@ -82,6 +82,11 @@ function WBOT_Desligar(motivo)
 		local c0, x0, y0 = WBOT_Posicao()   -- o caminho ja pedido continuaria: para onde esta
 		if x0 then pcall(WBOT_Andar, "bag:parar", c0, x0, y0) end
 	end
+	WBOT.corre, WBOT.fbAvisoAte, WBOT.descansoMeta, WBOT.lootFila, WBOT.lutaTime = nil, nil, nil, nil, nil   -- v2.228
+	pcall(WBOT_ReconParou)   -- v2.225: parado = nao religa depois de uma queda
+	WBOT.vem, WBOT.segura = nil, nil   -- v2.234: ordens do menu do time
+	WBOT.ataca, WBOT.recua, WBOT.ordemVolta, WBOT.montaJob = nil, nil, nil, nil   -- v2.235
+	if WBOT.ligado then WBOT.modoAntes = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay} end
 	WBOT.ligado = false
 	WBOT.fila = {}
 	WBOT.voltando = false
@@ -93,6 +98,8 @@ function WBOT_Desligar(motivo)
 	WBOT.modoQuest, WBOT.qAlvoNome = false, nil
 	WBOT.qPorRota = nil   -- v1.129
 	WBOT.caveRun = nil    -- v1.149
+	WBOT.huntIr, WBOT.huntSemAte = nil, nil     -- v2.229
+	WBOT.hell = nil       -- v2.205: aba Hell Print (comeca do zero no proximo Start)
 	if WBOT_CRDesenhar then pcall(WBOT_CRDesenhar) end
 	local f = WBOT_Form()
 	local pq = f and SAPI.GetChild(f, "wbQuest")
@@ -141,15 +148,26 @@ function WBOT_LigarDesligar()
 	WBOT.soFay = false
 	WBOT.modoQuest, WBOT.qAlvoNome = false, nil   -- "Start quests" liga depois
 	WBOT.caveRun = WBOT_CaveRunNovo and WBOT_CaveRunNovo() or nil   -- v1.149: janela Caves
+	WBOT.huntIr = nil
+	-- v2.229: "Hunt point after cave": ligou de novo sozinho (-wbotr / queda) com a cave ja feita = volta ao ponto
+	local feita = WBOT.religando and WBOT.caveRun and WBOT_GetCfg("WBotCaveFeita") == "1" and WBOT_GetCfg("WBotCavePonto") == "1" and WBOT_QPontoLer()
+	if feita then WBOT.caveRun = nil
+	elseif WBOT_GetCfg("WBotCaveFeita") == "1" then WBOT_SetCfg("WBotCaveFeita", "0") end
 	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, {}, false
 	WBOT.fayIdx, WBOT.fayEspera = 0, nil
 	local bt = WBOT_Filho("btLigar")
 	if bt then bt:SetText("Stop") end
 	if WBOT.caveRun then   -- v1.149
+		-- v2.226 (Char30 22/12): o teleporte planejado antes do Stop valia no Start seguinte, dado de outro lugar
+		if WBOT.follow then WBOT.follow.qDest, WBOT.follow.tele, WBOT.follow.plano = nil, nil, nil end
 		WBOT_Estado("Cave run: " .. WBOT.caveRun.nome .. " - " .. WBOT.caveRun.modoNome)
+		if WBOT_GetCfg("WBotCavePonto") == "1" and WBOT_QPontoLer() == nil then   -- v2.229
+			uiClientMsg("WBOT: Hunt point after cave: no point set (Set here).", true)
+		end
 		pcall(WBOT_CRDesenhar)
 		return
 	end
+	if feita then WBOT_HuntComecar(feita) return end
 	-- v1.64: com ponto gravado ("Set here"), o Start caca la: anda ate o ponto ("Going back") e caca no raio.
 	-- (o "Start quests" troca o WBOT.ini pelos objetivos logo depois)
 	local p = WBOT_QPontoLer()
@@ -233,6 +251,7 @@ end
 
 -- v1.58: HP/MP abaixo da % de descanso (so os que tem tecla de descanso) ou ja descansando
 function WBOT_PrecisaDescanso(agora)
+	if WBOT_Correndo(agora) then return false end   -- v2.228: ja descansou onde nasceu; agora so volta
 	if WBOT.descansando then return true end
 	if agora < WBOT.semDescansoAte then return false end
 	local hp, maxhp = uiGetMyInfo("Hp")
@@ -250,6 +269,7 @@ function WBOT_Descanso(agora, vivo, dist)
 	local php, pmp = WBOT_Pct(hp, maxhp), WBOT_Pct(mp, maxmp)
 	local thp, tmp = WBOT_Num("ebRHpTecla", nil), WBOT_Num("ebRMpTecla", nil)
 	local volta = WBOT_Num("ebVolta", 90)
+	if WBOT.descansoMeta then volta = math.min(volta, WBOT.descansoMeta) end   -- v2.228: time em luta: sai antes
 	if not WBOT.descansando then
 		local inicial = WBOT.descansoInicial
 		WBOT.descansoInicial = false

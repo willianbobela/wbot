@@ -286,6 +286,8 @@ function WBOT_QProxDialogo(texto)
 				WBOT.qNomes = WBOT.qNomes or {}
 				WBOT.qNomes[id] = tx
 				WBOT.qClicarLink = {link = la, quando = WBOT_Agora() + 0.3, tent = 0, texto = tx}
+				WBOT.qAceitePend = WBOT.qAceitePend or {}
+				WBOT.qAceitePend[id] = WBOT_Agora() + 600   -- v2.183
 				WBOT_Estado("Taking next quest: " .. tostring(tx or id))
 				if WBOT_Log then pcall(WBOT_Log, "NEXT QUEST " .. id .. " " .. tostring(tx) .. " type " .. WBOT_QTipoDe(id, tx)) end
 				return true
@@ -597,7 +599,7 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 	WBOT.rotaPular = WBOT.rotaPular or {}
 	local podem = WBOT_RotaQPodem()   -- v1.114: so o que o jogo diz que pode pegar
 	WBOT.rotaPodem = podem
-	local des = WBOT_TimeQuestLigado() and WBOT_TimeDesligadas(agora) or {}   -- v1.185
+	local des = WBOT_TimeQuestLigado() and WBOT_SyncPapel(agora) and WBOT_TimeDesligadas(agora) or {}   -- v1.185
 	local melhor, mq, ms = nil, nil, 0
 	local lm, lq, ls = nil, nil, 0      -- v1.128: melhor so deste mapa
 	local zonaAqui = WBOT_ZonaChave(c, x, y)   -- v2.82

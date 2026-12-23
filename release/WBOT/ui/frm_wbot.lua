@@ -10,13 +10,18 @@ do -- ===== modulo 00_base.lua =====
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.182"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "2.237"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 -- v2.177: o -wbotr recarrega com o bot parado; se estava ligado, o tick liga de novo (o Char6 parou de cacar
 -- depois do -wbotr das 02:56 de 09/12)
 WBOT_RELIGAR = nil
-if WBOT and WBOT.ligado then WBOT_RELIGAR = {quest = WBOT.modoQuest, rota = WBOT.qPorRota} end   -- @carga-anterior
+-- v2.191/2.225: volta depois da queda (frm_wbot_fila.lua, WLOGIN_Reativar): liga como estava
+if WLOGIN_RELIGAR and WLOGIN_RELIGAR.t and os and os.time and os.time() - WLOGIN_RELIGAR.t < 60 then WBOT_RELIGAR = WLOGIN_RELIGAR end
+-- v2.234: "Reset" do menu do time (54_ordens): liga mesmo se estava parado
+if WBOT_ORDEM_RELIGAR and os and os.time and os.time() - WBOT_ORDEM_RELIGAR.t < 30 then WBOT_RELIGAR = WBOT_ORDEM_RELIGAR end   -- @carga-anterior
+WBOT_ORDEM_RELIGAR = nil
+if WBOT and WBOT.ligado then WBOT_RELIGAR = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay} end   -- @carga-anterior
 
 WBOT = {
 	ligado = false,
@@ -41,6 +46,8 @@ function WBOT_Agora()
 end
 
 function WBOT_Estado(texto)
+	-- v2.228: andando sem revidar (Fight back desligado / voltando depois de morrer): o status diz isso
+	if texto and WBOT.fbAvisoAte and WBOT_Agora() < WBOT.fbAvisoAte then texto = WBOT.fbAvisoTxt end
 	WBOT.estadoTick = texto   -- v2.0: vigia de loop (03_alvo) olha o ultimo estado de cada tick
 	WBOT.estadoTexto = texto
 	if WBOT.minimizado then   -- v2.3: janela minimizada: status no titulo
@@ -50,8 +57,12 @@ function WBOT_Estado(texto)
 	-- v1.58: no log, so quando muda (os numeros nao contam: "Cave path 3/78 (12)" igual a "Cave path 3/78 (11)")
 	if WBOT_Log and texto then
 		local chave = string.gsub(tostring(texto), "[%d%.%-]+", "#")
-		if WBOT.logEstado ~= chave then
+		-- v2.228: com o tick rapido os pares de estado da luta enchiam o log: o mesmo estado no maximo a cada 3 s
+		WBOT.logEstT = WBOT.logEstT or {}
+		local ag = WBOT_Agora()
+		if WBOT.logEstado ~= chave and ag - (WBOT.logEstT[chave] or -99) >= 3 then
 			WBOT.logEstado = chave
+			WBOT.logEstT[chave] = ag
 			pcall(WBOT_Log, "STATE " .. tostring(texto))
 		end
 	end
@@ -168,7 +179,7 @@ end
 
 -- v1.180: o -wbotlog nao funciona no client oficial (nenhum wbot_log_* foi criado); estas linhas vao sempre para o
 -- arquivo do WBOT_FollowLog (estado do bot, rota da cave, quests, follow)
-WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET"}
+WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET", "ASTAR", "RECON", "RUN", "ORDER"}
 function WBOT_Log(txt)
 	local t0 = tostring(txt)
 	for _, pf in ipairs(WBOT_LOG_SEMPRE) do
@@ -397,6 +408,7 @@ WBOT_ANDAR_TROCAS = 10
 
 function WBOT_Andar(fonte, cena, x, y, hint)
 	if x == nil or y == nil then return end
+	if WBOT.segura and string.sub(tostring(fonte), 1, 5) ~= "ordem" then return end   -- v2.234: Hold: ninguem tira do lugar
 	local agora = WBOT_Agora()
 	local M = WBOT.mover
 	local mudou = M == nil or M.fonte ~= fonte or M.cena ~= cena or math.abs((M.x or 0) - x) + math.abs((M.y or 0) - y) > 8
@@ -442,6 +454,9 @@ function WBOT_Perseguir(agora, fonte, cena, x, y, rapido)
 	local P = WBOT.perseguir
 	if P and P.fonte ~= fonte then P = nil end
 	local pedir = P == nil or P.cena ~= cena
+	-- v2.206: outro pedido de caminho (ida ao NPC, rota) veio depois do meu = o personagem vai para la, nao para ele
+	local MV = WBOT.mover
+	if not pedir and MV and MV.fonte ~= fonte and (MV.quando or 0) > (P.quando or 0) then pedir = true end
 	local dmim = math.sqrt((x - mx) * (x - mx) + (y - my) * (y - my))
 	local dmov = P and math.sqrt((x - P.x) * (x - P.x) + (y - P.y) * (y - P.y)) or 0
 	-- cheguei no destino pedido e ele ja saiu de la: pede de novo na hora (sem isso fico parado esperando)
@@ -508,6 +523,71 @@ function WBOT_BotaoDaTecla(tecla)
 	return nil
 end
 
+-- v2.217: segundos que a montaria do atalho leva para montar (item.dat; WBOT_MONTA_LENTA_O/_N so tem as de mais de 1 s)
+function WBOT_MontaTempo()
+	local tecla = WBOT_MontaTecla()
+	local bt = tecla and WBOT_BotaoDaTecla(tecla)
+	local ok, cid = pcall(function() return bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) end)
+	cid = ok and tonumber(cid or 0) or 0
+	local t
+	if WBOT_FORM_OBJ == nil then t = WBOT_MONTA_LENTA_N else t = WBOT_MONTA_LENTA_O end
+	return t and t[cid] or 1
+end
+
+-- v2.224 (pedido do usuario): dentro de cave o jogo so deixa montar com a montaria +7 ou mais, ou com o Rider's Charm
+-- 5982 em efeito (8000). O + vem do SmithingLevel do item do atalho (o campo que a janela do Blacksmith usa). Sem
+-- conseguir ler o +: tenta uma vez por ida a cave; nao montou = a pe ate sair dela (WBOT.montaCaveNao = cena).
+WBOT_MONTA_CAVE_PLUS = 7
+WBOT_EFEITO_MONTA_CAVE = 8000
+
+-- + da montaria da tecla "Mount / key" ou nil (nao deu para ler)
+function WBOT_MontaPlus()
+	local tecla = WBOT_MontaTecla()
+	local bt = tecla and WBOT_BotaoDaTecla(tecla)
+	if bt == nil then return nil end
+	local ok, oid, cid = pcall(function() return bt:Get(EV_UI_SHORTCUT_OBJECTID_KEY), bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) end)
+	if not ok then return nil end
+	local function ler(id)
+		if id == nil or tonumber(id) == 0 then return nil end
+		local ok2, it = pcall(uiItemGetBagItemInfoByObjectId, id)
+		if ok2 and type(it) == "table" then return tonumber(it.SmithingLevel) end
+		return nil
+	end
+	local v = ler(oid)
+	if v == nil and tonumber(cid or 0) ~= 0 then        -- atalho com o id de objeto velho: acha pelo tipo
+		local ok3, _, o = pcall(WBOT_AcharItem, tonumber(cid))
+		if ok3 then v = ler(o) end
+	end
+	return v
+end
+
+-- posso montar onde estou? (fora de cave: sempre)
+function WBOT_MontaPode()
+	local c = WBOT_Posicao()
+	if c == nil or not WBOT_FollowEhCave(c) then
+		if c then WBOT.montaCaveNao, WBOT.montaCaveLog = nil, nil end
+		return true
+	end
+	local lista = uiGetMyInfo("EffectList")
+	if type(lista) == "table" then
+		for _, e in pairs(lista) do if tonumber(e) == WBOT_EFEITO_MONTA_CAVE then return true end end
+	end
+	local p = WBOT_MontaPlus()
+	local pode
+	if p == nil then pode = WBOT.montaCaveNao ~= c else pode = p >= WBOT_MONTA_CAVE_PLUS end
+	local txt = c .. (p and (" +" .. p) or " +?") .. (pode and " can mount" or " on foot")
+	if WBOT.montaCaveLog ~= txt then
+		WBOT.montaCaveLog = txt
+		if WBOT_Log then pcall(WBOT_Log, "CAVE mount: map " .. txt) end
+	end
+	return pode
+end
+
+-- s esperando o efeito depois de apertar: montaria de 5 s nao pode ser apertada de novo aos 4 (cancelava)
+function WBOT_MontaEspera()
+	return math.max(4, WBOT_MontaTempo() + 2)
+end
+
 -- aperta a tecla da montaria; false = nao achou o botao (ou vazio)
 function WBOT_ApertarMontaria(tecla)
 	local bt = WBOT_BotaoDaTecla(tecla)
@@ -522,6 +602,7 @@ WBOT_DESMONTAR_ESPERA = 3
 WBOT_DESMONTAR_MAX = 3
 
 function WBOT_Desmontar(agora)
+	if WBOT_Correndo(agora) then return false end   -- v2.228: voltando depois de morrer: nao desce
 	-- v1.168: no Follow so desce quando o seguido esta em batalha (ou eu apanhando) e eu perto dele
 	if agora < (WBOT.followMontadoAte or 0) then return false end
 	local tecla = WBOT_MontaTecla()
@@ -550,6 +631,7 @@ WBOT_MONTA_FALHOU = 30       -- v1.80: s sem tentar montar de novo depois de uma
 
 -- devolve o texto do estado ("Walking", "Stuck, path again (n)", "Mounting")
 function WBOT_Ir(agora, chave, pedir)
+	WBOT_FbAviso(agora)   -- v2.228
 	local c, x, y = WBOT_Posicao()
 	local a = WBOT.anda
 	if a == nil or a.chave ~= chave then
@@ -561,7 +643,7 @@ function WBOT_Ir(agora, chave, pedir)
 		local aPe = string.sub(chave, 1, 2) == "q:" and WBOT.qIrAPe   -- v1.74: quest na mesma area
 		local rota = string.sub(chave, 1, 5) == "rota:"
 		-- v2.28: na rota monta tambem logo depois da luta (so nao monta apanhando)
-		if WBOT_MontaTecla() and not WBOT_Montado() and not aPe and not (rota and agora < (WBOT.hpCaiuAte or 0)) then
+		if WBOT_MontaTecla() and not WBOT_Montado() and not aPe and not (rota and agora < (WBOT.hpCaiuAte or 0)) and WBOT_MontaPode() then
 			a.montar = true                 -- primeiro monta; o caminho sai depois
 		else
 			pedir()
@@ -593,7 +675,14 @@ function WBOT_Ir(agora, chave, pedir)
 			return "In battle, waiting to mount"
 		end
 		-- v1.84: aperta e confere o efeito; sem efeito em WBOT_MONTAR_CONFERE s, aperta de novo (ate WBOT_MONTAR_VEZES)
-		if a.apertou == nil or (agora - a.apertou > WBOT_MONTAR_CONFERE and (a.vezes or 0) < WBOT_MONTAR_VEZES) then
+		-- v2.224: em cave sem saber o + da montaria: apertou e nao montou = a pe ate sair da cave
+		if a.apertou and agora - a.apertou > WBOT_MontaEspera() and c and WBOT_FollowEhCave(c) and WBOT_MontaPlus() == nil then
+			a.montar = nil
+			WBOT.montaCaveNao = c
+			pedir()
+			return "Cannot mount in this cave, walking"
+		end
+		if a.apertou == nil or (agora - a.apertou > WBOT_MontaEspera() and (a.vezes or 0) < WBOT_MONTAR_VEZES) then
 			local tecla = WBOT_MontaTecla()
 			if tecla == nil or not WBOT_ApertarMontaria(tecla) then
 				a.montar = nil
@@ -604,7 +693,7 @@ function WBOT_Ir(agora, chave, pedir)
 			a.apertou, a.vezes = agora, (a.vezes or 0) + 1
 			return "Mounting (" .. a.vezes .. ")"
 		end
-		if agora - a.apertou > WBOT_MONTAR_CONFERE then
+		if agora - a.apertou > WBOT_MontaEspera() then
 			a.montar = nil
 			WBOT.montaFalhouAte = agora + WBOT_MONTA_FALHOU
 			pedir()
@@ -619,7 +708,7 @@ function WBOT_Ir(agora, chave, pedir)
 		local aPe = string.sub(chave, 1, 2) == "q:" and WBOT.qIrAPe
 		local rota = string.sub(chave, 1, 5) == "rota:"
 		if c and WBOT_MontaTecla() and not WBOT_Montado() and not aPe and not (rota and agora < (WBOT.hpCaiuAte or 0))
-				and agora >= (WBOT.montaFalhouAte or 0) then
+				and agora >= (WBOT.montaFalhouAte or 0) and WBOT_MontaPode() then
 			a.montar, a.apertou, a.mov = true, nil, agora
 			return "Mounting again"
 		end
@@ -770,6 +859,25 @@ function WBOT_AlvoProtegido(agora, prio)
 	return WBOT_AlvoDonoPrio(agora) >= prio
 end
 
+-- v2.202 (print do usuario: o time em Follow atacando "Santa Mushroom", mob de evento de Natal que so ataca se for
+-- atacado; "nao e pra atacar eles"): mobs que o bot nunca ataca, em modo nenhum (nem o alvo do seguido, nem a defesa
+-- do time, nem o TAB). Outros: acrescentar o nome aqui.
+WBOT_MOB_NUNCA = {
+	["Santa Mushroom"] = true,
+}
+WBOT_MOB_NUNCA_IGNORA = 30   -- s ignorando o mob de WBOT_MOB_NUNCA que o TAB pegou
+
+function WBOT_MobNunca(nome)
+	return nome ~= nil and WBOT_MOB_NUNCA[tostring(nome)] == true
+end
+
+-- v2.202: mob que so ataca se for atacado (npc_rebirth IsActive = 0; WBOT_PASSIVOS, gerado por
+-- ferramentas/evtool/wbot_passivos.py). Quem segue (Follow) nao puxa esses mobs pelo TAB nem pela defesa do time; so
+-- ataca se for o alvo do seguido.
+function WBOT_MobPassivo(nome)
+	return nome ~= nil and WBOT_PASSIVOS ~= nil and WBOT_PASSIVOS[tostring(nome)] ~= nil
+end
+
 -- estou apanhando de verdade (HP caiu nos ultimos WBOT_Q_ATACADO s)
 function WBOT_Apanhando(agora)
 	return agora < (WBOT.hpCaiuAte or 0)
@@ -789,8 +897,12 @@ function WBOT_AlvoPedir(agora, fonte, prio, id, segundos, motivo)
 		return false
 	end
 	if tid ~= id then pcall(uiUserSetTarget, id) end
-	local nid, _, _, _, _, _, _, _, nhp = uiUserGetTargetInfo()
+	local nid, nnome, _, _, _, _, _, _, nhp = uiUserGetTargetInfo()
 	if nid ~= id or nhp == nil or nhp <= 0 then return false end
+	if WBOT_MobNunca(nnome) then   -- v2.202: nunca ataca (nem pedido do time)
+		pcall(uiUserSetTarget, 0)
+		return false
+	end
 	WBOT.alvoDono = {fonte = fonte, prio = prio, id = id, ate = agora + (segundos or 1.5), motivo = motivo}
 	WBOT.ultLuta = agora
 	return true
@@ -843,6 +955,148 @@ function WBOT_Vigia(agora)
 	if WBOT_Log then pcall(WBOT_Log, msg) end
 end
 end -- ===== fim 03_alvo.lua =====
+do -- ===== modulo 05_terreno.lua =====
+-- 05_terreno: distancia ANDANDO nos mapas abertos (v2.226).
+-- Usuario: "mandou pra area de HH, pra ir na cave de SC andando". O planejador de viagem media tudo em linha reta: a
+-- Transport Fay West Suburb (75) parecia a 289 da Snake Cave, mas ha uma montanha no meio; a certa e a The Wounded
+-- Camp (55), a 492 andando. WBOT_TERRENO (dados, ferramentas/evtool/wbot_terreno.py) = grafo grosseiro do chao livre.
+
+WBOT_TERR_MEMO = 12        -- quantas contas prontas guardar
+WBOT_TERR_PERTO = 40       -- ate aqui vale a linha reta
+
+-- le a cena uma vez: {lado, X, Y, V (vizinhos), Q (quadrados)}
+function WBOT_TerrCena(c)
+	if WBOT_TERRENO == nil or WBOT_TERRENO[c] == nil then return nil end
+	WBOT.terr = WBOT.terr or {}
+	if WBOT.terr[c] then return WBOT.terr[c] end
+	local T = WBOT_TERRENO[c]
+	local X, Y, V, Q = {}, {}, {}, {}
+	local n = 0
+	for _, bloco in ipairs(T[2]) do
+		for x, y, viz in WBOT_Itera(bloco, "(%-?%d+),(%-?%d+):([%d,]*);") do
+			n = n + 1
+			X[n], Y[n] = tonumber(x), tonumber(y)
+			V[n] = V[n] or {}
+			for k in WBOT_Itera(viz, "%d+") do
+				local m = n + tonumber(k)
+				V[m] = V[m] or {}
+				table.insert(V[n], m)
+				table.insert(V[m], n)
+			end
+		end
+	end
+	for _, bloco in ipairs(T[3]) do
+		for q, no, mapa in WBOT_Itera(bloco, "(%-?%d+,%-?%d+)=(%d+):(%w*);") do
+			Q[q] = {tonumber(no), mapa}
+		end
+	end
+	WBOT.terr[c] = {lado = T[1], X = X, Y = Y, V = V, Q = Q, memo = {}, ordem = {}}
+	return WBOT.terr[c]
+end
+
+-- no do chao em (x,y); em cima de bloqueio (NPC, beira) = o mais perto. nil = longe de qualquer chao conhecido
+function WBOT_TerrNo(G, x, y)
+	local passo = G.lado / 8
+	local function em(px, py)
+		local cx, cy = math.floor(px / G.lado), math.floor(py / G.lado)
+		local q = G.Q[cx .. "," .. cy]
+		if q == nil then return nil end
+		if q[2] == "" then return q[1] end
+		local i = math.floor((py - cy * G.lado) / passo) * 8 + math.floor((px - cx * G.lado) / passo) + 1
+		local b = string.byte(q[2], i)
+		if b == nil or b < 97 then return nil end
+		return q[1] + b - 97
+	end
+	for r = 0, 5 do
+		local melhor, md
+		for i = -r, r do
+			for j = -r, r do
+				if i == -r or i == r or j == -r or j == r then
+					local no = em(x + i * passo, y + j * passo)
+					local d = i * i + j * j
+					if no and (md == nil or d < md) then melhor, md = no, d end
+				end
+			end
+		end
+		if melhor then return melhor end
+	end
+	return nil
+end
+
+-- distancias do no "ini" a todos (Dijkstra com fila em arvore); guarda as ultimas WBOT_TERR_MEMO contas
+function WBOT_TerrConta(G, ini)
+	if G.memo[ini] then return G.memo[ini] end
+	local X, Y, V = G.X, G.Y, G.V
+	local D, feito = {[ini] = 0}, {}
+	local hd, hn, n = {0}, {ini}, 1
+	while n > 0 do
+		local a, d = hn[1], hd[1]
+		local ud, un = hd[n], hn[n]
+		n = n - 1
+		local i = 1
+		while n > 0 do
+			local j = i * 2
+			if j > n then break end
+			if j < n and hd[j + 1] < hd[j] then j = j + 1 end
+			if hd[j] >= ud then break end
+			hd[i], hn[i] = hd[j], hn[j]
+			i = j
+		end
+		if n > 0 then hd[i], hn[i] = ud, un end
+		if not feito[a] then
+			feito[a] = true
+			local xa, ya = X[a], Y[a]
+			for _, b in ipairs(V[a]) do
+				if not feito[b] then
+					local e = d + math.sqrt((xa - X[b]) * (xa - X[b]) + (ya - Y[b]) * (ya - Y[b]))
+					if D[b] == nil or e < D[b] then
+						D[b] = e
+						n = n + 1
+						local k = n
+						while k > 1 do
+							local p = math.floor(k / 2)
+							if hd[p] <= e then break end
+							hd[k], hn[k] = hd[p], hn[p]
+							k = p
+						end
+						hd[k], hn[k] = e, b
+					end
+				end
+			end
+		end
+	end
+	G.memo[ini] = D
+	table.insert(G.ordem, ini)
+	if table.getn(G.ordem) > WBOT_TERR_MEMO then
+		G.memo[G.ordem[1]] = nil
+		table.remove(G.ordem, 1)
+	end
+	return D
+end
+
+-- distancia andando de (x1,y1) a (x2,y2) no mapa c. A conta parte do 1o ponto (que e guardada).
+-- Sem dados do mapa ou do lugar = linha reta. 2o retorno false = nao se chega la andando.
+function WBOT_DistAndando(c, x1, y1, x2, y2)
+	local reta = math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2))
+	if reta <= WBOT_TERR_PERTO then return reta, true end
+	local G = WBOT_TerrCena(c)
+	if G == nil then return reta, true end
+	local a, b = WBOT_TerrNo(G, x1, y1), WBOT_TerrNo(G, x2, y2)
+	if a == nil or b == nil or a == b then return reta, true end
+	local d = WBOT_TerrConta(G, a)[b]
+	if d == nil then return reta + WBOT_FOLLOW_K_MAPA, false end
+	return math.max(reta, d), true
+end
+
+-- entre duas estacoes de teleporte do mesmo mapa (tabela pronta)
+function WBOT_DistEstacoes(a, b)
+	local ea, eb = WBOT_ESTACOES[a], WBOT_ESTACOES[b]
+	local t = WBOT_TERRENO_EST and WBOT_TERRENO_EST[ea[1]]
+	local reta = math.sqrt((ea[2] - eb[2]) * (ea[2] - eb[2]) + (ea[3] - eb[3]) * (ea[3] - eb[3]))
+	if t == nil then return reta end
+	return t[math.min(a, b) .. ":" .. math.max(a, b)] or (reta + WBOT_FOLLOW_K_MAPA)
+end
+end -- ===== fim 05_terreno.lua =====
 do -- ===== modulo 10_caca.lua =====
 -- WBOT modulo 10_caca: Caca no raio: alvo, skills, pocoes, descanso, trava e range.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -928,6 +1182,11 @@ function WBOT_Desligar(motivo)
 		local c0, x0, y0 = WBOT_Posicao()   -- o caminho ja pedido continuaria: para onde esta
 		if x0 then pcall(WBOT_Andar, "bag:parar", c0, x0, y0) end
 	end
+	WBOT.corre, WBOT.fbAvisoAte, WBOT.descansoMeta, WBOT.lootFila, WBOT.lutaTime = nil, nil, nil, nil, nil   -- v2.228
+	pcall(WBOT_ReconParou)   -- v2.225: parado = nao religa depois de uma queda
+	WBOT.vem, WBOT.segura = nil, nil   -- v2.234: ordens do menu do time
+	WBOT.ataca, WBOT.recua, WBOT.ordemVolta, WBOT.montaJob = nil, nil, nil, nil   -- v2.235
+	if WBOT.ligado then WBOT.modoAntes = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay} end
 	WBOT.ligado = false
 	WBOT.fila = {}
 	WBOT.voltando = false
@@ -939,6 +1198,8 @@ function WBOT_Desligar(motivo)
 	WBOT.modoQuest, WBOT.qAlvoNome = false, nil
 	WBOT.qPorRota = nil   -- v1.129
 	WBOT.caveRun = nil    -- v1.149
+	WBOT.huntIr, WBOT.huntSemAte = nil, nil     -- v2.229
+	WBOT.hell = nil       -- v2.205: aba Hell Print (comeca do zero no proximo Start)
 	if WBOT_CRDesenhar then pcall(WBOT_CRDesenhar) end
 	local f = WBOT_Form()
 	local pq = f and SAPI.GetChild(f, "wbQuest")
@@ -987,15 +1248,26 @@ function WBOT_LigarDesligar()
 	WBOT.soFay = false
 	WBOT.modoQuest, WBOT.qAlvoNome = false, nil   -- "Start quests" liga depois
 	WBOT.caveRun = WBOT_CaveRunNovo and WBOT_CaveRunNovo() or nil   -- v1.149: janela Caves
+	WBOT.huntIr = nil
+	-- v2.229: "Hunt point after cave": ligou de novo sozinho (-wbotr / queda) com a cave ja feita = volta ao ponto
+	local feita = WBOT.religando and WBOT.caveRun and WBOT_GetCfg("WBotCaveFeita") == "1" and WBOT_GetCfg("WBotCavePonto") == "1" and WBOT_QPontoLer()
+	if feita then WBOT.caveRun = nil
+	elseif WBOT_GetCfg("WBotCaveFeita") == "1" then WBOT_SetCfg("WBotCaveFeita", "0") end
 	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, {}, false
 	WBOT.fayIdx, WBOT.fayEspera = 0, nil
 	local bt = WBOT_Filho("btLigar")
 	if bt then bt:SetText("Stop") end
 	if WBOT.caveRun then   -- v1.149
+		-- v2.226 (Char30 22/12): o teleporte planejado antes do Stop valia no Start seguinte, dado de outro lugar
+		if WBOT.follow then WBOT.follow.qDest, WBOT.follow.tele, WBOT.follow.plano = nil, nil, nil end
 		WBOT_Estado("Cave run: " .. WBOT.caveRun.nome .. " - " .. WBOT.caveRun.modoNome)
+		if WBOT_GetCfg("WBotCavePonto") == "1" and WBOT_QPontoLer() == nil then   -- v2.229
+			uiClientMsg("WBOT: Hunt point after cave: no point set (Set here).", true)
+		end
 		pcall(WBOT_CRDesenhar)
 		return
 	end
+	if feita then WBOT_HuntComecar(feita) return end
 	-- v1.64: com ponto gravado ("Set here"), o Start caca la: anda ate o ponto ("Going back") e caca no raio.
 	-- (o "Start quests" troca o WBOT.ini pelos objetivos logo depois)
 	local p = WBOT_QPontoLer()
@@ -1079,6 +1351,7 @@ end
 
 -- v1.58: HP/MP abaixo da % de descanso (so os que tem tecla de descanso) ou ja descansando
 function WBOT_PrecisaDescanso(agora)
+	if WBOT_Correndo(agora) then return false end   -- v2.228: ja descansou onde nasceu; agora so volta
 	if WBOT.descansando then return true end
 	if agora < WBOT.semDescansoAte then return false end
 	local hp, maxhp = uiGetMyInfo("Hp")
@@ -1096,6 +1369,7 @@ function WBOT_Descanso(agora, vivo, dist)
 	local php, pmp = WBOT_Pct(hp, maxhp), WBOT_Pct(mp, maxmp)
 	local thp, tmp = WBOT_Num("ebRHpTecla", nil), WBOT_Num("ebRMpTecla", nil)
 	local volta = WBOT_Num("ebVolta", 90)
+	if WBOT.descansoMeta then volta = math.min(volta, WBOT.descansoMeta) end   -- v2.228: time em luta: sai antes
 	if not WBOT.descansando then
 		local inicial = WBOT.descansoInicial
 		WBOT.descansoInicial = false
@@ -1484,6 +1758,15 @@ function WBOT_Bloq_Alternar()
 	WBOT_Pagina("loot")   -- v2.3: aba Loot
 end
 
+-- v2.204: peca de conjunto (as roxas; WBOT_CONJ_O/_N gerados por ferramentas/evtool/wbot_conjuntos.py do itemsuit.csv)
+function WBOT_ItemConjunto(cid)
+	cid = tonumber(cid)
+	if cid == nil then return false end
+	local t
+	if WBOT_FORM_OBJ == nil then t = WBOT_CONJ_N or WBOT_CONJ_O else t = WBOT_CONJ_O or WBOT_CONJ_N end
+	return t ~= nil and t[cid] ~= nil
+end
+
 -- ===== Equipamento a manter (painel "Ext.", abaixo da grade) =====
 -- Tabela parte x cor: marcado = MANTER; desmarcado = o item e apagado quando cai na bolsa (bot ligado). Parte =
 -- m_Type da tabela de itens (classInfo.Type), cor = Color da instancia (uiItemGetBagItemInfoByObjectId). As cores
@@ -1701,6 +1984,13 @@ function WBOT_Bloq_OnEvent(self, event, arg)
 		pcall(log, "kept (not a drop: " .. jan .. " open)")
 		return
 	end
+	-- v2.204 (relato de jogador: bot apagou a armadura do conjunto roxo de nivel 40, que o jogo informa como cor
+	-- branca/verde/azul): peca de conjunto (itemsuit.csv) nunca e apagada, nem pela grade nem pela tabela Keep
+	if WBOT_ItemConjunto(c) then
+		WBOT.conhecidos[id] = true
+		pcall(log, "kept (set piece: never deleted)")
+		return
+	end
 	for _, v in pairs(WBOT_BLOQ) do
 		if v == c then
 			uiItemDeleteItem(id)
@@ -1726,7 +2016,7 @@ end
 -- mesmo pedido do clique no corpo (EV_C2S_ViewDropItem); o servidor abre a janela de loot e o bot pega, um por um
 -- (uiLootBody_LootOne), o ouro e os itens que NAO estao na grade "Ext." (compara icone e nome, que a janela de loot
 -- mostra: uiLootBody_GetBodyItemInfo). Depois fecha a janela (o OnHide dela cancela a visao do corpo).
-WBOT_LOOT_ESPERA = 3        -- s esperando a lista do corpo antes de desistir
+WBOT_LOOT_ESPERA = 1.5        -- s esperando a lista do corpo antes de desistir
 WBOT_LOOT_MAX = 10          -- s no maximo por corpo
 WBOT_LOOT_INTERVALO = 0.3   -- s entre um item e outro
 
@@ -1750,6 +2040,9 @@ function WBOT_LootCarregar()
 	if cv then cv:SetChecked(WBOT_GetCfg("WBotVoltaMorte") == "1") end
 	local ct = WBOT_Filho("cbEsperaTime")         -- v2.27
 	if ct then ct:SetChecked(WBOT_EsperaTimeLigado()) end
+	WBOT_FbCarregar()                              -- v2.228
+	local ceco = WBOT_Filho("cbEco")               -- v2.220
+	if ceco then ceco:SetChecked(WBOT_EcoLigado()) end
 	WBOT_EntraDesenha()                            -- v2.77
 	local ce = WBOT_Filho("cbEnc")
 	if ce then ce:SetChecked(WBOT_GetCfg("WBotEnc") == "1") end
@@ -1802,11 +2095,47 @@ function WBOT_LootParado(agora)
 end
 
 -- true = esta cuidando do loot (o tick para aqui)
+-- v2.228: corpo no meio da luta (alguem batendo em mim, ou o time em luta com outro mob) fica para depois: abrir o corpo
+-- custava 4 a 6 s por mob e so o tank batia. Fila WBOT.lootFila = {{id, t, cena, x, y}}, lootada quando a briga acaba
+WBOT_LOOT_FILA_VALE = 60
+WBOT_LOOT_FILA_LONGE = 25
+WBOT_LOOT_FILA_CALMA = 1.2     -- s depois da ultima morte (o tank ainda pode estar pegando o proximo alvo)
+function WBOT_LootAdia(agora)
+	if WBOT.ligado ~= true then return false end
+	if WBOT_FollowApanhando(agora) then return true end
+	local T = WBOT.lutaTime
+	return T ~= nil and agora < T.ate
+end
+
+function WBOT_LootFilaTem(agora)
+	local F = WBOT.lootFila
+	if F == nil then return false end
+	local c, x, y = WBOT_Posicao()
+	while F[1] and (agora - F[1][2] > WBOT_LOOT_FILA_VALE or c ~= F[1][3]
+			or math.abs(x - F[1][4]) + math.abs(y - F[1][5]) > WBOT_LOOT_FILA_LONGE) do
+		table.remove(F, 1)
+	end
+	return F[1] ~= nil and agora - F[table.getn(F)][2] >= WBOT_LOOT_FILA_CALMA and not WBOT_LootAdia(agora)
+end
+
 function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 	local L = WBOT.loot
 	if L == nil then
 		-- se o jogo desmarcou o alvo morto, usa o ultimo alvo vivo
 		if (id == nil or id == 0) and WBOT.ultimoAlvo then id, hp = WBOT.ultimoAlvo, 0 end
+		local morto = id ~= nil and id ~= 0 and hp ~= nil and hp <= 0 and not WBOT.lootados[id]
+		if WBOT_LootLigado() and morto and WBOT_LootAdia(agora) then
+			local c0, x0, y0 = WBOT_Posicao()
+			WBOT.lootFila = WBOT.lootFila or {}
+			if c0 then table.insert(WBOT.lootFila, {id, agora, c0, x0, y0}) end
+			WBOT.lootados[id], WBOT.nLootados, WBOT.ultimoAlvo = true, WBOT.nLootados + 1, nil
+			if uiUserGetTargetInfo() == id then pcall(uiUserSetTarget, 0) end
+			return false
+		end
+		if WBOT_LootLigado() and not morto and (hp == nil or hp <= 0 or id == nil or id == 0) and WBOT_LootFilaTem(agora) then
+			id, hp = table.remove(WBOT.lootFila, 1)[1], 0
+			WBOT.lootados[id] = nil
+		end
 		if not WBOT_LootLigado() or id == nil or id == 0 or hp == nil or hp > 0 or WBOT.lootados[id] then
 			return false
 		end
@@ -1858,6 +2187,7 @@ WBOT_FAY_BUFF_EFEITO = 424
 WBOT_FAY_INTERVALO = 1.0     -- s entre uma acao da Fay e outra (tempo de lancar)
 -- v2.105 (log das Fays Char18/06/07: 2min44s em "Fay: healing Char23 (45%)", a vida dele nao subia, e o lider foi
 -- embora): cura sem efeito = desiste do membro por um tempo; com o Follow e o seguido longe, a Fay nao segura o tick
+WBOT_FAY_ATAQUE = 290        -- v2.228: distancia do jogo (alcance 300 das skills de ataque da fada)
 WBOT_FAY_SEM_EFEITO = 10     -- s curando sem a vida do membro subir
 WBOT_FAY_DESISTE = 30        -- s sem curar esse membro depois disso
 WBOT_FAY_FOLLOW_LONGE = 12   -- seguido mais longe que isto = segue (cura de novo quando chegar perto)
@@ -1880,8 +2210,12 @@ WBOT_FAY_SEGURA_PADRAO = 6   -- luta com raio desconhecido
 -- preparo 5000 ms, IsAttackState=0 = nao sai em combate). A Fay anda ate WBOT_FAY_REV_CHEGAR do morto, para, desce da
 -- montaria e lanca; fica parada WBOT_FAY_REV_CAST s (o preparo; andar cancela). "Revive if healed HP % >=": curando
 -- alguem abaixo dessa %, a Fay continua curando e so revive depois.
-WBOT_FAY_REV_ALCANCE = 6     -- unidades: dentro disto lanca dali
-WBOT_FAY_REV_CHEGAR = 4      -- unidades: para de andar a esta distancia do morto
+-- v2.207 (usuario: "o revive da fada nao precisa ir em cima do morto, pode reviver de onde for possivel o alcance"):
+-- dentro do alcance lanca de onde esta; longe, anda so ate a beira do alcance (antes ia ate 3 do corpo)
+WBOT_FAY_REV_ALCANCE = 6.8   -- unidades: dentro disto lanca dali (alcance do Revive 7,5)
+WBOT_FAY_REV_CHEGAR = 5.5    -- unidades: longe, para de andar a esta distancia do morto
+WBOT_FAY_REV_FICA = 7.3      -- v2.189: ja parada para lancar neste morto = vale ate aqui (alcance 7,5). O "parar" pede
+                             -- a posicao arredondada e a Fay andava ~1 para longe: 6,x > 6 = ia de novo, sem fim (Char20)
 WBOT_FAY_REV_CAST = 6.5      -- s parada depois de apertar (preparo de 5 s + folga)
 WBOT_FAY_REV_VEZES = 4       -- tentativas no mesmo morto antes de desistir dele por WBOT_FAY_REV_DESISTE
 WBOT_FAY_REV_DESISTE = 45
@@ -2042,7 +2376,51 @@ WBOT_FAY_CAVE_RETA = 15      -- ate isso do destino (ou no ponto da rota mais pe
 WBOT_FAY_CAVE_PONTO = 4      -- chegou no ponto da rota
 WBOT_FAY_CAVE_REPEDE = 3     -- s: pede o mesmo ponto de novo (parado)
 
-function WBOT_FayAndar(agora, fonte, c, dx, dy)
+-- v2.201 (log da Char9 em Villa Ruins, Thunder Ridge: "Fay: going to heal Char11 (102)" por quase 2 min, o usuario
+-- teve de andar na mao): fora de cave a ida pedia o caminho reto de novo a cada 3 s; longe, cada pedido faz o jogo
+-- replanejar e a reta para no obstaculo (o Follow, no mesmo lugar, so passava pelo auto path). Agora, fora de cave:
+-- pedido espacado como o Follow (WBOT_Perseguir) e, sem chegar WBOT_FAY_PRESO_ANDOU mais perto em WBOT_FAY_PRESO s,
+-- auto path do jogo (uiTaskActiveLocate, caminho pelos nos do mapa) pedido a cada WBOT_FAY_AP_PEDIR s, ate chegar,
+-- o destino mudar mais que WBOT_FAY_AP_MOVEU ou WBOT_FAY_AP_MAX s.
+WBOT_FAY_PRESO = 4
+WBOT_FAY_PRESO_ANDOU = 2
+WBOT_FAY_AP_PEDIR = 6
+WBOT_FAY_AP_MOVEU = 10
+WBOT_FAY_AP_MAX = 60
+
+function WBOT_FayAndarFora(agora, fonte, c, dx, dy, hint, x, y)
+	local d = math.sqrt((dx - x) * (dx - x) + (dy - y) * (dy - y))
+	local I = WBOT.fayIda
+	if I == nil or I.fonte ~= fonte or I.c ~= c or agora - I.visto > 5 then
+		I = {fonte = fonte, c = c, melhor = d, tMelhor = agora}
+	end
+	I.visto = agora
+	if d < I.melhor - WBOT_FAY_PRESO_ANDOU then I.melhor, I.tMelhor = d, agora end
+	if I.ap and (math.abs(dx - I.ap.x) + math.abs(dy - I.ap.y) > WBOT_FAY_AP_MOVEU or agora - I.ap.t > WBOT_FAY_AP_MAX) then
+		I.ap = nil
+		I.melhor, I.tMelhor = d, agora
+	end
+	if not I.ap and agora - I.tMelhor >= WBOT_FAY_PRESO and d > 3 then
+		I.ap = {x = dx, y = dy, t = agora, prox = 0}
+		if WBOT_Log then
+			pcall(WBOT_Log, string.format("FAY %s stuck at %d,%d (%d away): auto path to %d,%d", fonte, math.floor(x),
+				math.floor(y), math.floor(d), math.floor(dx), math.floor(dy)))
+		end
+	end
+	WBOT.fayIda = I
+	if I.ap then
+		if agora >= I.ap.prox then
+			I.ap.prox = agora + WBOT_FAY_AP_PEDIR
+			pcall(WBOT_Andar, fonte .. ":ap", c, math.floor(dx), math.floor(dy), hint or "Fay")
+		end
+		return
+	end
+	WBOT_Perseguir(agora, fonte, c, dx, dy)
+end
+
+function WBOT_FayAndar(agora, fonte, c, dx, dy, hint)
+	local r = WBOT_AstarIr(agora, fonte, c, dx, dy)   -- v2.212: cave com mapa de bloqueio = A*
+	if r ~= "sem" then return end
 	local rota = WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[c]
 	local _, x, y = WBOT_Posicao()
 	local destino = {dx, dy}
@@ -2078,6 +2456,9 @@ function WBOT_FayAndar(agora, fonte, c, dx, dy)
 			WBOT.fayCaveK = nil
 		end
 	end
+	if not (rota and x) and x then
+		return WBOT_FayAndarFora(agora, fonte, c, dx, dy, hint, x, y)
+	end
 	local A = WBOT.fayAnda
 	if A and A.fonte == fonte and A.x == destino[1] and A.y == destino[2] and agora < A.ate then return end
 	WBOT.fayAnda = {fonte = fonte, x = destino[1], y = destino[2], ate = agora + WBOT_FAY_CAVE_REPEDE}
@@ -2098,8 +2479,9 @@ function WBOT_FayAlcance(agora, m)
 	local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
 	if d <= WBOT_FAY_ALCANCE then return "ok", d end
 	if d > WBOT_FAY_LONGE_MAX then return "longe", d end
+	if WBOT.segura then return "longe", d end     -- v2.234: Hold: cura so quem esta ao alcance
 	local k = WBOT_FayChegar(agora) / d   -- v2.158: em luta de boss, para mais longe (fora da area)
-	WBOT_FayAndar(agora, "fay", c, mx + (x - mx) * k, my + (y - my) * k)
+	WBOT_FayAndar(agora, "fay", c, mx + (x - mx) * k, my + (y - my) * k, m.nome)
 	return "andando", d
 end
 
@@ -2270,9 +2652,9 @@ function WBOT_Fay(agora)
 		if atual then
 			local st, d = WBOT_FayAlcance(agora, atual)
 			if st == "longe" then
-				WBOT.fayDesiste[atual.id] = agora + WBOT_FAY_DESISTE
+				WBOT.fayDesiste[atual.id] = agora + (WBOT.segura and 1 or WBOT_FAY_DESISTE)
 				WBOT.fayProg, WBOT.fayCura, WBOT.fayEspera = nil, nil, nil
-				if WBOT_Log then pcall(WBOT_Log, string.format("FAY %s needs heal but is too far (%s): skipping %d s",
+				if WBOT_Log and not WBOT.segura then pcall(WBOT_Log, string.format("FAY %s needs heal but is too far (%s): skipping %d s",
 					tostring(atual.nome), d and tostring(math.floor(d)) or "other map", WBOT_FAY_DESISTE)) end
 				return false
 			end
@@ -2339,9 +2721,7 @@ function WBOT_Fay(agora)
 		WBOT.fayAlvoAntes = nil
 		pcall(uiUserSetTarget, 0)
 		if WBOT_FollowLigado and WBOT_FollowLigado() then   -- v2.158: no Follow a Fay nao puxa mob
-			WBOT_Estado("Fay: done")
-			WBOT.fayProx = agora + 0.3
-			return true
+			return false   -- v2.228: o Follow decide neste mesmo tick (volta a bater no alvo do seguido)
 		end
 		uiSendTestEvent("TargetNearestEnemy")
 		WBOT.proxAlvo = WBOT_Agora() + 0.6
@@ -2424,14 +2804,20 @@ function WBOT_FayReviver(agora, time, ini)
 			return false
 		end
 		local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
+		if WBOT.segura and d > WBOT_FAY_REV_ALCANCE then    -- v2.234: Hold
+			WBOT.fayRevDesiste[morto.id] = agora + 2
+			return false
+		end
 		if d > WBOT_FAY_LONGE_MAX then
 			WBOT.fayRevDesiste[morto.id] = agora + WBOT_FAY_REV_DESISTE
 			if WBOT_Log then pcall(WBOT_Log, string.format("FAY %s is dead %d away: too far, skipping", tostring(morto.nome), math.floor(d))) end
 			return false
 		end
-		if d > WBOT_FAY_REV_ALCANCE then
+		local lim = WBOT_FAY_REV_ALCANCE
+		if WBOT.fayRevParar ~= nil and WBOT.fayRevParadaId == morto.id then lim = WBOT_FAY_REV_FICA end
+		if d > lim then
 			local k = WBOT_FAY_REV_CHEGAR / d
-			WBOT_FayAndar(agora, "fay:rev", c, mx + (x - mx) * k, my + (y - my) * k)
+			WBOT_FayAndar(agora, "fay:rev", c, mx + (x - mx) * k, my + (y - my) * k, morto.nome)
 			WBOT.fayRevParar = nil
 			if WBOT.fayRevIndo ~= morto.id and WBOT_Log then
 				pcall(WBOT_Log, string.format("FAY going to revive %s: %d away", tostring(morto.nome), math.floor(d)))
@@ -2454,6 +2840,7 @@ function WBOT_FayReviver(agora, time, ini)
 	-- parada antes de lancar (o preparo de 5 s e cancelado andando)
 	if WBOT.fayRevParar == nil then
 		WBOT.fayRevParar = agora
+		WBOT.fayRevParadaId = morto.id
 		if c and x then pcall(WBOT_Andar, "fay:revparar", c, x, y) end
 		WBOT_Estado("Fay: stopping to revive " .. tostring(morto.nome))
 		return true
@@ -2512,7 +2899,7 @@ function WBOT_FaySegura(agora, tc, tx, ty, area, nome)
 	if d >= mn and d <= mx then
 		WBOT.fayLado = {dx / math.max(d, 0.01), dy / math.max(d, 0.01)}
 		WBOT_Estado(string.format("Fay: safe from %s's fight (%d, area %d)", tostring(nome), math.floor(d), math.floor(area or 0)))
-		return true
+		return "faixa"
 	end
 	local ux, uy
 	if d < 0.5 then
@@ -2551,8 +2938,16 @@ WBOT.enc = {idle = 0, prox = 0, rodando = false}
 
 function WBOT_EncClique(self)
 	WBOT_SetCfg("WBotEnc", (self:getChecked() == true) and "1" or "0")
-	WBOT.enc.idle = WBOT_Agora()
-	WBOT.enc.semItemSig, WBOT.enc.prox = nil, 0
+	local E = WBOT.enc
+	E.idle = WBOT_Agora()
+	E.semItemSig, E.prox = nil, 0
+	-- v2.200: desligou no meio = Stop no item e equipa de volta
+	if self:getChecked() ~= true and E.alvo then
+		WBOT_EncParar(E.alvo.oid, "Auto enhance turned off")
+		E.rodando, E.encantou = false, nil
+		WBOT_EncFimTarefa("Auto enhance turned off")
+		pcall(WBOT_EncReequipar)
+	end
 end
 
 -- v2.139 (pedido do usuario: opcoes do Enhance organizadas): "Auto enhance" (WBotEnc) e a chave geral; o que
@@ -2577,6 +2972,252 @@ function WBOT_EncCaixa(self, chave)
 	WBOT_SetCfg(chave, (self:getChecked() == true) and "1" or "0")
 	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, {}
 	WBOT_EncDesenha()
+end
+
+-- ===== v2.200 (pedido do usuario, print da aba Enhance com a arma presa: "ela fica como se tivesse sendo usada") =====
+-- 1) O jogo prende o item no encantamento ate o Stop (uiItemUpdate_ItemUpdateStop, o mesmo do Cancel e do fechar da
+--    janela Enhance Talisman do jogo). O WBOT so chamava o Start: a arma ficava "em uso" (Blacksmith recusava). Agora
+--    WBOT_EncParar no fim (evento de fim, energia acabou, prazo), antes de equipar de volta, ao desligar o Enhance e no
+--    botao "Release items".
+-- 2) Energia minima (WBotEncPct %) vale para TODOS os gatilhos (energia, morte, quest, ausente). Logs de 13/12 (Char30,
+--    Char21): a cada 30 min, com 96 de energia, tirava a arma, encantava 1 s e devolvia.
+-- 3) Slots fixos do corpo (arma, assistente 1, assistente 2: WBotEqFix<i>Oid/Cls): depois de encantar esses itens
+--    ficam equipados. Vazio = o item que o bot tirou volta ao mesmo lugar (como antes). A lista "o que encantar" sao
+--    os 6 campos (as caixas "Equipped weapon / assistants" sairam; migracao em WBOT_EncMigrar).
+-- 4) Seguindo alguem (Follow), so encanta a ate WBOT_ENC_SEGUIDO (10) dele; ele se afastou mais que
+--    WBOT_ENC_SEGUIDO_SAI durante o encantamento = para, equipa e segue (substitui a guarda do time da v2.107).
+WBOT_ENC_SEGUIDO = 10
+WBOT_ENC_SEGUIDO_SAI = 16
+WBOT_ENC_FIX_N = 3
+WBOT_ENC_FIX_BOTOES = {"btEncFix1", "btEncFix2", "btEncFix3"}
+WBOT_ENC_FIX_NOMES = {"Weapon", "Assistant 1", "Assistant 2"}
+
+function WBOT_EncFixParte(i)
+	if i == 1 then return EV_EQUIP_PART_MAINTRUMP elseif i == 2 then return EV_EQUIP_PART_SUBTRUMP1 end
+	return EV_EQUIP_PART_SUBTRUMP2
+end
+
+function WBOT_EncFixChaves(i) return "WBotEqFix" .. i .. "Oid", "WBotEqFix" .. i .. "Cls" end
+
+function WBOT_EncFixSlot(i)
+	local ko, kc = WBOT_EncFixChaves(i)
+	return tonumber(WBOT_GetCfg(ko) or ""), tonumber(WBOT_GetCfg(kc) or "")
+end
+
+function WBOT_EncFixSlotDe(self)
+	local n = self and self.getName and self:getName() or nil
+	for i, b in ipairs(WBOT_ENC_FIX_BOTOES) do
+		if n == b or (n and string.find(n, "%." .. b .. "$")) then return i end
+	end
+	return 1
+end
+
+function WBOT_EncFixGravar(i, oid, cls)
+	local ko, kc = WBOT_EncFixChaves(i)
+	WBOT_SetCfg(ko, oid and tostring(oid) or "")
+	WBOT_SetCfg(kc, cls and tostring(cls) or "")
+end
+
+-- o item do slot fixo esta no corpo, na parte dele? (id igual, ou o mesmo tipo)
+function WBOT_EncFixNoCorpo(i)
+	local o, c = WBOT_EncFixSlot(i)
+	if o == nil and (c == nil or c == 0) then return true end
+	local p = WBOT_EncFixParte(i)
+	if p == nil then return true end
+	local id, cls = uiItemGetCurEquipItemByPart(p)
+	if id and id ~= 0 and ((o and id == o) or (c and c ~= 0 and cls == c)) then
+		if o ~= id then WBOT_SetCfg((WBOT_EncFixChaves(i)), tostring(id)) end   -- id novo (relogou)
+		return true
+	end
+	return false
+end
+
+-- o item do slot fixo na bolsa (id, ou o mesmo tipo), para equipar
+function WBOT_EncFixNaBolsa(i)
+	local o, c = WBOT_EncFixSlot(i)
+	if o and uiItemUpdate_GetItemInfo and uiItemUpdate_GetItemInfo(o) and not WBOT_EncParte(o, nil) then return o end
+	if c and c ~= 0 then
+		local n, o2 = WBOT_AcharItem(c)
+		if n and o2 then return o2 end
+	end
+	return nil
+end
+
+function WBOT_EncFixDragIn(self, drag)
+	local src = uiGetglobal(drag)
+	if src == nil or src:Get(EV_UI_SHORTCUT_TYPE_KEY) ~= EV_SHORTCUT_OBJECT_ITEM then return end
+	local dono = src:Get(EV_UI_SHORTCUT_OWNER_KEY)
+	if dono ~= EV_UI_SHORTCUT_OWNER_ITEM and dono ~= EV_UI_SHORTCUT_OWNER_EQUIP then return end
+	local oid = src:Get(EV_UI_SHORTCUT_OBJECTID_KEY)
+	local cls = src:Get(EV_UI_SHORTCUT_CLASSID_KEY)
+	if oid == nil or oid == 0 then return end
+	local i = WBOT_EncFixSlotDe(self)
+	local info = cls and uiItemGetItemClassInfoByTableIndex(cls)
+	local tipo = info and tonumber(info.Type)
+	local quer = (i == 1) and (EV_ITEM_TYPE_MAINTRUMP or 1) or (EV_ITEM_TYPE_SUBTRUMP or 2)
+	if tipo and tipo ~= quer then
+		uiClientMsg("WBOT: the " .. WBOT_ENC_FIX_NOMES[i] .. " slot takes a " .. ((i == 1) and "weapon" or "assistant talisman") .. ".", true)
+		if uiClearDrag then uiClearDrag() end
+		return
+	end
+	WBOT_EncFixGravar(i, oid, cls or 0)
+	WBOT_EncDesenha()
+	if uiClearDrag then uiClearDrag() end
+end
+
+function WBOT_EncFixLimpar(self)
+	WBOT_EncFixGravar(WBOT_EncFixSlotDe(self), nil, nil)
+	WBOT_EncDesenha()
+end
+
+function WBOT_EncFixHint(self)
+	local i = WBOT_EncFixSlotDe(self)
+	local o, c = WBOT_EncFixSlot(i)
+	local txt = nil
+	if o and uiItemUpdate_GetItemInfo then
+		local _, _, _, _, _, rich = uiItemUpdate_GetItemInfo(o)
+		txt = rich
+	end
+	if txt then self:SetHintRichText(txt) else self:SetHintText(WBOT_ENC_FIX_NOMES[i] .. ": always equipped after enhancing (drag it here)") end
+end
+
+-- botao "Use equipped": os 3 slots = o que esta no corpo agora
+function WBOT_EncFixAtual()
+	for i = 1, WBOT_ENC_FIX_N do
+		local p = WBOT_EncFixParte(i)
+		local id, cls = nil, nil
+		if p then id, cls = uiItemGetCurEquipItemByPart(p) end
+		if id and id ~= 0 then WBOT_EncFixGravar(i, id, cls or 0) else WBOT_EncFixGravar(i, nil, nil) end
+	end
+	WBOT_EncDesenha()
+end
+
+-- migracao (1 vez por personagem): slots fixos vazios = o que esta no corpo; as caixas antigas "Equipped weapon /
+-- assistants" viram itens no inicio da lista de encantar
+function WBOT_EncMigrar()
+	if WBOT.enc.migrado then return end
+	local nome = WBOT_CfgNome and WBOT_CfgNome()
+	if nome == nil or nome == "" or uiItemGetCurEquipItemByPart == nil or EV_EQUIP_PART_MAINTRUMP == nil then return end
+	WBOT.enc.migrado = true
+	if WBOT_GetCfg("WBotEncV2") == "1" then return end
+	local vazio = true
+	for i = 1, WBOT_ENC_FIX_N do
+		local o, c = WBOT_EncFixSlot(i)
+		if o or (c and c ~= 0) then vazio = false end
+	end
+	local corpo = {}
+	for i = 1, WBOT_ENC_FIX_N do
+		local id, cls = uiItemGetCurEquipItemByPart(WBOT_EncFixParte(i))
+		if id and id ~= 0 then corpo[i] = {id, cls or 0} end
+	end
+	if vazio then
+		for i = 1, WBOT_ENC_FIX_N do if corpo[i] then WBOT_EncFixGravar(i, corpo[i][1], corpo[i][2]) end end
+	end
+	local novos = {}
+	if WBOT_GetCfg("WBotEncArma") ~= "0" and corpo[1] then table.insert(novos, corpo[1]) end
+	if WBOT_GetCfg("WBotEncAssist") == "1" then
+		if corpo[2] then table.insert(novos, corpo[2]) end
+		if corpo[3] then table.insert(novos, corpo[3]) end
+	end
+	if WBOT_GetCfg("WBotEnc") == "1" and table.getn(novos) > 0 then
+		local lista = {}
+		for _, n in ipairs(novos) do table.insert(lista, n) end
+		for i = 1, WBOT_ENC_SLOTS do
+			local o, c = WBOT_EncSlot(i)
+			if o or (c and c ~= 0) then
+				local rep = false
+				for _, n in ipairs(novos) do if (o and o == n[1]) or (c and c ~= 0 and c == n[2]) then rep = true end end
+				if not rep then table.insert(lista, {o, c}) end
+			end
+		end
+		for i = 1, WBOT_ENC_SLOTS do
+			local ko, kc = WBOT_EncChaves(i)
+			local it = lista[i]
+			WBOT_SetCfg(ko, it and it[1] and tostring(it[1]) or "")
+			WBOT_SetCfg(kc, it and it[2] and tostring(it[2]) or "")
+		end
+	end
+	WBOT_SetCfg("WBotEncV2", "1")
+	if WBOT_Log then pcall(WBOT_Log, "ENC settings moved to v2.200 (always-equipped slots + enhance list)") end
+end
+
+-- energia >= minimo (WBotEncPct %): vale para todos os gatilhos
+function WBOT_EncEnergiaOk()
+	local np, maxNp = uiGetMyInfo("Np")
+	np, maxNp = tonumber(np), tonumber(maxNp)
+	if np == nil or maxNp == nil or maxNp <= 0 then return true end
+	return np * 100 >= maxNp * WBOT_EncPct(), np, maxNp
+end
+
+-- Stop do encantamento (solta o item preso no jogo)
+function WBOT_EncParar(oid, motivo)
+	if oid == nil or uiItemUpdate_ItemUpdateStop == nil then return end
+	local ok = pcall(uiItemUpdate_ItemUpdateStop, oid)
+	if WBOT_Log and motivo then pcall(WBOT_Log, string.format("ENC stop item %s (%s)%s", tostring(oid), motivo, ok and "" or " failed")) end
+end
+
+-- seguindo alguem: distancia a ele (nil = nao estou seguindo ninguem; 99999 = outro mapa ou posicao desconhecida)
+function WBOT_EncDistSeguido(agora)
+	if not (WBOT_FollowLigado and WBOT_FollowLigado()) then return nil end
+	local E = WBOT.enc
+	if E.segT and agora - E.segT < 0.5 then return E.segD, E.segNome end
+	local n = WBOT_FollowAlvoN()
+	local m = n and WBOT_FollowMembro(n)
+	local d = nil
+	if m then
+		d = 99999
+		local ok, _, posArq = pcall(WBOT_FollowLerLuta, agora, m.nome)
+		if ok and posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end
+		local c, x, y = WBOT_Posicao()
+		if c and m.c and m.x and c == m.c then d = math.sqrt((x - m.x) * (x - m.x) + (y - m.y) * (y - m.y)) end
+	end
+	E.segT, E.segD, E.segNome = agora, d, m and m.nome
+	return d, m and m.nome
+end
+
+-- longe demais do seguido para comecar a encantar
+function WBOT_EncLongeSeguido(agora)
+	local d = WBOT_EncDistSeguido(agora)
+	return d ~= nil and d > WBOT_ENC_SEGUIDO
+end
+
+-- botao "Release items": Stop em tudo que o bot pode ter encantado (lista, slots fixos, corpo e bolsa) e equipa os
+-- slots fixos. Para o item que ficou "em uso" (ex.: o Blacksmith nao aceita).
+function WBOT_EncSoltar()
+	local E = WBOT.enc
+	local vistos, n = {}, 0
+	local function parar(id)
+		if id and id ~= 0 and not vistos[id] then
+			vistos[id] = true
+			n = n + 1
+			pcall(uiItemUpdate_ItemUpdateStop, id)
+		end
+	end
+	if uiItemUpdate_ItemUpdateStop == nil then
+		uiClientMsg("WBOT: this client has no enhance Stop function.", true)
+		return
+	end
+	if E.alvo then parar(E.alvo.oid) end
+	for i = 1, WBOT_ENC_SLOTS do parar((WBOT_EncResolver(WBOT_EncSlot(i)))) end
+	for i = 1, WBOT_ENC_FIX_N do
+		local o = WBOT_EncFixSlot(i)
+		parar(o)
+		local p = WBOT_EncFixParte(i)
+		if p then parar((uiItemGetCurEquipItemByPart(p))) end
+	end
+	local ok, lst = pcall(WBOT_BolsaItens)
+	if ok and lst and uiItemUpdate_CheckUpdateWeaponItem then
+		for _, it in ipairs(lst) do
+			local ok2, pode = pcall(uiItemUpdate_CheckUpdateWeaponItem, it.oid)
+			if ok2 and pode == true then parar(it.oid) end
+		end
+	end
+	E.rodando, E.encantou, E.tentou = false, nil, 0
+	E.prox = WBOT_Agora() + 10
+	WBOT_EncFimTarefa("released by the button")
+	E.equipar = WBOT_Agora()
+	if WBOT_Log then pcall(WBOT_Log, "ENC release button: stop sent to " .. n .. " items") end
+	uiClientMsg("WBOT: enhance stopped on " .. n .. " items; they are free now.", true)
 end
 
 -- v2.138 (pedido do usuario: "mais campos de armas para enhance"): WBOT_ENC_SLOTS campos, em ordem; o 1o e o antigo
@@ -2604,7 +3245,6 @@ end
 
 -- algum campo com item (ou a opcao "qualquer item da bolsa")
 function WBOT_EncTemItem()
-	if WBOT_EncArmaOn() or WBOT_EncAssistOn() then return true end   -- v2.139
 	for i = 1, WBOT_ENC_SLOTS do
 		local o, c = WBOT_EncSlot(i)
 		if o or (c and c ~= 0) then return true end
@@ -2620,26 +3260,40 @@ function WBOT_EncEhItem(oid, cid)
 		local o, c = WBOT_EncSlot(i)
 		if (o and oid == o) or (c and c ~= 0 and cid == c) then return true end
 	end
+	for i = 1, WBOT_ENC_FIX_N do   -- v2.200
+		local o, c = WBOT_EncFixSlot(i)
+		if (o and oid == o) or (c and c ~= 0 and cid == c) then return true end
+	end
 	return false
 end
 
 function WBOT_EncDesenha()
+	local function icone(bt, cls)
+		local icon = 0
+		if cls and cls > 0 then
+			local info = uiItemGetItemClassInfoByTableIndex(cls)
+			if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
+		end
+		bt:SetNormalImage(icon)
+	end
 	for i, nome in ipairs(WBOT_ENC_BOTOES) do
 		local bt = WBOT_Filho(nome)
 		if bt then
-			local _, cls = WBOT_EncSlot(i)
-			local icon = 0
-			if cls and cls > 0 then
-				local info = uiItemGetItemClassInfoByTableIndex(cls)
-				if info and info.Icon then icon = SAPI.GetImage(info.Icon) end
-			end
-			bt:SetNormalImage(icon)
+			local _, c = WBOT_EncSlot(i)
+			icone(bt, c)
+		end
+	end
+	for i, nome in ipairs(WBOT_ENC_FIX_BOTOES) do   -- v2.200
+		local bt = WBOT_Filho(nome)
+		if bt then
+			local _, c = WBOT_EncFixSlot(i)
+			icone(bt, c)
 		end
 	end
 	local cb = WBOT_Filho("cbEncBag")
 	if cb then cb:SetChecked(WBOT_GetCfg("WBotEncBag") == "1") end
 	-- v2.139
-	for _, par in ipairs({{"cbEncArma", WBOT_EncArmaOn()}, {"cbEncAssist", WBOT_EncAssistOn()}, {"cbEncAway", WBOT_EncAway()},
+	for _, par in ipairs({{"cbEncAway", WBOT_EncAway()}, {"cbEncMorte", WBOT_GetCfg("WBotEncMorte") == "1"}, {"cbEncQuest", WBOT_GetCfg("WBotEncQuest") == "1"},
 			{"cbEnc", WBOT_EncLigado()}, {"cbEncCheia", WBOT_GetCfg("WBotEncCheia") == "1"}}) do
 		local c = WBOT_Filho(par[1])
 		if c then c:SetChecked(par[2] == true) end
@@ -2652,22 +3306,38 @@ function WBOT_EncStatus()
 	local lb = WBOT_Filho("lbEncSt")
 	if lb == nil then return end
 	local np, maxNp = uiGetMyInfo("Np")
-	local t = "Energy " .. tostring(np or "?") .. "/" .. tostring(maxNp or "?")
+	local t = "Energy " .. tostring(np or "?") .. "/" .. tostring(maxNp or "?") .. " (min " .. WBOT_EncPct() .. "%)"
 	local E = WBOT.enc
 	if not WBOT_EncLigado() then
-		t = t .. "  -  Auto enhance is off"
+		t = t .. "  -  off"
 	elseif E.rodando then
 		t = t .. "  -  enhancing now"
+	elseif not WBOT_EncEnergiaOk() then
+		t = t .. "  -  waiting for energy"
 	else
-		local ok, id = pcall(WBOT_EncEscolher, WBOT_Agora(), true)
+		local ok, id, cls = pcall(WBOT_EncEscolher, WBOT_Agora(), true)
 		if ok and id then
 			local nome, n, m = WBOT_EncInfo(id)
+			if nome == nil and cls and cls ~= 0 then   -- v2.200: item no corpo (a funcao so le a bolsa): nome pelo tipo
+				local info = uiItemGetItemClassInfoByTableIndex(cls)
+				nome = info and info.Name
+			end
 			t = t .. "  -  next: " .. tostring(nome or id) .. ((n and m) and (" (" .. n .. "/" .. m .. ")") or "")
 		else
 			t = t .. "  -  nothing to enhance"
 		end
 	end
 	lb:SetText(t)
+	local lb2 = WBOT_Filho("lbEncSt2")   -- v2.200: segue alguem = so a ate 10 dele
+	if lb2 then
+		local d, quem = WBOT_EncDistSeguido(WBOT_Agora())
+		if d and quem then
+			lb2:SetText(string.format("Following %s: enhances only within %d of him (now %s).", quem, WBOT_ENC_SEGUIDO,
+				d >= 99999 and "far" or tostring(math.floor(d))))
+		else
+			lb2:SetText("Hunting: finishes the fight, stops, enhances, goes on.")
+		end
+	end
 end
 
 function WBOT_EncBagClique(self)
@@ -2772,22 +3442,6 @@ function WBOT_EncEscolher(agora, soOlhar)
 	local achou = false
 	local vistos = {}
 	local function livre(id) return agora >= (E.cheios[id] or 0) and not WBOT_EncCheio(id) end
-	local partes = {}
-	if WBOT_EncArmaOn() then table.insert(partes, EV_EQUIP_PART_MAINTRUMP) end
-	if WBOT_EncAssistOn() then
-		table.insert(partes, EV_EQUIP_PART_SUBTRUMP1)
-		table.insert(partes, EV_EQUIP_PART_SUBTRUMP2)
-	end
-	for _, p in ipairs(partes) do
-		if p ~= nil then
-			local id, classe = uiItemGetCurEquipItemByPart(p)
-			if id and id ~= 0 then
-				achou = true
-				vistos[id] = true
-				if livre(id) then return id, classe, p, -1 end
-			end
-		end
-	end
 	for i = 1, WBOT_ENC_SLOTS do
 		local o, c = WBOT_EncSlot(i)
 		if o or (c and c ~= 0) then
@@ -2837,6 +3491,7 @@ function WBOT_EncTick()
 	local E = WBOT.enc
 	if agora < (E.prox1 or 0) then return end
 	E.prox1 = agora + 1
+	pcall(WBOT_EncMigrar)   -- v2.200
 	local mx, my = uiGetMousePosition()
 	local c, x, y = WBOT_Posicao()
 	local hp, hpMax = uiGetMyInfo("Hp")
@@ -2860,6 +3515,7 @@ function WBOT_EncTick()
 	if E.forcar and WBOT.ligado and not E.pronto and WBOT_EncLutando(agora) then E.forcarIni, E.forcarDesde = agora, agora end
 	if E.forcar and not E.pronto and E.forcarIni and agora - E.forcarIni > WBOT_ENC_SEGURA then WBOT_EncFimTarefa("could not stop in time") end
 	-- v2.139: a tarefa (ja parado, tirando / encantando / devolvendo) tem prazo
+	if E.rodando then E.pronto = E.pronto and math.max(E.pronto, agora - 1) end   -- v2.183: o jogo ainda encanta
 	if E.forcar and E.pronto and agora - E.pronto > WBOT_ENC_TAREFA_MAX then
 		WBOT_EncFimTarefa("took too long")
 		pcall(WBOT_EncReequipar)
@@ -2867,9 +3523,9 @@ function WBOT_EncTick()
 	-- v1.81 / v2.139: "Energy at least N %"
 	if WBOT_EncLigado() and WBOT_GetCfg("WBotEncCheia") == "1" and not E.forcar and not E.rodando and agora >= (E.proxCheia or 0) then
 		E.proxCheia = agora + 5
-		local np, maxNp = uiGetMyInfo("Np")
 		local pct = WBOT_EncPct()
-		if np and maxNp and maxNp > 0 and np * 100 >= maxNp * pct then
+		local okE, np = WBOT_EncEnergiaOk()
+		if okE and np then
 			E.proxCheia = agora + WBOT_ENC_CHEIA_DENOVO   -- v2.138: 120 -> 15 s (cada minuto cheio e energia perdida)
 			WBOT_EncForcar(pct >= 100 and "energy full" or ("energy " .. pct .. "%"))
 		end
@@ -2879,10 +3535,40 @@ function WBOT_EncTick()
 		E.equipar = nil
 		WBOT_EncReequipar()
 	end
+	-- v2.200: o encantamento gasta a energia (logs de 13/12: 17063 -> 96 em 182 s) e o jogo manda o fim quando ela
+	-- acaba. Sem o evento: energia parada por WBOT_ENC_PARADA s (depois de WBOT_ENC_TESTA s) = acabou. Antes (v2.183)
+	-- o bot tentava equipar a arma no meio do encantamento, o que podia corta-lo.
+	if E.rodando then
+		local np = tonumber((uiGetMyInfo("Np")))
+		if np then
+			if E.npVisto == nil or np < E.npVisto then E.npVisto, E.npT = np, agora end
+			if agora - (E.rodandoDesde or agora) > WBOT_ENC_TESTA and agora - (E.npT or agora) > WBOT_ENC_PARADA then
+				if WBOT_Log then pcall(WBOT_Log, "ENC energy stopped at " .. np .. ": enhancing finished") end
+				E.encantou = true
+				WBOT_EncEvento("CEV_ITEM_UPTATE_WEAPON_END")
+			end
+		end
+	end
+	-- v2.200: seguindo alguem e ele se afastou durante o encantamento = Stop, equipa e segue
+	if E.rodando or (E.forcar and E.pronto) then
+		local d, quem = WBOT_EncDistSeguido(agora)
+		if d and d > WBOT_ENC_SEGUIDO_SAI then
+			if WBOT_Log then pcall(WBOT_Log, string.format("ENC %s moved away (%s): stopping and following", tostring(quem),
+				d >= 99999 and "other map" or tostring(math.floor(d)))) end
+			if E.alvo then WBOT_EncParar(E.alvo.oid, "followed moved away") end
+			E.rodando, E.encantou, E.tentou = false, nil, 0
+			E.prox = agora + 5
+			WBOT_EncFimTarefa("followed moved away")
+			E.equipar = agora
+			WBOT_EncAviso("Enhance: " .. tostring(quem) .. " moved away, following")
+			return
+		end
+	end
 	-- v1.186: encantamento que comecou e nao terminou (interrompido): depois de WBOT_ENC_MAX s solta o bot e reequipa
 	if E.rodando and agora - (E.rodandoDesde or agora) > WBOT_ENC_MAX then
 		E.rodando, E.encantou = false, nil
 		E.prox = agora + 60
+		if E.alvo then WBOT_EncParar(E.alvo.oid, "no end signal") end   -- v2.200
 		WBOT_EncAviso("Enhance: no end signal, going on")
 		if WBOT_Log then pcall(WBOT_Log, "ENC timeout: re-equipping") end
 		WBOT_EncFimTarefa(nil)
@@ -2890,9 +3576,7 @@ function WBOT_EncTick()
 	end
 	-- v2.139: a arma tirada voltou ao corpo depois de encantar = fim da tarefa
 	if E.forcar and E.pronto and E.reequipou and not E.rodando and not E.equipar then
-		local A = E.alvo
-		local _, pAgora = WBOT_EncResolver(A and A.oid, A and A.cls)
-		if A == nil or pAgora then
+		if WBOT_EncCorpoOk() then   -- v2.200: os slots fixos (ou o item tirado) estao no corpo
 			E.parte, E.alvo, E.reequipou = nil, nil, nil
 			WBOT_EncFimTarefa(nil)
 			return
@@ -2919,16 +3603,33 @@ function WBOT_EncTick()
 	end
 	if E.forcar then
 		if not E.pronto then
+			-- v2.200: seguindo alguem, so comeca a ate WBOT_ENC_SEGUIDO dele (o Follow anda ate la; o prazo nao corre)
+			if WBOT_EncLongeSeguido(agora) then
+				E.forcarIni, E.forcarDesde = agora, agora
+				return
+			end
 			if agora - (E.forcarDesde or agora) < WBOT_ENC_PARADO then return end   -- v2.138: 5 -> 2 s
 			if WBOT.ligado and WBOT_EncLutando(agora) then return end
+			-- v2.183 (log do Char3001: comecou no meio de "Taking next quest: The Test of Green Scarp" e a quest ficou de
+			-- fora): pegando/entregando quest, espera terminar
+			if WBOT.ligado and WBOT_QuestOcupado and WBOT_QuestOcupado(agora) then return end
 			E.pronto = agora
 			if WBOT_Log then pcall(WBOT_Log, "ENC start (" .. tostring(E.motivo) .. ")") end
 		end
 	else
 		if not WBOT_EncAway() then return end
 		if agora - E.idle < WBOT_ENC_AUSENTE then return end
+		if WBOT_EncLongeSeguido(agora) then return end   -- v2.200
 	end
 	if E.rodando or agora < E.prox then return end
+	-- v2.200: energia abaixo do minimo = nada (vale para todos os gatilhos; antes o "away 5 min" tirava a arma com 96
+	-- de energia, encantava 1 s e devolvia, a cada 30 min)
+	if not E.parte and not E.encantou and not E.equipar and not WBOT_EncEnergiaOk() then
+		E.idle = agora
+		E.prox = agora + 30
+		if E.forcar then WBOT_EncFimTarefa("energy below the minimum") end
+		return
+	end
 	if not WBOT_EncTemItem() then
 		if E.forcar then WBOT_EncFimTarefa(nil) end
 		return
@@ -2937,8 +3638,7 @@ function WBOT_EncTick()
 	local A = E.alvo
 	-- o item tirado ja voltou ao corpo (reequipado): a vez dele acabou
 	if A and E.parte and not E.encantou and not E.equipar then
-		local _, pAgora = WBOT_EncResolver(A.oid, A.cls)
-		if pAgora and E.reequipou then E.parte, E.alvo, A, E.reequipou = nil, nil, nil, nil end
+		if E.reequipou and WBOT_EncCorpoOk() then E.parte, E.alvo, A, E.reequipou = nil, nil, nil, nil end
 	end
 	if A == nil or not (E.parte or E.encantou or E.equipar) then
 		if E.semItemSig == WBOT_EncSig() and agora < (E.semItemAte or 0) then
@@ -2950,6 +3650,7 @@ function WBOT_EncTick()
 			E.prox = agora + 60
 			if cls0 then
 				WBOT_EncAviso("Enhance: all items are full (or not enhanceable)")
+				E.pausaAte = agora + WBOT_ENC_PAUSA   -- v2.186: sem isso a energia cheia pedia de novo a cada 15 s
 			else
 				if WBOT_Log then pcall(WBOT_Log, "ENC no item to enhance (equipped, boxes or bag)") end
 				E.semItemSig, E.semItemAte = WBOT_EncSig(), agora + 1800
@@ -3011,6 +3712,8 @@ function WBOT_EncTick()
 	if E.encantou and (E.tentou or 0) >= WBOT_ENC_TENTATIVAS then
 		E.encantou, E.tentou = nil, 0
 		E.prox = agora + 300
+		E.cheios = E.cheios or {}
+		E.cheios[oid] = agora + WBOT_ENC_CURTO_FORA   -- v2.186: o mesmo item a cada 5 min = loop; tenta o proximo
 		WBOT_EncAviso("Enhance: the game did not start it, trying again later")
 		if WBOT_Log then pcall(WBOT_Log, "ENC start failed: re-equipping") end
 		pcall(WBOT_EncReequipar)
@@ -3073,8 +3776,7 @@ function WBOT_EncTick()
 		if WBOT_Log then pcall(WBOT_Log, "ENC " .. nome .. " is full: next item") end
 		return
 	end
-	local np = uiGetMyInfo("Np")
-	if np ~= nil and np <= 0 then
+	if not WBOT_EncEnergiaOk() then   -- v2.200: minimo (antes so energia 0)
 		E.prox = agora + 60
 		if E.parte then E.equipar = agora else E.alvo = nil end
 		if not E.parte then WBOT_EncFimTarefa(nil) end
@@ -3098,6 +3800,35 @@ function WBOT_EncTick()
 	WBOT_EncAviso("Enhance: enhancing " .. nome)
 end
 
+-- v2.186 (logs de 11/12, Char6/Char3/Char21/Char11: o jogo mandava o inicio e o fim do encantamento em ~1 s, a
+-- energia ficava cheia e o bot tirava e devolvia o item a cada 10 s, sem fim): fim em menos de WBOT_ENC_CURTO s sem o
+-- nimbus subir = o jogo nao encanta esse item agora: fora por WBOT_ENC_CURTO_FORA s e o proximo item.
+WBOT_ENC_CURTO = 10
+WBOT_ENC_CURTO_FORA = 1800
+WBOT_ENC_PAUSA = 300
+function WBOT_EncNimbus(oid)
+	if oid == nil or uiItemUpdate_GetItemInfo == nil then return nil end
+	local _, _, lev, n, m = uiItemUpdate_GetItemInfo(oid)
+	return n, m, lev
+end
+function WBOT_EncCurto(dur)
+	local E, agora = WBOT.enc, WBOT_Agora()
+	local A = E.alvo
+	local np, npMax = uiGetMyInfo("Np")
+	local n, m, lev = WBOT_EncNimbus(A and A.oid)
+	if WBOT_Log then pcall(WBOT_Log, string.format("ENC ended after %s s: energy %s -> %s/%s, item nimbus %s -> %s/%s (lv %s)",
+		dur and string.format("%.1f", dur) or "?", tostring(E.iniNp), tostring(np), tostring(npMax),
+		tostring(E.iniNimbus), tostring(n), tostring(m), tostring(lev))) end
+	if A == nil or dur == nil or dur >= WBOT_ENC_CURTO then return end
+	if n and E.iniNimbus and n > E.iniNimbus then return end   -- encantou (rapido): segue normal
+	E.cheios = E.cheios or {}
+	E.cheios[A.oid] = agora + WBOT_ENC_CURTO_FORA
+	E.proxCheia = agora + 5
+	local nome = (uiItemUpdate_GetItemInfo and uiItemUpdate_GetItemInfo(A.oid)) or tostring(A.oid)
+	WBOT_EncAviso("Enhance: the game stopped " .. tostring(nome) .. " right away, skipping it for 30 min")
+	if WBOT_Log then pcall(WBOT_Log, "ENC " .. tostring(nome) .. " stopped right away: skipped for " .. WBOT_ENC_CURTO_FORA .. " s") end
+end
+
 -- v2.139: fim da tarefa de encantar (o bot volta ao que fazia)
 function WBOT_EncFimTarefa(motivo)
 	local E = WBOT.enc
@@ -3110,13 +3841,20 @@ function WBOT_EncEvento(event)
 	local E = WBOT.enc
 	if event == "CEV_ITEM_UPTATE_WEAPON_BEGIN" then
 		E.rodando, E.rodandoDesde, E.tentou = true, WBOT_Agora(), 0   -- v1.186
+		E.npVisto, E.npT = nil, nil   -- v2.200
+		-- v2.186: energia e nimbus no comeco (o fim compara: o jogo parar logo = item fora por 30 min)
+		E.iniNp = uiGetMyInfo("Np")
+		E.iniNimbus = WBOT_EncNimbus(E.alvo and E.alvo.oid)
 	elseif event == "CEV_ITEM_UPTATE_WEAPON_END" then
+		local dur = E.rodandoDesde and (WBOT_Agora() - E.rodandoDesde) or nil
+		if E.alvo then WBOT_EncParar(E.alvo.oid, "enhancing ended") end   -- v2.200: solta o item no jogo
 		E.rodando = false
 		E.prox = WBOT_Agora() + 60
 		E.aviso = nil
+		pcall(WBOT_EncCurto, dur)
 		-- v1.186: a arma tirada pelo bot (E.parte) sempre volta; "Equip it again after" vale tambem para o que ja
 		-- estava na bolsa
-		if E.encantou and (E.parte or WBOT_GetCfg("WBotEncEquip") == "1") then E.equipar = WBOT_Agora() + 1 end
+		if E.encantou or E.parte then E.equipar = WBOT_Agora() + 1 end   -- v2.200: slots fixos (ou o item tirado)
 		if not E.equipar then E.alvo = nil end
 		-- v2.139: sem arma para devolver = fim da tarefa (com arma, acaba quando ela voltar ao corpo)
 		if not E.parte then WBOT_EncFimTarefa(nil) end
@@ -3125,7 +3863,9 @@ function WBOT_EncEvento(event)
 	end
 end
 
-WBOT_ENC_MAX = 90           -- v1.186: s maximos de encantamento sem o evento de fim
+WBOT_ENC_MAX = 300          -- v1.186: s maximos de encantamento sem o evento de fim (v2.183: 90 -> 300, encantar leva minutos)
+WBOT_ENC_TESTA = 20         -- v2.183: s de encantamento antes de testar o fim (v2.200: pela energia parada)
+WBOT_ENC_PARADA = 15        -- v2.200: s com a energia sem cair = o encantamento acabou
 WBOT_ENC_TIRAR_VEZES = 3    -- v2.109: pedidos de desequipar sem o item sair do corpo
 WBOT_ENC_TIRAR_DEPOIS = 600 -- v2.109: s sem tentar de novo depois disso
 WBOT_ENC_TENTATIVAS = 2     -- v1.186: pedidos sem o evento de inicio antes de desistir
@@ -3146,13 +3886,34 @@ function WBOT_EncFaltaArma()
 	local E = WBOT.enc
 	if E == nil or E.rodando or E.parte == nil then return false end
 	if WBOT_Agora() < (E.tirouAte or 0) then return false end   -- acabou de tirar para encantar
-	local A = E.alvo
-	if A == nil then E.parte = nil return false end
-	local id, parte = WBOT_EncResolver(A.oid, A.cls)
-	if parte then E.parte, E.alvo = nil, nil return false end
-	if id == nil then E.parte, E.alvo = nil, nil return false end   -- v2.138: o item sumiu: nao segura o bot
+	if WBOT_EncCorpoOk() then E.parte, E.alvo = nil, nil return false end   -- v2.200
 	-- o encantamento esta para comecar (pedido mandado ha menos de 30 s): espera
 	if E.encantou and WBOT_Agora() < (E.prox or 0) then return false end
+	return true
+end
+
+-- v2.200: slot fixo configurado para esta parte e o item existe (no corpo ou na bolsa)
+function WBOT_EncFixPorParte(p)
+	for i = 1, WBOT_ENC_FIX_N do
+		if WBOT_EncFixParte(i) == p then
+			local o, c = WBOT_EncFixSlot(i)
+			if (o or (c and c ~= 0)) and (WBOT_EncFixNoCorpo(i) or WBOT_EncFixNaBolsa(i)) then return i end
+		end
+	end
+	return nil
+end
+
+-- v2.200: o corpo esta como deve depois de encantar: os slots fixos equipados e, na parte sem slot fixo, o item que o
+-- bot tirou de volta
+function WBOT_EncCorpoOk()
+	local E = WBOT.enc
+	for i = 1, WBOT_ENC_FIX_N do
+		if not WBOT_EncFixNoCorpo(i) and WBOT_EncFixNaBolsa(i) then return false end
+	end
+	if E.parte and not WBOT_EncFixPorParte(E.parte) and E.alvo then
+		local id, p = WBOT_EncResolver(E.alvo.oid, E.alvo.cls)
+		if id and not p then return false end
+	end
 	return true
 end
 
@@ -3160,23 +3921,35 @@ function WBOT_EncEquipClique(self)
 	WBOT_SetCfg("WBotEncEquip", (self:getChecked() == true) and "1" or "0")
 end
 
--- v1.43: equipa de novo o item encantado: no lugar de onde o bot o tirou; se ele ja estava na bolsa, "usa" (como o
--- clique direito na bolsa, que equipa)
+-- v1.43 / v2.200: depois de encantar: Stop no item (o jogo o solta), equipa os slots fixos (arma, assistente 1 e 2) e,
+-- na parte sem slot fixo, o item que o bot tirou volta ao mesmo lugar
 function WBOT_EncReequipar()
 	local E = WBOT.enc
 	local A = E.alvo
-	if A == nil then E.parte = nil return end
-	local oid, parteAgora = WBOT_EncResolver(A.oid, A.cls)
-	if oid == nil then return end
-	if parteAgora then E.parte, E.alvo = nil, nil return end   -- ja equipado
-	if E.parte and uiItemEquipItemByPart then
-		uiItemEquipItemByPart(oid, E.parte)
-	elseif Local_Item_UseItemDispatcher then
-		Local_Item_UseItemDispatcher:Use(oid, false)
+	if A then WBOT_EncParar(A.oid, "before equipping") end
+	local pediu = false
+	if uiItemEquipItemByPart then
+		for i = 1, WBOT_ENC_FIX_N do
+			if not WBOT_EncFixNoCorpo(i) then
+				local oid = WBOT_EncFixNaBolsa(i)
+				local p = WBOT_EncFixParte(i)
+				if oid and p then
+					pcall(uiItemEquipItemByPart, oid, p)
+					pediu = true
+				end
+			end
+		end
+		if A and E.parte and not WBOT_EncFixPorParte(E.parte) then
+			local oid, pAgora = WBOT_EncResolver(A.oid, A.cls)
+			if oid and not pAgora then
+				pcall(uiItemEquipItemByPart, oid, E.parte)
+				pediu = true
+			end
+		end
 	end
-	E.reequipou = true   -- v2.138: pedido de volta mandado (o EncTick libera a vez quando aparecer no corpo)
-	-- v1.186: E.parte so sai quando o item aparece equipado (WBOT_EncFaltaArma confere e tenta de novo)
-	WBOT_EncAviso("Equipping the enhanced item again")
+	E.reequipou = true   -- v2.138: pedido de volta mandado (o EncTick libera a vez quando o corpo estiver certo)
+	if WBOT_EncCorpoOk() then E.parte, E.alvo = nil, nil end
+	if pediu then WBOT_EncAviso("Equipping the always-equipped items again") end
 end
 
 -- v1.81: encantar agora (energia cheia, depois de morrer, depois de entregar quest): o bot segura o movimento ate
@@ -3186,8 +3959,11 @@ function WBOT_EncForcar(motivo)
 	if not WBOT_EncLigado() or not WBOT_EncTemItem() then return end
 	local E, agora = WBOT.enc, WBOT_Agora()
 	if E.rodando or E.forcar then return end
+	if WBOT.corre and (WBOT_Correndo(agora) or WBOT_CorreTimeLuta(agora)) then return end   -- v2.228: volta ao time primeiro
 	if E.semItemSig == WBOT_EncSig() and agora < (E.semItemAte or 0) then return end   -- v2.93
 	if agora < (E.semTirarAte or 0) then return end   -- v2.109: nao conseguiu desequipar ha pouco
+	if agora < (E.pausaAte or 0) then return end      -- v2.186: nenhum item encantavel agora
+	if not WBOT_EncEnergiaOk() then return end         -- v2.200: energia abaixo do minimo (todos os gatilhos)
 	E.forcar, E.forcarDesde, E.forcarIni, E.prox, E.motivo = true, agora, agora, 0, motivo
 	E.pronto, E.reequipou = nil, nil
 end
@@ -3214,6 +3990,8 @@ end
 function WBOT_ArmaDaBolsa()
 	local A = WBOT.enc and WBOT.enc.alvo
 	local cands = {}
+	local fo, fc = WBOT_EncFixSlot(1)   -- v2.200: a arma do slot fixo primeiro
+	if fc and fc ~= 0 then table.insert(cands, {fo, fc}) end
 	if A and A.oid then table.insert(cands, {A.oid, A.cls}) end
 	table.insert(cands, {tonumber(WBOT_GetCfg("WBotArmaOid") or ""), tonumber(WBOT_GetCfg("WBotArmaCls") or "")})
 	for _, c in ipairs(cands) do
@@ -3261,6 +4039,11 @@ function WBOT_ArmaGuarda(agora)
 		G.tem = oid ~= nil
 		if oid then
 			G.faltaDesde = G.faltaDesde or agora
+			-- v2.200: arma presa num encantamento antigo nao equipa: Stop nela antes da 2a tentativa
+			if agora - G.faltaDesde >= 1.5 and G.parouOid ~= oid then
+				G.parouOid = oid
+				WBOT_EncParar(oid, "weapon would not equip")
+			end
 			if uiItemEquipItemByPart then pcall(uiItemEquipItemByPart, oid, EV_EQUIP_PART_MAINTRUMP) end
 			if type(Local_Item_UseItemDispatcher) == "table" and math.mod(math.floor(agora), 2) == 1 then
 				pcall(function() Local_Item_UseItemDispatcher:Use(oid, false) end)
@@ -3742,7 +4525,7 @@ end
 
 function WBOT_VendeItem(it, marcados)
 	if it.cid == nil or not WBOT_ItemVendavel(it.cid) or WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid)
-		or WBOT_BolsaItemEnc(it) then return false end
+		or WBOT_BolsaItemEnc(it) or WBOT_ItemConjunto(it.cid) then return false end   -- v2.204: conjunto nunca
 	local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
 	if cls == nil then return false end
 	local linha = WBOT_VendeLinha(cls.Type)
@@ -3763,6 +4546,7 @@ function WBOT_BolsaPorque(lst)
 		if it.cid == nil then n.semInfo = n.semInfo + 1
 		elseif not WBOT_ItemVendavel(it.cid) then n.naoVende = n.naoVende + 1
 		elseif WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid) then n.grade = n.grade + 1
+		elseif WBOT_ItemConjunto(it.cid) then n.nunca = n.nunca + 1   -- v2.204
 		elseif WBOT_BolsaItemEnc(it) then n.enc = n.enc + 1
 		else
 			local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
@@ -3825,6 +4609,7 @@ function WBOT_BolsaNpc(func)
 	local tab = WBOT_BolsaDado(WBOT_NPC_FUNC_O, WBOT_NPC_FUNC_N) or {}
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return nil end
+	if c == WBOT_GQ_CENA then c, x, y = WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3] end   -- v2.235: Guild Demesne: sai pelo Janitor
 	local melhor, md = nil, nil
 	local agora = WBOT_Agora()
 	WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
@@ -3925,6 +4710,7 @@ function WBOT_BolsaEvento(event, arg)
 		if WBOT.bolsa == nil then return true end
 	end
 	local B = WBOT.bolsa
+	if (WBOT.ordemViaja or 0) > WBOT_Agora() then return false end   -- v2.235: dialogo do Janitor (saindo da Guild Demesne)
 	if event == "event_interactive_with_npc" and B and B.fase and arg and type(arg[2]) == "string" then
 		local texto = string.gsub(arg[2], "&amp;", "&")
 		local chave = WBOT_BOLSA_LINKS[B.fase]
@@ -4276,6 +5062,11 @@ function WBOT_Bolsa(agora)
 			return false
 		end
 	end
+	local naGuilda = c == WBOT_GQ_CENA and B.npc and B.npc[1] ~= c      -- v2.235: sair da Guild Demesne tem prazo proprio
+	if naGuilda then
+		B.guIni = B.guIni or agora
+		if agora - B.guIni < 150 then B.desde = agora end
+	end
 	local prazo = WBOT_BOLSA_PRAZO
 	if B.fase == "leilao" or B.fase == "mercado" then prazo = WBOT_LE_PRAZO end   -- v2.120
 	if B.fase == "comprar" then prazo = WBOT_POT_PRAZO end                     -- v2.142: pode ser longe (teleporte)
@@ -4288,6 +5079,11 @@ function WBOT_Bolsa(agora)
 	end
 	if agora < (B.passo or 0) then return true end
 	B.passo = agora + WBOT_BOLSA_PASSO
+	if naGuilda then
+		WBOT_OrdemViajar(agora, "the city", WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3])
+		WBOT_Estado("Bag: leaving the Guild Demesne")
+		return true
+	end
 	-- v2.112: correio primeiro daqui mesmo (caixa do WBOT); sem resposta ou recusado = vai ao Post Officer
 	if B.fase == "correio" and B.direto ~= false and (B.mail == nil or B.mail.direto) and not WBOT_MailPeloNpc()
 			and not WBOT_BolsaJanelaAberta("correio") and agora >= (WBOT.mailDiretoRuimAte or 0) then
@@ -4310,7 +5106,22 @@ function WBOT_Bolsa(agora)
 	local cc = WBOT_Posicao()
 	local d = WBOT_QDist(loc)
 	if cc ~= loc[1] or d > WBOT_BOLSA_PERTO then
-		WBOT_QIr(agora, loc)
+		local r = WBOT_QIr(agora, loc)
+		-- v2.188 (Char12 11/12: "Failed to auto-path [Mazy Woods -> Violent Wind Valley]" sem parar): sem caminho para o
+		-- mapa do NPC = esta ida acaba na hora e o NPC fica fora; a compra de pocao escolhe outra loja
+		if r == "stuck" then
+			local n = B.npc
+			local k = n and (n[5] .. ":" .. n[2] .. ":" .. n[3])
+			WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
+			if k then WBOT.bolsaNpcRuim[k] = agora + WBOT_Q_MAPA_SEM end
+			if B.fase == "comprar" and k then
+				WBOT.potLojaRuim = WBOT.potLojaRuim or {}
+				WBOT.potLojaRuim[k] = agora + WBOT_Q_MAPA_SEM
+				WBOT.potProx = 0
+			end
+			WBOT_BolsaFim(agora, WBOT_BOLSA_NOMES[B.fase] .. ": no way to " .. tostring(loc[4]) .. " (map " .. tostring(loc[1]) .. ")", true)
+			return true
+		end
 		WBOT_Estado(string.format((B.so == "comprar" and "Potions" or "Bag full") .. ": going to %s (%d)", tostring(loc[4]), math.floor(d)))
 		return true
 	end
@@ -4909,8 +5720,39 @@ WBOT_BEST_ARQ = "wbot_bestiario.txt"
 -- <pasta ui>/wbot_best_<nome>.txt (so este client escreve nele). O botao btBsVer troca a vista entre "All chars"
 -- (o arquivo comum, como antes) e "This char" (WBotBestVer = "eu" no cfg do personagem).
 function WBOT_BestArqEu()
+	return WBOT_BestArqs().eu
+end
+
+-- v2.187 (usuario: "logamos um char em outro mundo na mesma conta e aparece o que o outro char matou"; ha chars com o
+-- mesmo nome em mundos diferentes): o Bestiary e separado por mundo e por personagem. Mundo = o escolhido na lista de
+-- mundos (WLOGIN_MUNDO_ATUAL, frm_wbot_contas.lua) ou o LastLoginServer do config deste client; sem mundo (Nimbus) =
+-- os nomes antigos. Arquivos: wbot_bestiario_<mundo>.txt (todos os chars do PC NESSE mundo), wbot_best_<mundo>_<nome>.txt
+-- (este char), areas visitadas em WBotBestVis_<mundo> no cfg. Os arquivos antigos (sem mundo) ficam como estavam.
+function WBOT_BestMundoNome()
+	local w = WLOGIN_MUNDO_ATUAL
+	if (w == nil or w == "") and uiGetConfigureEntry then
+		local ok, v = pcall(uiGetConfigureEntry, "User", "LastLoginServer")
+		if ok then w = v end
+	end
+	if w == nil or w == "" then return "" end
+	return tostring(w)
+end
+function WBOT_BestArqs()
+	local agora = WBOT_Agora and WBOT_Agora() or 0
+	if WBOT.bestArqsNovo and agora < (WBOT.bestArqsT or 0) then return WBOT.bestArqsNovo end
+	WBOT.bestArqsT = agora + 2
+	local w = string.gsub(WBOT_BestMundoNome(), "[^%w]", "_")
 	local nome = string.gsub(tostring(WBOT_CfgNome and WBOT_CfgNome() or "x"), "[^%w]", "_")
-	return "wbot_best_" .. nome .. ".txt"
+	local sx = (w ~= "") and ("_" .. w) or ""
+	WBOT.bestArqsNovo = {chave = w .. "|" .. nome, mundo = WBOT_BestMundoNome(),
+		todos = "wbot_bestiario" .. sx .. ".txt", bak = "wbot_bestiario" .. sx .. ".bak",
+		tmp = "wbot_bestiario" .. sx .. "_" .. nome .. ".tmp", eu = "wbot_best" .. sx .. "_" .. nome .. ".txt",
+		vis = (w ~= "") and ("WBotBestVis_" .. w) or "WBotBestVis"}
+	return WBOT.bestArqsNovo
+end
+-- arquivos em uso (os do momento em que o bestiario foi carregado)
+function WBOT_BestUso()
+	return WBOT.bestArqs or WBOT_BestArqs()
 end
 
 function WBOT_BestVerEu()
@@ -4989,7 +5831,7 @@ end
 function WBOT_BestLer(arq)
 	local B = WBOT_BestNovo()
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return B, false end
-	local ok, f = pcall(io.open, WBOT_CFG_DIR .. (arq or WBOT_BEST_ARQ), "r")
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. (arq or WBOT_BestUso().todos), "r")
 	if not ok or f == nil then return B, false end
 	for linha in f:lines() do
 		linha = string.gsub(linha, "\r", "")
@@ -5051,9 +5893,25 @@ WBOT_BEST_BAK = "wbot_bestiario.bak"   -- v2.75: copia de seguranca (a maior ja 
 WBOT_BEST_BAK_CADA = 600                -- s entre copias
 
 function WBOT_BestEstado()
+	-- v2.187: mudou o mundo ou o personagem neste client (Re-Login, outro char): grava o de antes e carrega o novo
+	if not WBOT.bestTrocando then
+		local A = WBOT_BestArqs()
+		if WBOT.bestArqs and WBOT.bestArqs.chave ~= A.chave then
+			if WBOT.best then
+				WBOT.bestTrocando = true
+				pcall(WBOT_BestGravar, WBOT_Agora(), true)
+				WBOT.bestTrocando = nil
+			end
+			WBOT.best, WBOT.bestEu, WBOT.bestVis, WBOT.bestViuFim = nil, nil, nil, nil
+			WBOT.bestBakTotal, WBOT.bestBakProx, WBOT.bestPag = nil, nil, 0
+			WBOT.bestMudou = true
+			if WBOT_Log then pcall(WBOT_Log, "BEST now world/char " .. A.chave .. " (" .. A.todos .. ")") end
+		end
+		if WBOT.best == nil then WBOT.bestArqs = A end
+	end
 	if WBOT.best == nil then
 		local B = WBOT_BestLer()
-		local K = WBOT_BestLer(WBOT_BEST_BAK)
+		local K = WBOT_BestLer(WBOT_BestUso().bak)
 		-- arquivo principal perdido/menor que a copia: fica com a copia
 		if WBOT_BestTotal(K) > WBOT_BestTotal(B) then
 			B = K
@@ -5066,7 +5924,7 @@ function WBOT_BestEstado()
 		WBOT.bestGravar = 0
 	end
 	if WBOT.bestEu == nil then   -- v2.101
-		WBOT.bestEu = WBOT_BestLer(WBOT_BestArqEu())
+		WBOT.bestEu = WBOT_BestLer(WBOT_BestUso().eu)
 		WBOT.bestEuSujo = false
 	end
 	return WBOT.best
@@ -5092,13 +5950,14 @@ end
 -- temporario do personagem e troca pelo principal; leitura sem o arquivo, sem a marca de fim ou com menos mortes que
 -- o ultimo visto = usa o que este client ja tem (WBOT.best, que ja inclui o que mudou aqui); copia .bak a cada 10 min.
 function WBOT_BestGravar(agora, forcar)
-	WBOT_BestEstado()
-	if not WBOT.bestSujo then return end
+	if not WBOT.bestTrocando then WBOT_BestEstado() end
+	local U = WBOT_BestUso()
+	if not WBOT.bestSujo and not WBOT.bestEuSujo then return end
 	if not forcar and agora < (WBOT.bestGravar or 0) then return end
 	WBOT.bestGravar = agora + WBOT_BEST_GRAVAR
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
 	if WBOT.bestEuSujo then   -- v2.101: arquivo do personagem (so este client grava)
-		local arq = WBOT_BestArqEu()
+		local arq = U.eu
 		local tmp = arq .. ".tmp"
 		if WBOT_BestEscrever(WBOT.bestEu, tmp) then
 			local okR = false
@@ -5114,7 +5973,8 @@ function WBOT_BestGravar(agora, forcar)
 			WBOT.bestEuSujo = false
 		end
 	end
-	local B, lido = WBOT_BestLer()
+	if not WBOT.bestSujo then return end
+	local B, lido = WBOT_BestLer(U.todos)
 	if B.fim then WBOT.bestViuFim = true end
 	if lido and (B.fim or not WBOT.bestViuFim) and WBOT_BestTotal(B) >= (WBOT.bestTotalArq or 0) then
 		WBOT_BestSomar(B, WBOT.bestDelta)
@@ -5122,24 +5982,23 @@ function WBOT_BestGravar(agora, forcar)
 		pcall(WBOT_Log, "BEST file busy or incomplete (" .. WBOT_BestTotal(B) .. " < " .. (WBOT.bestTotalArq or 0) .. "): keeping this client's data")
 		B = WBOT.best
 	end
-	local nome = string.gsub(tostring(WBOT_CfgNome and WBOT_CfgNome() or "x"), "[^%w]", "_")
-	local tmp = "wbot_bestiario_" .. nome .. ".tmp"
+	local tmp = U.tmp
 	if not WBOT_BestEscrever(B, tmp) then return end
 	local okR = false
 	if os and os.rename then
-		pcall(os.remove, WBOT_CFG_DIR .. WBOT_BEST_ARQ)
-		local ok, r = pcall(os.rename, WBOT_CFG_DIR .. tmp, WBOT_CFG_DIR .. WBOT_BEST_ARQ)
+		pcall(os.remove, WBOT_CFG_DIR .. U.todos)
+		local ok, r = pcall(os.rename, WBOT_CFG_DIR .. tmp, WBOT_CFG_DIR .. U.todos)
 		okR = ok and r
 	end
 	if not okR then
-		if not WBOT_BestEscrever(B, WBOT_BEST_ARQ) then return end
+		if not WBOT_BestEscrever(B, U.todos) then return end
 		if os and os.remove then pcall(os.remove, WBOT_CFG_DIR .. tmp) end
 	end
 	local total = WBOT_BestTotal(B)
 	if agora >= (WBOT.bestBakProx or 0) and total >= (WBOT.bestBakTotal or 0) then
-		local K = WBOT_BestLer(WBOT_BEST_BAK)
+		local K = WBOT_BestLer(U.bak)
 		if total >= WBOT_BestTotal(K) then
-			WBOT_BestEscrever(B, WBOT_BEST_BAK)
+			WBOT_BestEscrever(B, U.bak)
 			WBOT.bestBakTotal = total
 		end
 		WBOT.bestBakProx = agora + WBOT_BEST_BAK_CADA
@@ -5156,6 +6015,105 @@ function WBOT_BestAplicar(fn)
 	WBOT.bestEuSujo = true
 	WBOT.bestSujo = true
 	WBOT.bestMudou = true
+end
+
+-- v2.203 (usuario: "o bestiary e coisa seria, esta contando 4x Titanium Stone, mas dropei somente 1x"): no time cada
+-- client que via o mob morrer contava 1 morte e cada um que abria o corpo contava os mesmos drops (Char18/06/07/09 = 4x
+-- o mesmo Titanium Stone, 4x as mortes no "All chars"). Agora a morte (chave K<id do mob>) e o corpo (C<id>) vao na
+-- hora para o "This char", mas para o arquivo comum so depois de WBOT_BEST_REIVINDICA s: cada client grava o que viu
+-- em <pasta ui>/wbot_bestk_<mundo>_<nome>.txt ("chave TAB hora") e so o primeiro que viu (hora menor; empate = nome
+-- menor) entre os membros do time soma no "All chars". O id do mob e o mesmo em todos os clients (vem do servidor).
+WBOT_BEST_REIVINDICA = 4      -- s esperando os outros clients gravarem o que viram
+WBOT_BEST_REIV_GUARDA = 300   -- s que cada chave fica no arquivo
+
+function WBOT_BestArqK(nome)
+	local w = string.gsub(WBOT_BestUso().mundo or "", "[^%w]", "_")
+	local n = string.gsub(tostring(nome or "x"), "[^%w]", "_")
+	return "wbot_bestk" .. ((w ~= "") and ("_" .. w) or "") .. "_" .. n .. ".txt"
+end
+
+function WBOT_BestReivLer(nome)
+	local r = {}
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return r end
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_BestArqK(nome), "r")
+	if not ok or f == nil then return r end
+	for linha in f:lines() do
+		local _, _, k, t = string.find(linha, "^([^\t]+)\t(%d+)")
+		if k then r[k] = tonumber(t) end
+	end
+	f:close()
+	return r
+end
+
+-- aplica fn no "This char" na hora e no "All chars" so se este client for o primeiro do time que viu a chave
+function WBOT_BestAplicarChave(chave, fn)
+	WBOT_BestEstado()
+	local membros = (WBOT_SyncTime and WBOT_SyncTime()) or {}
+	if os == nil or os.time == nil or table.getn(membros) == 0 then
+		WBOT_BestAplicar(fn)
+		return
+	end
+	fn(WBOT.bestEu)
+	WBOT.bestEuSujo = true
+	WBOT.bestMudou = true
+	WBOT.bestReiv = WBOT.bestReiv or {}
+	local R = WBOT.bestReiv[chave]
+	if R == nil then
+		R = {t = os.time(), agora = WBOT_Agora(), fns = {}}
+		WBOT.bestReiv[chave] = R
+		WBOT.bestReivSujo = true
+	end
+	table.insert(R.fns, fn)
+end
+
+function WBOT_BestReivTick(agora)
+	local RV = WBOT.bestReiv
+	if RV == nil then return end
+	if WBOT.bestReivSujo and agora >= (WBOT.bestReivGrava or 0) and io and io.open and WBOT_CFG_DIR then
+		WBOT.bestReivGrava = agora + 1
+		WBOT.bestReivSujo = false
+		local lim = os.time() - WBOT_BEST_REIV_GUARDA
+		local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_BestArqK(WBOT_CfgNome()), "w")
+		if ok and f then
+			for k, R in pairs(RV) do
+				if R.t >= lim then f:write(k .. "\t" .. R.t .. "\n") end
+			end
+			f:close()
+		end
+	end
+	local outros = nil
+	local me = tostring(WBOT_CfgNome() or "")
+	local lim = os.time() - WBOT_BEST_REIV_GUARDA
+	for k, R in pairs(RV) do
+		if R.fns and agora - R.agora >= WBOT_BEST_REIVINDICA and not WBOT.bestReivSujo then
+			if outros == nil then
+				outros = {}
+				local membros = (WBOT_SyncTime and WBOT_SyncTime()) or {}
+				for _, m in ipairs(membros) do
+					if m.nome ~= me then table.insert(outros, {nome = m.nome, r = WBOT_BestReivLer(m.nome)}) end
+				end
+			end
+			local perdeu = nil
+			for _, o in ipairs(outros) do
+				local t = o.r[k]
+				if t and (t < R.t or (t == R.t and o.nome < me)) then perdeu = o.nome break end
+			end
+			if perdeu == nil then
+				for _, fn in ipairs(R.fns) do
+					fn(WBOT.best)
+					fn(WBOT.bestDelta)
+				end
+				WBOT.bestSujo = true
+				WBOT.bestMudou = true
+			elseif WBOT_Log and agora >= (WBOT.bestReivLog or 0) then
+				WBOT.bestReivLog = agora + 30
+				pcall(WBOT_Log, "BEST " .. k .. " already counted by " .. perdeu .. " (All chars counts it once)")
+			end
+			R.fns = nil
+		elseif R.fns == nil and R.t < lim then
+			RV[k] = nil
+		end
+	end
 end
 
 -- a cada tick: alvo visto vivo e depois morto = 1 morte
@@ -5180,6 +6138,7 @@ function WBOT_BestTick(agora)
 		end
 		if (WBOT.bestN or 0) > 400 then WBOT.bestVivos, WBOT.bestMortos, WBOT.bestN = {}, {}, 0 end
 	end
+	pcall(WBOT_BestReivTick, agora)   -- v2.203
 	WBOT_BestGravar(agora, false)
 	pcall(WBOT_BestVisitar, agora)   -- v2.60
 	if WBOT.bestMudou and WBOT.pagina == "best" and (WBOT.bestDesenho or 0) < agora then
@@ -5195,7 +6154,7 @@ function WBOT_BestMorte(id)
 	if not WBOT_BestEhMob(v.nome, id) then return end
 	WBOT.bestMortos[id] = true
 	local area = WBOT_BestAreaDaMorte(v.nome)
-	WBOT_BestAplicar(function(B)
+	WBOT_BestAplicarChave("K" .. tostring(id), function(B)
 		local m = WBOT_BestMob(B, v.nome)
 		m.kills = m.kills + 1
 		m.areas[area] = (m.areas[area] or 0) + 1
@@ -5265,9 +6224,10 @@ end
 
 -- v2.60: areas por onde o personagem ja passou (so elas aparecem na lista); guardadas no cfg do personagem
 function WBOT_BestVisitas()
+	WBOT_BestEstado()   -- v2.187: troca de mundo/char zera as visitas
 	if WBOT.bestVis == nil then
 		WBOT.bestVis = {}
-		local t = WBOT_GetCfg and WBOT_GetCfg("WBotBestVis") or ""
+		local t = WBOT_GetCfg and WBOT_GetCfg(WBOT_BestUso().vis) or ""
 		local ini = 1
 		while t and t ~= "" do
 			local a = string.find(t, "|", ini, true)
@@ -5290,7 +6250,7 @@ function WBOT_BestVisitar(agora)
 	local l = {}
 	for nm in pairs(V) do table.insert(l, nm) end
 	table.sort(l)
-	if WBOT_SetCfg then pcall(WBOT_SetCfg, "WBotBestVis", table.concat(l, "|")) end
+	if WBOT_SetCfg then pcall(WBOT_SetCfg, WBOT_BestUso().vis, table.concat(l, "|")) end
 	WBOT.bestMudou = true
 end
 
@@ -5316,7 +6276,7 @@ function WBOT_BestCorpo(corpo, lista)
 			end
 		end
 	end
-	WBOT_BestAplicar(function(B)
+	WBOT_BestAplicarChave("C" .. tostring(corpo), function(B)
 		local m = WBOT_BestMob(B, v.nome)
 		if ouro and ouro > 0 then
 			if m.gn == 0 or ouro < m.gmin then m.gmin = ouro end
@@ -5608,12 +6568,15 @@ WBOT_SAVE_NOME_MAX = 24
 WBOT_SAVE_FORA = {
 	WBotPagina = true, WBotMin = true, WBotLog = true,
 	WBotQSel = true, WBotQDes = true, WBotQPonto = true, WBotNpcAus = true,
-	WBotArmaOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true,
-	WBotEntra = true, WBotEntraT = true,
+	WBotArmaOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true, WBotEqFix1Oid = true, WBotEqFix1Cls = true, WBotEqFix2Oid = true, WBotEqFix2Cls = true, WBotEqFix3Oid = true, WBotEqFix3Cls = true, WBotEncV2 = true,
+	WBotEntra = true, WBotEntraT = true, WBotEntraMundo = true,
 	WBotBestVis = true, WBotBestVer = true,
 	WBotTravaRangePos = true, WBotConf = true,
+	WBotCaveFeita = true,   -- v2.229
+	WBotVivo = true, WBotLiderVolta = true, WBotTimeUlt = true,   -- v2.225: volta depois da queda
+	WBotHlContas = true, WBotHlHome = true, WBotHlPedraT = true,   -- v2.205: contas, Return Spot e recarga da pedra
 }
-WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink"}
+WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink", "WBotBestVis_"}
 
 function WBOT_SaveFora(k)
 	if WBOT_SAVE_FORA[k] then return true end
@@ -6292,7 +7255,22 @@ WBOT_LE_RESPOSTA = 6           -- s esperando o servidor depois de anunciar
 WBOT_LE_TENTA = 2              -- tentativas por item
 WBOT_LE_MERC_ESPERA = 8        -- s esperando a lista da busca
 WBOT_LE_MERC_PASSO = 1.5       -- s entre uma busca e outra (devagar, para nao ser derrubado)
-WBOT_LE_ARQ = "wbot_leilao.txt"
+WBOT_LE_ARQ = "wbot_leilao.txt"   -- v2.208: so o nome antigo; cada personagem le/grava o seu (WBOT_LeArq)
+
+-- v2.208 (pedido do usuario): o mercado lido era um arquivo comum do PC e os clients se misturavam.
+-- Agora cada personagem tem o seu: ui/wbot_leilao_<nome>.txt.
+function WBOT_LeArq()
+	local nome = WBOT_CfgNome and WBOT_CfgNome()
+	if nome == nil then return nil, nil end
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	return WBOT_CFG_DIR .. "wbot_leilao_" .. limpo .. ".txt", nome
+end
+
+-- v2.208: "Read only my Auction items" = so as buscas pelo nome dos itens da grade (sem as categorias)
+function WBOT_LeSoGrade() return WBOT_GetCfg("WBotLeSo") == "1" end
+function WBOT_LeSoClique(self)
+	WBOT_SetCfg("WBotLeSo", self:getChecked() == true and "1" or "0")
+end
 WBOT_LE_SUG_DESCONTO = 0.95    -- compra ja sugerida = menor preco por unidade do mercado x isso
 WBOT_LE_SUG_LANCE = 0.7        -- lance inicial sugerido = compra ja x isso (so sem lance no mercado)
 WBOT_LE_NOMES_MAX = 30         -- v2.123: no maximo isso de buscas pelo nome (itens da grade)
@@ -6347,10 +7325,29 @@ end
 -- preco salvo do tipo (nil = sem preco)
 function WBOT_LeilaoPreco(c)
 	WBOT_LeilaoGarante()
-	for _, p in pairs(WBOT_LEILAO) do
-		if p.c == c and p.i and p.i > 0 then return p end
+	for k = 1, WBOT_LE_N do   -- v2.209: na ordem da grade (pairs podia pegar outro espaco do mesmo item)
+		local p = WBOT_LEILAO[k]
+		if p and p.c == c and p.i and p.i > 0 then return p end
 	end
 	return nil
+end
+
+-- v2.209 (pedido do usuario: "x stack nao soma, coloca preco de 1x por 99x"): a linha da quantidade mostra o
+-- total que vai para a maior pilha da bolsa quando o preco e por unidade
+function WBOT_LeQtdTxt(c, un, i, b)
+	local q, pilhas, maior = 0, 0, 0
+	for _, it in ipairs(WBOT_BolsaItens()) do
+		if it.cid == c then
+			local n = WBOT_LeQtd(it.oid)
+			q = q + n; pilhas = pilhas + 1
+			if n > maior then maior = n end
+		end
+	end
+	local t = string.format("In bag: %d (%d slot%s)", q, pilhas, pilhas == 1 and "" or "s")
+	if un and maior > 1 and i and i > 0 then
+		t = t .. string.format(". x%d = %s / %s", maior, WBOT_LeTxtDinheiro(i * maior), WBOT_LeTxtDinheiro((b or 0) * maior))
+	end
+	return t
 end
 
 function WBOT_LeilaoTem(c)
@@ -6492,6 +7489,9 @@ end
 
 function WBOT_LeilaoUnClique(self)
 	WBOT.leUn = self:getChecked() == true
+	local p = WBOT.leSel and WBOT_LEILAO[WBOT.leSel]
+	local lb = WBOT_Filho("lbLeQtd")
+	if p and lb then lb:SetText(WBOT_LeQtdTxt(p.c, WBOT.leUn, WBOT_LeLerDinheiro("ebLeI"), WBOT_LeLerDinheiro("ebLeB"))) end
 end
 
 function WBOT_LeSt(txt)
@@ -6502,9 +7502,10 @@ end
 
 -- mercado lido (arquivo comum do PC): [tipo] = {n anuncios, min compra ja por unidade, min lance por unidade, quando}
 function WBOT_LeilaoMercLer()
-	WBOT.leMerc, WBOT.leMercT = {}, nil
-	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
-	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_LE_ARQ, "r")
+	local arq, dono = WBOT_LeArq()
+	WBOT.leMerc, WBOT.leMercT, WBOT.leMercDono = {}, nil, dono
+	if io == nil or io.open == nil or arq == nil then return end
+	local ok, f = pcall(io.open, arq, "r")
 	if not ok or f == nil then return end
 	for l in f:lines() do
 		local _, _, t = string.find(l, "^T (%d+)")
@@ -6525,7 +7526,7 @@ function WBOT_LeilaoMercLer()
 end
 
 function WBOT_LeMerc(c)
-	if WBOT.leMerc == nil then WBOT_LeilaoMercLer() end
+	if WBOT.leMerc == nil or WBOT.leMercDono ~= (WBOT_CfgNome and WBOT_CfgNome()) then WBOT_LeilaoMercLer() end
 	return WBOT.leMerc[c]
 end
 
@@ -6554,6 +7555,8 @@ end
 function WBOT_LeilaoDesenhar()
 	WBOT_LeilaoGarante()
 	for i = 1, WBOT_LE_N do WBOT_Leilao_Desenha(i) end
+	local cbSo = WBOT_Filho("cbLeSo")
+	if cbSo then cbSo:SetChecked(WBOT_LeSoGrade()) end
 	local dur = WBOT_LeDuracoes()
 	for k = 1, 3 do
 		local lb = WBOT_Filho("lbLeD" .. k)
@@ -6575,12 +7578,7 @@ function WBOT_LeilaoDesenhar()
 	else
 		local info = uiItemGetItemClassInfoByTableIndex(p.c)
 		txt("lbLeNome", tostring(info and info.Name or ("#" .. p.c)))
-		local q, pilhas = 0, 0
-		local lst = WBOT_BolsaItens()
-		for _, it in ipairs(lst) do
-			if it.cid == p.c then q = q + WBOT_LeQtd(it.oid); pilhas = pilhas + 1 end
-		end
-		txt("lbLeQtd", string.format("In bag: %d (%d slot%s)", q, pilhas, pilhas == 1 and "" or "s"))
+		txt("lbLeQtd", WBOT_LeQtdTxt(p.c, p.u == 1, p.i, p.b))
 		WBOT_LeSetDinheiro("ebLeI", p.i)
 		WBOT_LeSetDinheiro("ebLeB", p.b)
 		WBOT_LeEditorDur(p.d or 3)
@@ -6688,6 +7686,9 @@ function WBOT_LeilaoIr(fase)
 			WBOT_LeSt(algum and "Items in the bag have no price saved." or "Nothing in the bag is in the Auction grid.")
 			return
 		end
+	elseif fase == "mercado" and WBOT_LeSoGrade() and table.getn(WBOT_LeilaoNomesBusca()) == 0 then
+		WBOT_LeSt("Read only my items: the Auction grid is empty.")
+		return
 	end
 	if WBOT_BolsaNpc("auction") == nil then
 		WBOT_LeSt("No Auctioneer known on this map.")
@@ -6773,6 +7774,8 @@ function WBOT_LeilaoVender(agora, B)
 				return
 			end
 			B.leTent[it.oid] = (B.leTent[it.oid] or 0) + 1
+			if WBOT_Log then pcall(WBOT_Log, string.format("AUCTION list %s x%d: %s, start %d, buy now %d (saved %d/%d)",
+				nome, qtd, p.u == 1 and "per unit" or "whole stack", i, b, p.i or 0, p.b or 0)) end
 			uiAuctionSaleItem()
 			B.le = {oid = it.oid, cid = it.cid, nome = nome, qtd = qtd, i = i, b = b, taxa = taxa, desde = agora,
 				dur = WBOT_LeDuracoes()[p.d or 3]}
@@ -6788,7 +7791,7 @@ end
 function WBOT_LeilaoMercado(agora, B)
 	local M = B.merc
 	if M == nil then
-		M = {passo = 0, lidos = {}, n = 0, prox = 0, nomes = WBOT_LeilaoNomesBusca(), porNome = {}}
+		M = {passo = 0, lidos = {}, n = 0, prox = 0, nomes = WBOT_LeilaoNomesBusca(), porNome = {}, so = WBOT_LeSoGrade()}
 		M.passo = -table.getn(M.nomes)   -- v2.123: passos negativos = busca pelo nome de cada item da grade
 		B.merc = M
 	end
@@ -6829,7 +7832,7 @@ function WBOT_LeilaoMercado(agora, B)
 		return
 	end
 	if agora < M.prox then return end
-	if M.passo > table.getn(WBOT_LE_CATS) then
+	if M.passo > table.getn(WBOT_LE_CATS) or (M.so and M.passo >= 0) then
 		WBOT_LeilaoMercGravar(M)
 		B.mercLidos = M.n
 		B.feita = "mercado"
@@ -6842,7 +7845,11 @@ function WBOT_LeilaoMercado(agora, B)
 	if M.passo > 0 then tipo = WBOT_LeGlobal(WBOT_LE_CATS[M.passo]) end
 	if M.passo < 0 then nome = M.nomes[table.getn(M.nomes) + M.passo + 1][2] end
 	if tipo == nil then M.passo = M.passo + 1; return end
-	if M.passo < 0 and uiAuctionSetBrowseName == nil then M.passo = 0; return end
+	if M.passo < 0 and uiAuctionSetBrowseName == nil then
+		M.passo = 0
+		if M.so then M.so = nil end   -- sem busca por nome: le tudo
+		return
+	end
 	if uiAuctionSetBrowseItemType then pcall(uiAuctionSetBrowseItemType, tipo, todos) end
 	if uiAuctionSetBrowseName then pcall(uiAuctionSetBrowseName, nome) end
 	if uiAuctionSetBrowseColor and WBOT_LeGlobal("EV_AUCTION_BROWSE_COLOR_ALL") then pcall(uiAuctionSetBrowseColor, WBOT_LeGlobal("EV_AUCTION_BROWSE_COLOR_ALL")) end
@@ -6884,14 +7891,30 @@ function WBOT_LeilaoNomesBusca()
 end
 
 function WBOT_LeilaoMercGravar(M)
-	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
-	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_LE_ARQ, "w")
+	local arq = WBOT_LeArq()
+	if io == nil or io.open == nil or arq == nil then return end
+	-- v2.208: so os itens da grade = os outros itens ja lidos antes continuam no arquivo
+	local manter = {}
+	if M.so then
+		local buscados = {}
+		for _, a in ipairs(M.nomes) do buscados[a[1]] = true end
+		local ok0, f0 = pcall(io.open, arq, "r")
+		if ok0 and f0 then
+			for l in f0:lines() do
+				local _, _, c = string.find(l, "^L (%d+) ")
+				if c and not buscados[tonumber(c)] then table.insert(manter, l) end
+			end
+			f0:close()
+		end
+	end
+	local ok, f = pcall(io.open, arq, "w")
 	if not ok or f == nil then return end
 	f:write("T " .. tostring(os and os.time and os.time() or 0) .. "\n")
 	f:write("# L tipo cor qtd lance_inicial compra_ja lance_atual duracao passou dono\n")
 	for _, r in pairs(M.lidos) do
 		f:write(string.format("L %d %d %d %d %d %d %d %d %s\n", r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]))
 	end
+	for _, l in ipairs(manter) do f:write(l .. "\n") end
 	f:close()
 	WBOT_LeilaoMercLer()
 end
@@ -7092,8 +8115,14 @@ function WBOT_PotCusto(c, x, y, tc, tx, ty, agora)
 		if not (okP and pl) then daqui, como = 99999, "no known way" end
 	end
 	local okI, itens = pcall(WBOT_FollowScItens, c)
-	if okI and itens and table.getn(itens) > 0 and not WBOT_EmStoneCity(c, x, y) then
+	if okI and itens and table.getn(itens) > 0 and not WBOT_EmStoneCity(c, x, y) and not WBOT_EcoAnda(c, tc, agora) then
 		local deSC = WBOT_FOLLOW_SC_CUSTO + WBOT_FollowCusto(1, 178, -516, tc, tx, ty, lv, ruim, agora)
+		-- v2.188 (Char12 11/12, Dai's Field -> Doctor of Torn Land no mapa 31 = "3060 (Stone City item)"): de Stone City
+		-- ate outro mapa sem estacoes dava o custo fixo de "outro mapa" e a loja parecia alcancavel. Sem plano = nao vale.
+		if tc ~= 1 then
+			local okS, plS = pcall(WBOT_FollowPlano, 1, 178, -516, tc, tx, ty, lv, ruim, agora)
+			if not (okS and plS) then deSC = 99999 end
+		end
 		if deSC + WBOT_FOLLOW_SC_GANHO < daqui then daqui, como = deSC, "Stone City item" end
 	end
 	return daqui, como
@@ -7655,9 +8684,9 @@ function WBOT_QDesenhar()
 	if cv then cv:SetChecked(WBOT_QReviverLigado()) end
 	local ct = WBOT_QFilho("cbQTodas")
 	if ct then ct:SetChecked(WBOT_QTodasLigado()) end
+	local cl = WBOT_QFilho("cbQLider")   -- v2.221
+	if cl then cl:SetChecked(WBOT_QLiderLigado()) end
 	-- v1.49: CAVE
-	local ca = WBOT_Filho("cbCvAtac")
-	if ca then ca:SetChecked(WBOT_GetCfg("WBotCvAtac") ~= "0") end
 	for _, par in ipairs({{"cbQProx", "WBotQProx"}, {"cbQPxS", "WBotQPxS"}, {"cbQPxE", "WBotQPxE"}, {"cbQPxO", "WBotQPxO"}, {"cbQPxM", "WBotQPxM"}, {"cbQRota", "WBotQRota"}}) do
 		local cb = WBOT_QFilho(par[1])   -- v1.111
 		if cb then cb:SetChecked(WBOT_GetCfg(par[2]) == "1") end
@@ -8015,6 +9044,10 @@ end
 -- e, se o melhor caminho passa por Stone City, o Stone City Return Charm / Guild Token (teclas da secao Follow do
 -- painel Team). Mesmo planejador e mesmas rotinas do Follow (WBOT_FollowPlano / WBOT_FollowTele /
 -- WBOT_FollowStoneCity) com o destino da quest no lugar do seguido. WBotQTele = "0" desliga.
+-- v2.219 (usuario: "ao clicar pra ir na cave, o player esta indo a pe, sem utilizar transport fay"): de Stone City a
+-- entrada da Snake Cave a Transport Fay (32 -> 75) economiza 93 de 499 e o minimo era 150 (o do Follow, que persegue
+-- alguem que anda). Destino fixo (cave, quest, loja): basta WBOT_Q_TELE_GANHO. loc.ganho = outro minimo.
+WBOT_Q_TELE_GANHO = 30
 function WBOT_QViagem(agora, loc, aPe)
 	if aPe or WBOT_GetCfg("WBotQTele") == "0" or loc == nil or loc[1] == nil then return false end
 	local c, x, y = WBOT_Posicao()
@@ -8030,21 +9063,37 @@ function WBOT_QViagem(agora, loc, aPe)
 		F.tele, F.plano, F.planoProx, F.scProx, F.volta = nil, nil, 0, 0, nil
 	end
 	local m = {c = loc[1], x = loc[2], y = loc[3], nome = tostring(loc[4] or "quest target")}
+	if dist > WBOT_FOLLOW_TELE_MIN then pcall(WBOT_EcoVigia, agora, c, x, y, loc[1]) end   -- v2.220
 	WBOT.qViagemDentro = true
 	local ok, r = pcall(function()
 		if WBOT_FollowStoneCity(agora, F, m, c, x, y, dist) then return true end
 		if WBOT_FollowScMontar(agora, F) then return true end
-		if F.tele == nil and dist > WBOT_FOLLOW_TELE_MIN and agora >= (F.planoProx or 0) then
-			F.planoProx = agora + WBOT_FOLLOW_PLANO
-			local p = WBOT_FollowPlano(c, x, y, m.c, m.x, m.y, WBOT_MeuNivel(), F.ruim, agora)
-			if p then
-				F.tele = {de = p.de, para = p.para, ini = agora}
-				F.alvoViagem = {m.c, m.x, m.y}
-				if WBOT_Log then pcall(WBOT_Log, string.format("QUEST travel to %s: station %d->%d cost %d (walk %s)",
-					m.nome, p.de, p.para, math.floor(p.custo), tostring(p.direto and math.floor(p.direto)))) end
+		local function planejar()
+			if F.tele == nil and dist > WBOT_FOLLOW_TELE_MIN and agora >= (F.planoProx or 0) then
+				F.planoProx = agora + WBOT_FOLLOW_PLANO
+				local p = WBOT_FollowPlano(c, x, y, m.c, m.x, m.y, WBOT_MeuNivel(), F.ruim, agora,
+					loc.ganho or WBOT_Q_TELE_GANHO)
+				if p then
+					F.tele = {de = p.de, para = p.para, ini = agora}
+					F.alvoViagem = {m.c, m.x, m.y}
+					if WBOT_Log then pcall(WBOT_Log, string.format("QUEST travel to %s: station %d->%d cost %d (walk %s)",
+						m.nome, p.de, p.para, math.floor(p.custo), tostring(p.direto and math.floor(p.direto)))) end
+				end
 			end
 		end
-		if F.tele and WBOT_FollowTele(agora, F, c, x, y) then return true end
+		planejar()
+		if F.tele then
+			if WBOT_FollowTele(agora, F, c, x, y) then return true end
+			-- v2.227 (usuario: "vai ate o centro da vila, fica parado e depois volta pro teleport pra pegar a proxima
+			-- estacao"): chegou de uma estacao e ainda falta outra = planeja na hora e fala com a Fay dali mesmo; antes
+			-- pedia o caminho direto ate a cave por 1 s e tinha de voltar. So na ida a cave (cave run)
+			if WBOT.viagemTerreno and F.tele == nil then
+				planejar()
+				local dl = F.tele and uiGetglobal("layWorld.frmDialogerEx")
+				if dl and dl:getVisible() then dl:Hide() end      -- dialogo da estacao anterior: abre o desta ja
+				if F.tele and WBOT_FollowTele(agora, F, c, x, y) then return true end
+			end
+		end
 		return false
 	end)
 	WBOT.qViagemDentro = false
@@ -8146,7 +9195,11 @@ function WBOT_QNpcAjustar(loc)
 		end
 	end
 	if bx and (bx ~= loc[2] or by ~= loc[3]) then
-		if WBOT_Log and md > 2 then pcall(WBOT_Log, string.format("QUEST npc %s: data %d,%d, seen at %d,%d", tostring(loc[4]), loc[2], loc[3], bx, by)) end
+		local ch = tostring(loc[4]) .. ":" .. bx .. ":" .. by     -- v2.183: uma vez por NPC (era a cada segundo)
+		WBOT.qNpcLogados = WBOT.qNpcLogados or {}
+		if WBOT_Log and md > 2 and not WBOT.qNpcLogados[ch] then
+			WBOT.qNpcLogados[ch] = true
+			pcall(WBOT_Log, string.format("QUEST npc %s: data %d,%d, seen at %d,%d", tostring(loc[4]), loc[2], loc[3], bx, by)) end
 		loc[2], loc[3] = bx, by
 	end
 	return loc
@@ -8279,7 +9332,12 @@ end
 
 -- v2.113: quem da a quest = {cena, x, y, nome, tipo}: dados da rota; senao WBOT_QDADOR (todas as quests,
 -- inclusive reputacao/diarias, que ficam fora da rota e o time nao achava)
+-- v2.224: Stone of Sword 4561 (quests de guilda) nao tem spawn nas tabelas (vem do guild_building.csv, Guild Demesne);
+-- sem isto quem segue via "accepted quest 476" e nao sabia onde pegar (log do Char21, 22/12)
+WBOT_Q_PEDRA_GUILDA = {[475] = 1, [476] = 1, [477] = 1, [478] = 1, [479] = 1, [480] = 1, [481] = 1, [482] = 1, [495] = 1,
+	[496] = 1, [497] = 1, [898] = 1, [899] = 1}
 function WBOT_QDadorLoc(q)
+	if WBOT_Q_PEDRA_GUILDA[q] then return {9, 384, 77, "Stone of Sword", 4561} end
 	local r = WBOT_QROTA and WBOT_QROTA[q]
 	local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
 	if n then return {n[2], n[3], n[4], n[1], r[7]} end
@@ -8295,12 +9353,15 @@ function WBOT_QEvento(event, arg)
 		if p and p:getVisible() then WBOT_QDesenhar() end
 		return
 	end
+	if WBOT_GqEvento(event, arg) then return end     -- v2.223: Stone of Sword / Janitor
+	if WBOT_HellEvento(event, arg) then return end   -- v2.205: dialogos da aba Hell Print
 	local fv = (WBOT.followViagem or 0) > WBOT_Agora()   -- v1.166: Follow entrando/saindo de cave
 	local fq = (WBOT.followQAte or 0) > WBOT_Agora()   -- v2.94: Follow pegando/entregando as quests do lider
 	-- v2.104: a resposta do servidor pode vir depois dos 2 s (fila ocupada): entregando/pegando no Follow tambem vale
 	if not fq and not WBOT.modoQuest and WBOT_FollowQLigado and WBOT_FollowQLigado()
 			and (WBOT.qEntregando or WBOT.qConcluir or (WBOT.qProx and WBOT.qProx.follow)) then fq = true end
-	if not WBOT.ligado or not (WBOT.modoQuest or WBOT.caveRun or fv or fq) or arg == nil then return end   -- v1.149: cave run
+	local ov = WBOT.vem ~= nil or (WBOT.ordemViaja or 0) > WBOT_Agora()   -- v2.235: Come / Sell / Mail com o bot parado
+	if not (WBOT.ligado or ov) or not (WBOT.modoQuest or WBOT.caveRun or WBOT.huntIr or fv or fq) or arg == nil then return end   -- v1.149: cave run
 	if event == "event_interactive_with_npc" then
 		local texto = arg[2]
 		if type(texto) ~= "string" then return end
@@ -8316,6 +9377,9 @@ function WBOT_QEvento(event, arg)
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qEsconder = WBOT_Agora() + 0.3
 					WBOT_Estado("Cave: " .. nome)
+					if WBOT_Log then pcall(WBOT_Log, "CAVE talk " .. tostring(rf.ac and rf.ac.nome) .. ": click " .. l) end
+					-- v2.214: conversou = clicou no ultimo passo (Ready quando ha dois)
+					if rf.R and nome == rf.links[table.getn(rf.links)] then rf.R.conversou = WBOT_Agora() end
 					return
 				end
 			end
@@ -8338,6 +9402,8 @@ function WBOT_QEvento(event, arg)
 			for l in WBOT_Itera(texto, 'hlink="String:([^"]*)"') do
 				local ll = string.lower(l)
 				if string.find(ll, "traffic", 1, true) or string.find(ll, "station", 1, true) then
+					if rt.A and string.find(l, "NpcDialog:", 1, true) then rt.A.linkLua = l end   -- v2.214 (Nimbus)
+					if WBOT_Log then pcall(WBOT_Log, "TRANSPORT dialog click " .. l) end
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qRotaTransp = nil
 					WBOT.qEsconder = WBOT_Agora() + 0.3
@@ -8352,6 +9418,7 @@ function WBOT_QEvento(event, arg)
 				local _, _, idc = string.find(l, "id=(%d+)")
 				if tonumber(idc) == WBOT.qCave then
 					WBOT_CaveLinkGuardar(WBOT.qCave, l)   -- v1.60: proximas tentativas mandam o link direto
+					if WBOT.caveRun then WBOT.caveTent = (WBOT.caveTent or 0) + 1 end   -- v2.229: conta as recusas
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qEsconder = WBOT_Agora() + 0.3
 					WBOT_Estado("Entering cave")
@@ -8759,7 +9826,7 @@ function WBOT_QHpEspera(agora)
 	local cc, cx, cy = WBOT_Posicao()
 	local naCave = cc and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cc]
 	local baixo, php, lim = WBOT_QHpAbaixo()
-	if naCave or not baixo or not cx or WBOT_Apanhando(agora) then
+	if naCave or not baixo or not cx or WBOT_Apanhando(agora) or WBOT_Correndo(agora) then
 		if WBOT.semCacaHp then WBOT.semCaca, WBOT.semCacaHp = false, nil end
 		WBOT.qHpEsperando = nil
 		return false
@@ -8780,7 +9847,28 @@ function WBOT_QHpEspera(agora)
 	return true
 end
 
+-- v2.183: quest que o bot foi pegar e que apareceu na lista depois (aceite atrasado por encantar/guarda) = marcada
+function WBOT_QAceitePendentes(agora)
+	local P = WBOT.qAceitePend
+	if P == nil or agora < (WBOT.qAceiteProx or 0) then return end
+	WBOT.qAceiteProx = agora + 1
+	for id, ate in pairs(P) do
+		if WBOT_QAceitaJa(id) then
+			P[id] = nil
+			WBOT.qSel = WBOT.qSel or {}
+			if not WBOT.qSel[id] then
+				WBOT.qSel[id] = true
+				pcall(WBOT_QSalvarSelG)
+				if WBOT_Log then pcall(WBOT_Log, "QUEST " .. id .. " accepted by the bot: checked") end
+			end
+		elseif agora > ate then
+			P[id] = nil
+		end
+	end
+end
+
 function WBOT_Quest(agora)
+	WBOT_QAceitePendentes(agora)
 	WBOT.qAlvoNome = nil
 	if WBOT_FilaOcupada() then return true end
 	if WBOT_QBossVigia(agora) then return true end   -- v2.91
@@ -8818,7 +9906,7 @@ function WBOT_Quest(agora)
 	if not membro and (agora < (WBOT.atacadoAte or 0) or (WBOT.qLutaAntes and lvivo and WBOT_EmBatalha(agora))) then
 		local cc, cx, cy = WBOT_Posicao()
 		local naCave = cc and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cc]
-		if cx and not (naCave and WBOT_GetCfg("WBotCvAtac") == "0") then
+		if cx and WBOT_FbRevida(agora, naCave and true or false) then   -- v2.228
 			if WBOT.qLutaAntes == nil then
 				WBOT_IrFim()
 				WBOT_QEsconde("layWorld.frmTaskEx")
@@ -8852,7 +9940,7 @@ function WBOT_Quest(agora)
 	end
 	if WBOT.qSel == nil then WBOT_QCarregarSel() end
 	WBOT.qPular = WBOT.qPular or {}
-	if WBOT_TimeQuestLigado() then   -- v1.185: quest desmarcada por alguem do time = de lado para todos
+	if WBOT_TimeQuestLigado() and WBOT_SyncPapel(agora) then   -- v1.185: quest desmarcada por alguem do time = de lado para todos
 		for id in pairs(WBOT_TimeDesligadas(agora)) do
 			if WBOT.qSel[id] then WBOT.qPular[id] = math.max(WBOT.qPular[id] or 0, agora + 5) end
 		end
@@ -9152,7 +10240,7 @@ function WBOT_Quest(agora)
 	if WBOT.qUso then
 		local u = WBOT.qUso
 		local cc3, cx3, cy3 = WBOT_Posicao()
-		if agora < (WBOT.atacadoAte or 0) and cx3 then        -- apanhando: luta ali primeiro
+		if agora < (WBOT.atacadoAte or 0) and cx3 and WBOT_FbRevida(agora) then        -- apanhando: luta ali primeiro
 			WBOT.ini = {cc3, cx3, cy3}
 			WBOT_IrFim()
 			return false
@@ -9190,7 +10278,7 @@ function WBOT_Quest(agora)
 	if WBOT.qFala and WBOT.qFala.fora then
 		local f = WBOT.qFala
 		local cc2, cx2, cy2 = WBOT_Posicao()
-		if agora < (WBOT.atacadoAte or 0) and cx2 then        -- apanhando: luta ali primeiro
+		if agora < (WBOT.atacadoAte or 0) and cx2 and WBOT_FbRevida(agora) then        -- apanhando: luta ali primeiro
 			WBOT.ini = {cc2, cx2, cy2}
 			WBOT_IrFim()
 			return false
@@ -9996,6 +11084,8 @@ function WBOT_QProxDialogo(texto)
 				WBOT.qNomes = WBOT.qNomes or {}
 				WBOT.qNomes[id] = tx
 				WBOT.qClicarLink = {link = la, quando = WBOT_Agora() + 0.3, tent = 0, texto = tx}
+				WBOT.qAceitePend = WBOT.qAceitePend or {}
+				WBOT.qAceitePend[id] = WBOT_Agora() + 600   -- v2.183
 				WBOT_Estado("Taking next quest: " .. tostring(tx or id))
 				if WBOT_Log then pcall(WBOT_Log, "NEXT QUEST " .. id .. " " .. tostring(tx) .. " type " .. WBOT_QTipoDe(id, tx)) end
 				return true
@@ -10307,7 +11397,7 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 	WBOT.rotaPular = WBOT.rotaPular or {}
 	local podem = WBOT_RotaQPodem()   -- v1.114: so o que o jogo diz que pode pegar
 	WBOT.rotaPodem = podem
-	local des = WBOT_TimeQuestLigado() and WBOT_TimeDesligadas(agora) or {}   -- v1.185
+	local des = WBOT_TimeQuestLigado() and WBOT_SyncPapel(agora) and WBOT_TimeDesligadas(agora) or {}   -- v1.185
 	local melhor, mq, ms = nil, nil, 0
 	local lm, lq, ls = nil, nil, 0      -- v1.128: melhor so deste mapa
 	local zonaAqui = WBOT_ZonaChave(c, x, y)   -- v2.82
@@ -10670,7 +11760,7 @@ function WBOT_QFalaNaCave(agora, cena)
 		return true
 	end
 	-- apanhando no caminho (secao CAVE): luta antes
-	if agora < (WBOT.atacadoAte or 0) and WBOT_GetCfg("WBotCvAtac") ~= "0" then
+	if agora < (WBOT.atacadoAte or 0) and WBOT_FbRevida(agora, true) then
 		WBOT.ini = {cc, cx, cy}
 		WBOT_IrFim()
 		return false
@@ -11196,6 +12286,7 @@ WBOT_ROTA_ACAO_MAX = 180     -- s no ponto da acao sem terminar: desiste e segue
 WBOT_ROTA_REFALAR = 25       -- s depois de falar com o chefe sem briga nenhuma: fala de novo
 WBOT_ROTA_ACAO_CHEGOU = 2    -- distancia do ponto da acao (o transporte precisa estar em cima da Witch)
 WBOT_ROTA_FIM = 10           -- v1.95: s no fim da rota sem alvo: a cave terminou (sai e deixa a quest de lado)
+WBOT_FALAR_VIRA = 4            -- v2.214: s depois da conversa: o NPC vira o chefe (Avatar of Snake Demon: 3 s)
 WBOT_ROTA_CLIQUE = 1.5         -- s entre tentativas de abrir o dialogo do transporte
 
 function WBOT_RotaNomeBate(a, b)
@@ -11242,6 +12333,25 @@ function WBOT_RotaAcaoPrecisa(cena, sec, ac)
 		end
 	end
 	return false
+end
+
+-- v2.214: o client Nimbus nao tem as funcoes de achar o NPC pelo tipo e falar com ele
+-- (uiUserHelpFindNpcObjectIdListByTableId / uiUserHelpInteractiveByClassId, so do oficial): o patch do WBOT.bat as registra
+-- no Lua do jogo com o "WBOTT". Tenta a cada 2 s ate existirem; com o WBOT.bat antigo avisa uma vez no chat.
+function WBOT_NpcNativo()
+	local agora = WBOT.relogio or 0
+	if agora < (WBOT.npcNatProx or 0) then return end
+	WBOT.npcNatProx = agora + 2
+	uiSendTestEvent("WBOTT")
+	if uiUserHelpInteractiveByClassId then
+		if WBOT_Log then pcall(WBOT_Log, "LOAD npc functions added to this client") end
+		return
+	end
+	WBOT.npcNatN = (WBOT.npcNatN or 0) + 1
+	if WBOT.npcNatN == 5 then
+		if WBOT_Log then pcall(WBOT_Log, "LOAD npc functions missing: the new WBOT.bat is not running") end
+		pcall(uiClientMsg, "WBOT: open the new WBOT.bat (needed to talk to NPCs in this client).", true)
+	end
 end
 
 -- ids dos NPCs desse tipo por perto
@@ -11362,10 +12472,10 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 	local A = R.acao
 	if A == nil or A.i ~= R.i then
 		A = {i = R.i, ini = agora, falou = 0, cliques = 0, prox = 0}
-		R.acao = A
+		R.acao, R.conversou = A, nil
 	end
 	WBOT.ini = {cc, p[1], p[2]}
-	if agora - A.ini > WBOT_ROTA_ACAO_MAX then
+	if agora - A.ini > WBOT_ROTA_ACAO_MAX and not (ac.tipo == "falar" and agora < (WBOT.ultLuta or 0) + 10) then
 		WBOT.qRotaFala, WBOT.qRotaTransp = nil, nil
 		return false
 	end
@@ -11530,7 +12640,7 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		if agora < A.prox then return true end
 		A.prox = agora + WBOT_ROTA_CLIQUE
 		A.cliques = A.cliques + 1
-		WBOT.qRotaTransp = {ate = agora + 8, i = R.i, links = ac.links}   -- v2.30: links preferidos (Devil Realm)
+		WBOT.qRotaTransp = {ate = agora + 8, i = R.i, links = ac.links, A = A}   -- v2.30: links preferidos (Devil Realm)
 		-- v1.142: o link do transporte SO com o dialogo aberto, pelo tratador do clique no link do dialogo (o mesmo que
 		-- o jogo roda no clique; mandar o link sem o dialogo derruba a conexao). Para abrir o dialogo: seleciona o NPC e
 		-- manda o pacote do clique nele (WBOTI<id>; o clique simulado no centro da tela pegava o personagem, nao o
@@ -11540,7 +12650,8 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		local objs = WBOT_RotaObjs(ac.npc)
 		-- v2.25: nao desce da montaria (o dialogo do NPC de transporte abre montado; pedido do usuario)
 		if ac.de and ac.para and dlg and dlg:getVisible() then
-			local link = "traffic:Station?from=" .. ac.de .. "&to=" .. ac.para
+			-- v2.214: no Nimbus o teleporte do NPC e em Lua (NpcDialog:traffic39): usa o link que o dialogo ofereceu
+			local link = A.linkLua or ("traffic:Station?from=" .. ac.de .. "&to=" .. ac.para)
 			local ed = SAPI.GetChild(dlg, "edtdialogerTest")
 			if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
 				pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, link)
@@ -11573,15 +12684,27 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		WBOT_Estado("Cave: fighting " .. nome)
 		return true
 	end
-	-- falou ha pouco ou esta brigando (ondas do chefe): espera ali
-	if (A.falou > 0 and agora - A.falou < WBOT_ROTA_REFALAR) or agora < (WBOT.ultLuta or 0) + 10 then
+	-- conversou ha pouco ou esta brigando (ondas do chefe): espera ali
+	if (R.conversou and agora - R.conversou < WBOT_ROTA_REFALAR) or agora < (WBOT.ultLuta or 0) + 10 then
 		WBOT_Estado("Cave: waiting " .. nome)
 		return true
 	end
+	-- v2.214: ate o link da conversa ser clicado (R.conversou, WBOT_QEvento) tenta abrir o dialogo a cada 2 s, em rodizio
+	-- interacao / clique na tela / pacote (WBOT_NpcAbrirDialogo). Antes falava uma vez e esperava 25 s.
+	R.conversou = nil
 	A.falou = agora
-	WBOT.qRotaFala = {links = ac.links or {}, ate = agora + 15}
-	if uiUserHelpInteractiveByClassId then
-		WBOT_Fila(function() uiUserHelpInteractiveByClassId(ac.npc) end, WBOT_ESPERA_DIALOGO)
+	WBOT.qRotaFala = {links = ac.links or {}, ate = agora + 15, R = R, ac = ac}
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	if dlg and dlg:getVisible() then
+		A.dlgVisto = A.dlgVisto or agora
+		if agora - A.dlgVisto > 5 then               -- aberto sem o link esperado: fecha e fala de novo
+			A.dlgVisto = nil
+			pcall(function() dlg:Hide() end)
+		end
+	else
+		A.dlgVisto = nil
+		A.E = A.E or {}
+		WBOT_NpcAbrirDialogo(agora, A.E, "talk", cc, ac.pos and ac.pos[1] or p[1], ac.pos and ac.pos[2] or p[2], ac.nome, ac.npc)
 	end
 	WBOT_Estado("Cave: talking to " .. (ac.nome or ""))
 	return true
@@ -11678,6 +12801,39 @@ function WBOT_RotaDepoisTransp(rota, acoes, i)
 	return de
 end
 
+-- v2.213: rota direta (bosses escolhidos na aba Caves): anda ate o ponto pelo A*, montando como na rota normal.
+-- "andando" / "chegou" / "pular" (sem caminho por WBOT_DIRETA_SEM s: segue para o proximo)
+WBOT_DIRETA_PERTO = 12
+WBOT_DIRETA_SEM = 120
+function WBOT_RotaDiretaIr(agora, R, cena, p, acoes)
+	local st = WBOT_Ir(agora, "rota:" .. cena .. ":" .. R.i, function()
+		if WBOT.astar then WBOT.astar.pediu, WBOT.astar.parT = nil, nil end
+	end)
+	local ac = p[3] == 2 and acoes and acoes[p[6]]
+	local nome = ac and (ac.chefe_nome or ac.nome) or p.nome or "the next boss"
+	if WBOT.anda and WBOT.anda.montar then
+		WBOT_Estado("Going to " .. nome .. " - " .. st)
+		return "andando"
+	end
+	local r = WBOT_AstarIr(agora, "rota:direta", cena, p[1], p[2], true)
+	if r == "sem" then
+		R.semDesde = R.semDesde or agora
+		if agora - R.semDesde > WBOT_DIRETA_SEM then
+			R.semDesde = nil
+			WBOT_Log("ROUTE direct: no way to " .. nome .. ", next")
+			return "pular"
+		end
+		WBOT_Estado("No way to " .. nome .. " now, trying again")
+		return "andando"
+	end
+	if r == "andando" then
+		if WBOT.astar and WBOT.astar.presos == 0 then R.semDesde = nil end
+		local _, x, y = WBOT_Posicao()
+		WBOT_Estado(string.format("Going to %s (%d)", nome, math.sqrt((x - p[1]) * (x - p[1]) + (y - p[2]) * (y - p[2]))))
+	end
+	return r
+end
+
 -- dentro de uma cave com rota: acha um mob, mata, vai ao proximo ponto. true = andando (o tick para aqui); false =
 -- caca no ponto atual (WBOT.ini = ponto)
 function WBOT_QRotaCave(agora, cena, a)
@@ -11694,7 +12850,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	if R == nil or R.cena ~= cena then
 		-- comeca no ponto mais perto de onde esta (v1.139: o MAIS CEDO da rota entre os perto: a entrada aparece de novo
 		-- depois do teleporte do White Parrot e o bot pulava os 3 primeiros bosses)
-		R = {cena = cena, i = WBOT_RotaPerto(rota, cx, cy, table.getn(rota)), passo = 1, alvo = agora, voltas = 0, feito = {},
+		R = {cena = cena, i = rota.direto and 1 or WBOT_RotaPerto(rota, cx, cy, table.getn(rota)), passo = 1, alvo = agora, voltas = 0, feito = {},
 			portao = true}   -- v2.67: so comeca com o time todo dentro da cave (lider na frente)
 		WBOT.qRota = R
 	end
@@ -11718,6 +12874,27 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- do teleporte e no ultimo ponto de caca antes do boss (antes de atacar)
 	local speed = WBOT.caveRun ~= nil and WBOT.caveRun.cena == cena and WBOT.caveRun.modo == "S"
 	if speed then L = nil end
+	-- v2.218: lista da quest de guilda (46_cavequest): o time conta tambem quem so segue; ponto que ninguem precisa mais
+	-- e pulado; membro que roda o modo vai ao ponto do lider (sem pular o transporte dele)
+	if rota.kill then
+		if papel ~= "membro" or L == nil then
+			papel, L, sMembros = "lider", nil, WBOT_KillTime(agora, cena)
+			local iN = WBOT_KillAvancar(agora, R, rota, cy)
+			if iN == nil then
+				WBOT_KillFim(agora, cena, rota.kill)
+				return true
+			end
+			if iN ~= R.i then R.i, R.chegou, R.acao = iN, nil, nil; WBOT_IrFim() end
+		elseif L ~= R.i and not R.teleportou then
+			local alvoI = math.min(n, L)
+			for i = R.i, alvoI - 1 do
+				local ac = rota[i][3] == 2 and acoes and acoes[rota[i][6]]
+				if ac and ac.tipo == "transporte" and not R.feito[i] and alvoI > i then alvoI = i end
+			end
+			if alvoI ~= R.i then R.i, R.chegou, R.acao = alvoI, nil, nil; WBOT_IrFim() end
+		end
+		R.ate, R.passo = nil, 1
+	end
 	local function tipo(q, idx)
 		if q[3] == 1 then
 			if q[5] and acoes and not WBOT_RotaSecaoPrecisa(cena, q[5]) then return 0 end
@@ -11756,7 +12933,11 @@ function WBOT_QRotaCave(agora, cena, a)
 		WBOT_IrFim()
 		R.ultPos = {cx, cy, cc}
 	end
-	if cx and R.ultPos and (math.abs(cx - R.ultPos[1]) + math.abs(cy - R.ultPos[2]) > 40 or cc ~= R.ultPos[3]) then
+	if rota.direto and cx and R.ultPos and math.abs(cx - R.ultPos[1]) + math.abs(cy - R.ultPos[2]) > 40 then
+		-- v2.213: rota direta (bosses escolhidos): morreu/pulou = continua indo ao mesmo boss, de onde estiver (A*)
+		R.chegou, WBOT.astar = nil, nil
+		WBOT_IrFim()
+	elseif cx and R.ultPos and (math.abs(cx - R.ultPos[1]) + math.abs(cy - R.ultPos[2]) > 40 or cc ~= R.ultPos[3]) then
 		local melhor = WBOT_RotaPerto(rota, cx, cy, n, WBOT_RotaDepoisTransp(rota, acoes, R.i))   -- v1.139
 		if melhor > R.i then
 			-- v1.182: pulou para a FRENTE (andou com o time/lutando): segue dali, sem voltar
@@ -11775,7 +12956,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- perto, depois do ultimo teleporte, procurando tambem para a frente
 	do
 		local q0 = rota[R.i]
-		if cx and q0 and not R.ate and not R.teleportou and math.abs(cx - q0[1]) + math.abs(cy - q0[2]) > WBOT_ROTA_RESYNC then
+		if cx and q0 and not rota.direto and not R.ate and not R.teleportou and math.abs(cx - q0[1]) + math.abs(cy - q0[2]) > WBOT_ROTA_RESYNC then
 			local novo = WBOT_RotaPerto(rota, cx, cy, n, WBOT_RotaDepoisTransp(rota, acoes, R.i))
 			if novo ~= R.i then
 				if WBOT_Log then pcall(WBOT_Log, string.format("ROUTE resync %d -> %d (me %d,%d)", R.i, novo, cx, cy)) end
@@ -11785,7 +12966,7 @@ function WBOT_QRotaCave(agora, cena, a)
 		end
 	end
 	-- v1.97: membro atras do lider: anda pela rota ate o ponto dele sem parar (so luta se apanhar)
-	if L and L > R.i and (R.ate == nil or R.ate < L) then
+	if L and not rota.kill and L > R.i and (R.ate == nil or R.ate < L) then
 		R.ate = math.min(n, L)
 		R.passo = 1
 	end
@@ -11813,7 +12994,12 @@ function WBOT_QRotaCave(agora, cena, a)
 	local acPorta = tp == 2 and acoes and acoes[p[6]]
 	if vivo and acPorta and acPorta.tipo == "clicar" and WBOT_RotaNomeBate(tnome, acPorta.nome) then
 		vivo = false
-	elseif vivo and WBOT_RotaNpcAmigo(cena, tnome) then
+	elseif vivo and R.conversou and acPorta and acPorta.tipo == "falar" and WBOT_RotaNomeBate(tnome, acPorta.nome) then
+		-- v2.214: Avatar of Snake Demon / Ghost Wind Tao: o proprio NPC da conversa vira o chefe; depois de conversar
+		-- nao e mais "amigo" (antes o alvo era solto em todo tick)
+		vivo = agora - R.conversou > WBOT_FALAR_VIRA
+		if not vivo then pcall(uiUserSetTarget, 0) end   -- depois, so o TAB (que nao pega quem ainda nao se ataca)
+	elseif vivo and WBOT_RotaNpcAmigo(cena, tnome) and not (rota.kill and WBOT_KillNomeQuer(agora, rota.kill, tnome)) then
 		pcall(uiUserSetTarget, 0)
 		vivo = false
 	end
@@ -11830,7 +13016,11 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- abaixo, no ponto de caca espera (o descanso normal do bot pode usar as pocoes de descanso) sem puxar monstro.
 	-- As duas ligam a caca normal do bot (a mesma do Start) ali onde o personagem esta.
 	local atacado = WBOT_Apanhando(agora)   -- v2.0: so HP caindo (o alvo do time e do arbitro)
-	local optAtac = WBOT_GetCfg("WBotCvAtac") ~= "0"
+	-- v2.218: na lista da quest so pancada fresca, depois da ultima morte (na janela de 4 s o TAB puxava outro mob)
+	if rota.kill then atacado = WBOT_FollowApanhando(agora) end
+	local optAtac = WBOT_FbRevida(agora, true)   -- v2.228: "Fight back in caves"; voltando depois de morrer nunca
+	local correndo = WBOT_Correndo(agora)
+	if atacado and not optAtac then atacado = false end
 	local hpOk = true
 	if WBOT_GetCfg("WBotCvHpOn") == "1" then
 		local php = 100
@@ -11868,6 +13058,18 @@ function WBOT_QRotaCave(agora, cena, a)
 	elseif vivo and tp == 2 then
 		WBOT.ignorados[id] = nil
 	end
+	-- v2.218: lista da quest: mob que ninguem precisa (e nao esta batendo) nao e puxado
+	if vivo and rota.kill and tp ~= 2 and not atacado and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME)
+			and not WBOT_KillNomeQuer(agora, rota.kill, tnome) then
+		pcall(uiUserSetTarget, 0)
+		vivo = false
+	end
+	-- v2.222: mob do outro lado da parede (espiral da Snake Cave): larga logo
+	if vivo and rota.direto and tp ~= 2 and WBOT_DiretaLarga(agora, R, rota, id, tnome, hp, cx, cy, atacado, tp == 1 and d <= WBOT_DIRETA_PERTO) then
+		pcall(uiUserSetTarget, 0)
+		if WBOT.alvoDono and WBOT.alvoDono.id == id then WBOT.alvoDono = nil end
+		vivo = false
+	end
 	-- v2.45: so depois dos pulos (boss: later / do not pull). Antes o alvo pulado renovava R.alvo a cada TAB e o
 	-- ponto de caca nunca acabava (Char15 na HH: Fa-Yuan atras da parede no ponto 39, Zaton no 59)
 	if vivo then R.alvo, R.fimDesde = agora, nil end
@@ -11889,9 +13091,10 @@ function WBOT_QRotaCave(agora, cena, a)
 		end
 		R.esperaTele = nil
 	end
-	if sMembros and sMembros.caveTime and cx and not speed then
+	if sMembros and sMembros.caveTime and cx and not speed and not correndo then
 		local cb, cbLonge = WBOT_CaveTimeCombate(agora, sMembros, cc, cx, cy)
 		if cb and cb.alvo and tp ~= 2 and (WBOT.ignorados[cb.alvo] or 0) > agora then cb = nil end   -- boss: depois
+		if cb and cb.alvo then WBOT.lutaTime = {id = cb.alvo, ate = agora + 0.6} end   -- v2.228: corpo fica para depois
 		if cb then
 			local meu = cb.alvo and WBOT_AlvoPedir(agora, "time:cave", WBOT_PRIO_TIME, cb.alvo, 3,
 				"time " .. tostring(cb.nome))   -- v2.0: arbitro (a caca nao solta por "longe" nem por filtro)
@@ -11926,6 +13129,13 @@ function WBOT_QRotaCave(agora, cena, a)
 			return false
 		end
 	end
+	-- v2.228: corpos que ficaram para depois da luta: antes de seguir a rota
+	if not vivo and not correndo and not speed and WBOT_LootLigado() and (WBOT.loot or WBOT_LootFilaTem(agora)) then
+		WBOT.ini = {cc, cx, cy}
+		WBOT_IrFim()
+		R.alvo = agora
+		return false
+	end
 	-- v1.140: voltando ao ponto onde morreu (R.ate): vai direto, so luta se apanhar
 	if vivo and R.ate and not atacado then
 		pcall(uiUserSetTarget, 0)
@@ -11938,8 +13148,11 @@ function WBOT_QRotaCave(agora, cena, a)
 		WBOT.semCaca = true
 	end
 	-- v1.176: trilha verde (passagem com defesa): nao puxa nada, mas apanhando luta com quem bate e depois segue
-	if tp == 3 and not R.ate then
+	-- v2.213: rota direta, ainda longe do ponto: igual (nao puxa os mobs do caminho)
+	if (tp == 3 or (rota.direto and tp ~= 0 and d > WBOT_DIRETA_PERTO)) and not R.ate then
 		local apanhando = agora < (WBOT.hpCaiuAte or 0)
+		if rota.kill then apanhando = atacado end
+		if not optAtac then apanhando = false end   -- v2.228
 		if not apanhando then
 			if vivo then pcall(uiUserSetTarget, 0) end
 			vivo, atacado = false, false
@@ -11947,6 +13160,16 @@ function WBOT_QRotaCave(agora, cena, a)
 			atacado = true
 		end
 		WBOT.semCaca = not apanhando
+	end
+	-- v2.228: voltando depois de morrer: no ponto de caca acabou a volta; no caminho solta qualquer alvo
+	if correndo then
+		if tp == 1 and not R.ate and d <= WBOT_ROTA_CHEGOU then
+			WBOT_CorreFim(agora, "at the route point")
+		else
+			if vivo then pcall(uiUserSetTarget, 0) end
+			vivo, atacado = false, false
+			WBOT.semCaca = true
+		end
 	end
 	-- v2.65: no ponto do teleporte (Altar Stone da BC) nunca entrega a vez a caca: sem lutar nem abrir corpo, nem com
 	-- mob vivo selecionado nem apanhando (log do Char13: "Fighting"/"Opening body" no ponto 57 antes de clicar)
@@ -12010,7 +13233,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- v1.55: travou indo a um ponto (o atalho antes de chegar cortou uma quina): volta ao ponto anterior e chega
 	-- nele exatamente antes de seguir
 	-- v1.164: o mesmo trecho falhou de novo mesmo depois de chegar exato: depois de WBOT_ROTA_FALHAS, pula o ponto
-	if d > WBOT_ROTA_QUINA and WBOT.anda and WBOT.anda.n and WBOT.anda.n >= 1 and R.exato == "feito" then
+	if not rota.direto and d > WBOT_ROTA_QUINA and WBOT.anda and WBOT.anda.n and WBOT.anda.n >= 1 and R.exato == "feito" then
 		R.falhas = R.falhas or {}
 		R.falhas[R.i] = (R.falhas[R.i] or 0) + 1
 		WBOT_IrFim()
@@ -12031,7 +13254,7 @@ function WBOT_QRotaCave(agora, cena, a)
 		dx, dy = (cx or 0) - p[1], (cy or 0) - p[2]
 		d = math.sqrt(dx * dx + dy * dy)
 	end
-	if d > WBOT_ROTA_CHEGOU and WBOT.anda and WBOT.anda.n and WBOT.anda.n >= 1 and not R.exato then
+	if not rota.direto and d > WBOT_ROTA_CHEGOU and WBOT.anda and WBOT.anda.n and WBOT.anda.n >= 1 and not R.exato then
 		local ant = R.i - (R.ate and ((R.ate > R.i) and 1 or -1) or R.passo)
 		if ant >= 1 and ant <= n then
 			R.i, R.exato = ant, true
@@ -12074,7 +13297,19 @@ function WBOT_QRotaCave(agora, cena, a)
 			end
 		end
 	end
-	if d > lim then
+	if d > lim and rota.direto then
+		local r = WBOT_RotaDiretaIr(agora, R, cena, p, acoes)
+		if r == "andando" then
+			WBOT.proxTick = agora + WBOT_ROTA_TICK
+			R.chegou = nil
+			return true
+		elseif r == "pular" then
+			R.feito[R.i] = true
+			R.i = math.min(n, R.i + 1)
+			R.chegou = nil
+			return true
+		end
+	elseif d > lim then
 		-- v1.55: anda direto (sem a fila de acoes, que esperava 0,2 s a cada pedido) e confere a posicao a cada 0,1 s
 		local st = WBOT_Ir(agora, "rota:" .. cena .. ":" .. R.i, function()
 			WBOT_Andar("rota", cena, p[1], p[2])
@@ -12132,6 +13367,11 @@ function WBOT_QRotaCave(agora, cena, a)
 		R.alvo = agora                      -- v1.49: espera o HP voltar antes de atacar o grupo
 		WBOT_Estado("Cave: waiting HP to attack")
 		return false
+	end
+	if rota.kill and tp == 1 then   -- v2.218
+		local rk = WBOT_KillPonto(agora, R, rota, cena, p, sMembros, papel == "lider")
+		if rk ~= nil then return rk end
+		R.feito[R.i] = papel == "lider" or nil
 	end
 	if tp == 0 or tp == 3 or R.ate or agora - math.max(R.chegou, R.alvo) >= WBOT_ROTA_ESPERA then
 		-- v1.97: membro no ponto do lider espera ele seguir; lider espera o time chegar antes de sair do ponto de caca
@@ -12322,6 +13562,7 @@ function WBOT_QSairCaveFim(agora)
 	return false
 end
 
+WBOT_SAIDA_CRIADA = {[2] = {[178] = true}}   -- v2.213: Soul in Durance (criado no OnDead do Soul of Snake Demon)
 function WBOT_QSairCave(agora, mapaDestino, dx, dy, nome)
 	local cc, cx, cy = WBOT_Posicao()
 	local lista = WBOT_CAVES_SAIDA and cc and WBOT_CAVES_SAIDA[cc]
@@ -12332,7 +13573,11 @@ function WBOT_QSairCave(agora, mapaDestino, dx, dy, nome)
 	local melhor, md = nil, nil
 	for _, e in ipairs(lista) do
 		local d = math.abs(e[3] - (cx or 0)) + math.abs(e[4] - (cy or 0))
-		if md == nil or d < md then melhor, md = e, d end
+		-- v2.213: NPC de saida que so nasce com a morte do ultimo boss: so conta visto ou aqui perto (do centro da
+		-- Snake Cave ele parecia o mais perto e o bot ia para um NPC que nao existia)
+		local criado = WBOT_SAIDA_CRIADA[cc] and WBOT_SAIDA_CRIADA[cc][e[1]]
+		if criado and d > 40 and table.getn(WBOT_RotaObjs(e[1])) == 0 then d = nil end
+		if d and (md == nil or d < md) then melhor, md = e, d end
 	end
 	if melhor == nil then return false end
 	local sd = {cc, melhor[3], melhor[4], melhor[2], melhor[1]}
@@ -12345,7 +13590,8 @@ function WBOT_QSairCave(agora, mapaDestino, dx, dy, nome)
 	if d > WBOT_SAIDA_PERTO then   -- v2.51: perto (15) o WBOT_NpcAbrirDialogo anda ate em cima e abre
 		local id = uiUserGetTargetInfo()
 		if id and id ~= 0 then WBOT_Fila(function() uiUserSetTarget(0) end) end
-		WBOT_QIr(agora, sd)
+		-- v2.213: cave com mapa de bloqueio: vai pelo A* (a reta batia na pedra)
+		if WBOT_AstarIr(agora, "sair", cc, sd[2], sd[3]) == "sem" then WBOT_QIr(agora, sd) end
 		WBOT_Estado(string.format("Leaving cave: going to %s (%d)", sd[4] ~= "" and sd[4] or "exit", math.floor(d)))
 	else
 		-- v1.98: o NPC de saida pode ter sido criado por script (Soul in Durance 178 na Snake Cave, sem nome em cima e
@@ -12451,8 +13697,12 @@ do -- ===== modulo 32_caverun.lua =====
 WBOT_CAVERUN_OPCOES = {
 	{chave = "19F", cena = 19, modo = "F", nome = "Bamboo Valley", modoNome = "Full cave"},
 	{chave = "2F", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Full cave"},
+	{chave = "2G", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Guild quest (kill list)", kill = "2G"},   -- v2.218: 46_cavequest
+	{chave = "2B", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Chosen bosses", bosses = true},   -- v2.213: pelas caixas de boss
 	{chave = "3S", cena = 3, modo = "S", nome = "Happiness Hall", modoNome = "Speed run (assistants + last)"},
-	{chave = "3Q", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "QG (Normal cave)", rota = "3Q"},   -- v2.15
+	{chave = "3Q", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "Full cave", rota = "3Q"},   -- v2.15
+	{chave = "3G", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "Guild quests (kill list)", rota = "3Q", kill = "3G"},   -- v2.224
+	{chave = "3B", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "Chosen bosses", rota = "3Q", bosses = true},   -- v2.229
 	{chave = "4F", cena = 4, modo = "F", nome = "Fantasy Palace", modoNome = "QG (Normal cave)"},   -- v2.20
 	{chave = "4S", cena = 4, modo = "S", nome = "Fantasy Palace", modoNome = "Speed run (Only Bosses)", rota = "4S"},   -- v2.24
 	{chave = "33F", cena = 33, modo = "F", nome = "Devil Realm", modoNome = "Full cave"},   -- v2.30
@@ -12522,7 +13772,8 @@ function WBOT_CaveRunNovo()
 	local o = WBOT_CROpcao(WBOT_GetCfg("WBotCaveRun") or "")
 	if o == nil or o.off then return nil end
 	return {cena = o.cena, modo = o.modo, nome = o.nome, modoNome = o.modoNome, soEntra = o.soEntra, voltas = 0,
-		dentro = false, rota = o.rota}
+		dentro = false, rota = o.rota, kill = o.kill,
+		gqOp = o.kill and {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GetCfg("WBotGqRepu") == "1"} or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
 end
 
 -- ===== v2.15: rotas extras de uma cave (WBOT_CAVE_VARIANTES, wbot_cave_rota.py "3Q") =====
@@ -12540,7 +13791,10 @@ function WBOT_CaveVarAplicar(cena, chave)
 	local rota, secoes, acao, evita = pad.rota, pad.secoes, pad.acao, nil
 	if v then rota, secoes, acao, evita = v.rota, v.secoes, v.acao, v.evita end
 	-- v2.42: no cave run desta cave, so os trechos dos bosses escolhidos
-	if WBOT.caveRun and WBOT.caveRun.cena == cena then rota = WBOT_CaveRotaBosses(cena, rota, acao) end
+	if WBOT.caveRun and WBOT.caveRun.cena == cena then
+		if WBOT.caveRun.kill then evita = nil; rota = WBOT_CaveRotaKill(WBOT.caveRun.kill, rota, acao)   -- v2.218
+		else rota = WBOT_CaveRotaBosses(cena, rota, acao) end
+	end
 	WBOT.caveEvita = WBOT.caveEvita or {}
 	WBOT.caveEvita[cena] = evita
 	if WBOT_CAVE_ROTA[cena] == rota then return false end
@@ -12562,6 +13816,9 @@ function WBOT_CaveVarSync()
 			local quer = (run and run.cena == c and run.rota and WBOT_CAVE_VARIANTES[run.rota]) and run.rota or nil
 			if WBOT_CaveVarAplicar(c, quer) then mudou = true end
 		end
+	end
+	for c, _ in pairs(WBOT_CAVE_BOSSES) do   -- v2.213: cave sem rota extra, com bosses a escolher (Snake Cave)
+		if not feitas[c] and WBOT_CAVE_ROTA[c] and WBOT_CaveVarAplicar(c, nil) then mudou = true end
 	end
 	return mudou
 end
@@ -12633,7 +13890,7 @@ end
 function WBOT_CvModos(cena)
 	local r = {}
 	for i, o in ipairs(WBOT_CAVERUN_OPCOES) do
-		if o.cena == cena then table.insert(r, {o, i}) end
+		if o.cena == cena and not o.bosses then table.insert(r, {o, i}) end
 	end
 	return r
 end
@@ -12666,7 +13923,39 @@ WBOT_CAVE_BOSSES = {[4] = {
 	{nome = "Ice Banshee", npc = 4324, trecho = 2},
 	{nome = "Fire Boar", npc = 4326, trecho = 3, precisa = {1, 2}},
 	{nome = "Evil Blade", npc = 4323, trecho = 3, precisa = {1, 2}},
+},
+-- v2.213 (pedido do usuario): Snake Cave: "avulso" = caixas separadas do Full cave (marcar um boss escolhe o modo dele,
+-- WBotCaveRun = modo; nenhum marcado = nada). O bot vai DIRETO a cada boss marcado pelo A* (WBOT_CaveRotaDireta), so
+-- lutando no caminho com quem ataca. precisa = quem abre a porta do caminho (porta 173 = Avatar, 179 = Ghost Wind Tao);
+-- depois = NPC de transporte usado logo depois dele (a Witch tira do centro da espiral).
+[2] = {avulso = true, modo = "2B", cheia = "2F", titulo = "Or only these bosses:",
+	{nome = "Dicephalous Snake", npc = 176},
+	{nome = "Avatar of Snake Demon", npc = 158, depois = 180},
+	{nome = "Ghost Wind Tao", npc = 157, precisa = {2}},
+	{nome = "Soul of Snake Demon", npc = 159, precisa = {2, 3}},
+},
+-- v2.229 (pedido do usuario: "refaca a rota toda de HH com o mesmo esquema de SC"): Happiness Hall sem portas: qualquer
+-- boss sozinho. direta = Full cave e speed run tambem vao pelo A* entre os pontos de caca / bosses desenhados
+[3] = {avulso = true, modo = "3B", cheia = "3Q", titulo = "Or only these bosses:", direta = true,
+	{nome = "Monk Mao Tai", npc = 260},
+	{nome = "Fa-Yuan", npc = 263},
+	{nome = "Callet Head Young", npc = 280},
+	{nome = "Green Robe Master", npc = 262},
+	{nome = "Buddhist Monk Purple Moon", npc = 264},
 }}
+
+-- v2.229: rota desenhada so com os pontos de caca e as acoes; entre um e outro o bot acha o caminho (A*)
+WBOT_ENXUTA_CACHE = {}
+function WBOT_CaveRotaEnxuta(rota)
+	if WBOT_ENXUTA_CACHE[rota] then return WBOT_ENXUTA_CACHE[rota] end
+	local nova = {direto = true}
+	for _, p in ipairs(rota) do
+		if p[3] == 1 or p[3] == 2 then table.insert(nova, p) end
+	end
+	if table.getn(nova) == 0 then nova = rota end
+	WBOT_ENXUTA_CACHE[rota] = nova
+	return nova
+end
 
 -- escolha atual: tabela [i] = true/false (padrao: todos)
 function WBOT_CaveBossSel(cena)
@@ -12676,10 +13965,10 @@ function WBOT_CaveBossSel(cena)
 	local sel, algum = {}, false
 	for i = 1, table.getn(bs) do
 		local ch = string.sub(v, i, i)
-		sel[i] = (ch ~= "0")
+		if bs.avulso then sel[i] = (ch == "1") else sel[i] = (ch ~= "0") end
 		if sel[i] then algum = true end
 	end
-	if not algum then for i = 1, table.getn(bs) do sel[i] = true end end
+	if not algum and not bs.avulso then for i = 1, table.getn(bs) do sel[i] = true end end
 	return sel
 end
 
@@ -12707,16 +13996,73 @@ function WBOT_CvBoss(self, i)
 	end
 	local algum = false
 	for k = 1, table.getn(bs) do if sel[k] then algum = true end end
-	if not algum then sel[i] = true end                 -- pelo menos um
+	if not algum and not bs.avulso then sel[i] = true end                 -- pelo menos um
 	WBOT_CaveBossSalvar(cena, sel)
+	if bs.avulso then                                    -- v2.213: os bosses sao o modo (tira o Full cave)
+		if algum then WBOT_SetCfg("WBotCaveRun", bs.modo)
+		elseif WBOT_GetCfg("WBotCaveRun") == bs.modo then WBOT_SetCfg("WBotCaveRun", "") end
+	end
 	if WBOT.ligado and WBOT.caveRun then uiClientMsg("WBOT: the new boss choice starts on the next Start.", true) end
 	WBOT_CRDesenhar()
 end
 
 -- rota com so os trechos dos bosses escolhidos (cache por rota base + escolha)
 WBOT_CAVE_BOSS_CACHE = {}
+
+-- v2.213: rota direta: para cada boss escolhido, o ultimo ponto de caca antes dele (a ate WBOT_DIRETA_CACA) e o ponto
+-- dele; entre um e outro o bot acha o caminho pelo A* (rota.direto)
+WBOT_DIRETA_CACA = 30
+function WBOT_CaveRotaDireta(cena, rota, acao, sel)
+	local bs = WBOT_CAVE_BOSSES[cena]
+	local chave = "d"
+	for i = 1, table.getn(bs) do chave = chave .. (sel[i] and "1" or "0") end
+	local c = WBOT_CAVE_BOSS_CACHE[rota]
+	if c and c[chave] then return c[chave] end
+	local nova = {direto = true}
+	local function acha(npc)
+		for k, p in ipairs(rota) do
+			local ac = p[3] == 2 and acao[p[6]]
+			if ac and ac.npc == npc then return k end
+		end
+		return nil
+	end
+	for i, b in ipairs(bs) do
+		local j = sel[i] and acha(b.npc)
+		if j then
+			local p = rota[j]
+			local k = j - 1
+			while k >= 1 and rota[k][3] ~= 2 do
+				local q = rota[k]
+				if q[3] == 1 then
+					if math.sqrt((q[1] - p[1]) * (q[1] - p[1]) + (q[2] - p[2]) * (q[2] - p[2])) <= WBOT_DIRETA_CACA then
+						table.insert(nova, q)
+					end
+					break
+				end
+				k = k - 1
+			end
+			table.insert(nova, p)
+			local t = b.depois and acha(b.depois)
+			if t then
+				table.insert(nova, rota[t])
+				if rota[t + 1] then table.insert(nova, rota[t + 1]) end   -- onde o transporte deixa
+			end
+		end
+	end
+	if table.getn(nova) == 0 then return rota end
+	WBOT_CAVE_BOSS_CACHE[rota] = c or {}
+	WBOT_CAVE_BOSS_CACHE[rota][chave] = nova
+	return nova
+end
+
 function WBOT_CaveRotaBosses(cena, rota, acao)
 	local bs, fins = WBOT_CAVE_BOSSES[cena], WBOT_CAVE_TRECHOS[cena]
+	if bs and bs.avulso then   -- v2.213
+		local sel = WBOT.caveRun and WBOT.caveRun.bossSel
+		if sel and rota and acao then return WBOT_CaveRotaDireta(cena, rota, acao, sel) end
+		if bs.direta and rota and WBOT_ASTAR_GRADE and WBOT_ASTAR_GRADE[cena] then return WBOT_CaveRotaEnxuta(rota) end   -- v2.229
+		return rota
+	end
 	if bs == nil or fins == nil or rota == nil or acao == nil then return rota end
 	local sel = WBOT_CaveBossSel(cena)
 	local chave, todos = "", true
@@ -12761,15 +14107,17 @@ function WBOT_CvBossDesenhar(c)
 	local bs = c and WBOT_CAVE_BOSSES[c]
 	local sel = bs and WBOT_CaveBossSel(c)
 	local tit = WBOT_CRFilho("lbCvBossTit")
-	if tit then if bs then tit:Show() else tit:Hide() end end
-	for i = 1, 4 do
+	if tit then
+		if bs then tit:SetText(bs.titulo or "Bosses (Virulent 1st, Ice 2nd)"); tit:Show() else tit:Hide() end
+	end
+	for i = 1, 5 do
 		local cb, lb = WBOT_CRFilho("cbCvB" .. i), WBOT_CRFilho("lbCvB" .. i)
 		local b = bs and bs[i]
 		if cb then
 			if b then cb:SetChecked(sel[i] == true); cb:Show() else cb:Hide() end
 		end
 		if lb then
-			if b then lb:SetText(b.nome .. (b.precisa and " (+1, 2)" or "")); lb:Show() else lb:Hide() end
+			if b then lb:SetText(b.nome .. ((b.precisa and not bs.avulso) and " (+1, 2)" or "")); lb:Show() else lb:Hide() end
 		end
 	end
 end
@@ -12784,6 +14132,8 @@ function WBOT_CvOpcao(self, i)
 		return
 	end
 	WBOT_SetCfg("WBotCaveRun", (self:getChecked() == true) and o.chave or "")
+	local bs = WBOT_CAVE_BOSSES[o.cena]
+	if bs and bs.avulso and self:getChecked() == true then WBOT_CaveBossSalvar(o.cena, {}) end   -- v2.213: Full cave desmarca os bosses
 	if WBOT.ligado and WBOT.caveRun then uiClientMsg("WBOT: the new choice starts on the next Start.", true) end
 	WBOT_CRDesenhar()
 end
@@ -12800,6 +14150,8 @@ function WBOT_CRDesenhar()
 	if cbSo then cbSo:SetChecked(WBOT_CvSoRotaLigado()) end
 	local cbRe = WBOT_CRFilho("cbCvReset")   -- v2.49
 	if cbRe then cbRe:SetChecked(WBOT_ResetLigado()) end
+	local cbPt = WBOT_CRFilho("cbCvPonto")   -- v2.229
+	if cbPt then cbPt:SetChecked(WBOT_GetCfg("WBotCavePonto") == "1") end
 	local lista = WBOT_CvLista()
 	local pags = WBOT_CvPaginas()
 	WBOT.cvPag = math.max(1, math.min(pags, WBOT.cvPag or 1))
@@ -12850,13 +14202,14 @@ function WBOT_CRDesenhar()
 		end
 	end
 	WBOT_CvBossDesenhar(c)   -- v2.42
+	WBOT_GqDesenhar(c)       -- v2.223
 	local i1, i2 = WBOT_CRFilho("lbCRInfo"), WBOT_CRFilho("lbCRInfo2")
 	local r = WBOT.caveRun
 	if i1 then
 		if r and WBOT.ligado then
 			i1:SetText(string.format("Running: %s (runs: %d)", r.nome, r.voltas or 0))
 		elseif oSel then
-			i1:SetText("Chosen: " .. oSel.nome .. " - Start")
+			i1:SetText("Chosen: " .. oSel.nome .. (oSel.bosses and " bosses" or "") .. " - Start")
 		else
 			i1:SetText(c and "" or "Pick a cave")
 		end
@@ -12966,6 +14319,88 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 	end
 end
 
+-- ===== v2.229 (pedido do usuario): "Hunt point after cave": acabou o que havia para fazer na cave (full = 1 volta;
+-- quest de guilda = ate o limite do dia; com repeticao = ate o servidor recusar a entrada) = vai ao ponto gravado no
+-- "Set here" (com teleporte, como a ida a cave) e vira o bot normal ali. WBotCavePonto = caixa; WBotCaveFeita = ja estou
+-- no ponto (depois de -wbotr / queda o bot volta ao ponto, nao a cave; Start na mao faz a cave de novo).
+WBOT_HUNT_RECUSAS = 15
+WBOT_HUNT_CHEGOU = 8
+
+function WBOT_CavePontoClique(self)
+	local sim = self:getChecked() == true
+	WBOT_SetCfg("WBotCavePonto", sim and "1" or "0")
+	if sim then
+		if WBOT_QPontoLer() == nil then
+			uiClientMsg("WBOT: no hunt point yet: go to the place and click \"Set here\" (next to Start).", true)
+		end
+		if WBOT_GetCfg("WBotGqPega") == "1" then WBOT_SetCfg("WBotGqRep", "1") end   -- guilda: todas as vezes possiveis
+	end
+	WBOT_CRDesenhar()
+end
+
+function WBOT_HuntDepois(motivo)
+	if WBOT_GetCfg("WBotCavePonto") ~= "1" then return false end
+	local p = WBOT_QPontoLer()
+	if p == nil then
+		uiClientMsg("WBOT: Hunt point after cave: no point set (Set here).", true)
+		return false
+	end
+	WBOT.caveRun = nil
+	WBOT.qCave, WBOT.qCaveDentro, WBOT.qSair, WBOT.qSairE, WBOT.qRota, WBOT.caveFim = nil, nil, nil, nil, nil, nil
+	WBOT.semCaca, WBOT.reset = false, nil
+	if WBOT.gqG then WBOT_GqFechar() end
+	WBOT_SetCfg("WBotCaveFeita", "1")
+	WBOT_HuntComecar(p)
+	uiClientMsg("WBOT: " .. motivo .. ". Going to the hunt point.", true)
+	if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: hunt point %d %d,%d", motivo, p[1], p[2], p[3])) end
+	pcall(WBOT_CRDesenhar)
+	return true
+end
+
+function WBOT_HuntComecar(p)
+	if WBOT.follow then WBOT.follow.qDest, WBOT.follow.tele, WBOT.follow.plano = nil, nil, nil end
+	WBOT.qIndo = nil
+	WBOT.huntIr = {p[1], p[2], p[3], "hunt point"}
+	WBOT.ini = {p[1], p[2], p[3]}
+	WBOT.voltando, WBOT.voltaLuta = false, false
+	WBOT_IrFim()
+	WBOT_Estado("Going to the hunt point")
+end
+
+-- true = andando; false = caca / luta aqui (chegou, ou apanhando no caminho)
+function WBOT_HuntIr(agora)
+	local p = WBOT.huntIr
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	WBOT.semCaca = false
+	if WBOT_Apanhando(agora) and WBOT_FbRevida(agora, false) then
+		WBOT_IrFim()
+		WBOT.qIndo = nil
+		WBOT.ini = {c, x, y}
+		return false
+	end
+	local d = c == p[1] and WBOT_QDist(p) or 99999
+	if d <= WBOT_HUNT_CHEGOU then
+		WBOT_IrFim()
+		WBOT.huntIr = nil
+		WBOT.ini = {p[1], p[2], p[3]}
+		WBOT_Estado("At the hunt point")
+		return false
+	end
+	local id = uiUserGetTargetInfo()
+	if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+	if c ~= p[1] and WBOT_FollowEhCave(c) and WBOT_QSairCave(agora, p[1], p[2], p[3]) then return true end
+	WBOT.ini = {p[1], p[2], p[3]}
+	if WBOT_QIr(agora, p) == "stuck" then          -- sem caminho para esse mapa: "Going back" da caca normal
+		WBOT.huntIr = nil
+		WBOT.huntSemAte = agora + 600
+		WBOT.voltando = true
+		return false
+	end
+	WBOT_Estado("Going to the hunt point" .. (d >= 99999 and " (other map)" or string.format(" (%d)", math.floor(d))))
+	return true
+end
+
 -- tick do cave run: true = cuidando (o tick para); false = caca ali (WBOT.ini = ponto)
 function WBOT_CaveRun(agora)
 	local run = WBOT.caveRun
@@ -12996,6 +14431,14 @@ function WBOT_CaveRun(agora)
 		end
 		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then
 			if WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
+			-- v2.213: bosses escolhidos: a saida pode ser longe, com mobs no caminho: apanhando, luta e depois segue
+			if run.bossSel and WBOT_Apanhando(agora) and WBOT_FbRevida(agora, true) then
+				WBOT.ini = {cc, cx, cy}
+				WBOT.semCaca = false
+				WBOT_IrFim()
+				WBOT_Estado("Leaving cave: fighting (under attack)")
+				return false
+			end
 			local ent = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
 			if ent and WBOT_QSairCave(agora, ent[4], ent[5], ent[6]) then
 				WBOT_Estado(string.format("Cave run %d: route done, leaving", run.voltas + 1))
@@ -13011,16 +14454,22 @@ function WBOT_CaveRun(agora)
 	if run.dentro then
 		run.dentro, run.ini = false, nil
 		run.voltas = run.voltas + 1
+		local fimRota = WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora
 		if WBOT.caveFim then WBOT.caveFim[cena] = nil end
 		WBOT.qRota, WBOT.qSair, WBOT.qSairN = nil, nil, 0
 		if WBOT_Log then pcall(WBOT_Log, "CAVERUN left " .. cena .. " (runs " .. run.voltas .. ")") end
 		WBOT.qSairE = nil   -- v2.49
+		if WBOT_GqLigado(run) then   -- v2.223: Guild Token e entrega
+			WBOT_GqSaiu(agora, run, fimRota)
+			return true
+		end
 		if WBOT_ResetLigado() then   -- v2.49: reset antes de entrar de novo (tambem no modo full: o run repete)
 			WBOT_ResetComecar(agora, run.time)
 			run.esperaAte = agora + WBOT_CAVERUN_ESPERA
 			return true
 		end
 		if run.modo == "F" then
+			if WBOT_HuntDepois("cave done: " .. run.nome) then return true end   -- v2.229
 			WBOT_Desligar(string.format("Cave done: %s", run.nome))
 			return true
 		end
@@ -13031,11 +14480,12 @@ function WBOT_CaveRun(agora)
 		WBOT_Estado(string.format("Cave run: %d done, entering again", run.voltas))
 		return true
 	end
-	if agora < (WBOT.hpCaiuAte or 0) then   -- apanhando no caminho: luta ali
+	if agora < (WBOT.hpCaiuAte or 0) and WBOT_FbRevida(agora) then   -- apanhando no caminho: luta ali
 		WBOT_IrFim()
 		WBOT.ini = {cc, cx, cy}
 		return false
 	end
+	if WBOT_GqCaveRun(agora, run) then return true end   -- v2.223: quest de guilda (pegar / entregar / esperar quem segue)
 	local e = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
 	if e == nil then
 		WBOT_Desligar("Cave run: entrance unknown")
@@ -13049,10 +14499,21 @@ function WBOT_CaveRun(agora)
 	if d > WBOT_Q_PERTO_NPC then
 		local id = uiUserGetTargetInfo()
 		if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
-		WBOT_QIr(agora, ent)
-		WBOT_Estado(string.format("Going to %s entrance (%s)", run.nome, d >= 99999 and "other map" or tostring(math.floor(d))))
+		-- v2.226 (usuario: "mandou pra area de HH, pra ir na cave de SC andando"): escolhe a estacao pela distancia
+		-- andando de verdade, nao em linha reta (a West Suburb fica atras da montanha)
+		WBOT.viagemTerreno = true
+		local okIr, ir = pcall(WBOT_QIr, agora, ent)
+		WBOT.viagemTerreno = nil
+		if not okIr then error(ir, 0) end
+		local F = WBOT.follow
+		local es = ir == "travel" and F and F.tele and WBOT_ESTACOES and WBOT_ESTACOES[F.tele.de]
+		WBOT_Estado(string.format(es and ("Going to %s entrance by " .. es[5] .. " (%s)") or "Going to %s entrance (%s)", run.nome, d >= 99999 and "other map" or tostring(math.floor(d))))
 	else
 		WBOT_IrFim()
+		-- v2.229: "todas as vezes possiveis": o servidor nao deixa mais entrar (limite de caves por hora)
+		run.tent0 = run.entrar and run.tent0 or (WBOT.caveTent or 0)
+		if run.voltas > 0 and (WBOT.caveTent or 0) - run.tent0 >= WBOT_HUNT_RECUSAS
+				and WBOT_HuntDepois(string.format("%s refused %d entries after %d run(s)", run.nome, WBOT_HUNT_RECUSAS, run.voltas)) then return true end
 		WBOT_CaveRunEntrar(agora, run, cena, ent)
 	end
 	return true
@@ -13072,6 +14533,7 @@ do -- ===== modulo 33_reset.lua =====
 -- convite desse capitao (WBOTY<id do personagem>: o patch aceita um convite desse id e mais nenhum).
 WBOT_RESET_SOLO = 65          -- s fora da cave sem time (o jogo pede 60+)
 WBOT_RESET_PASSO = 0.5
+WBOT_RESET_LER = 4
 WBOT_RESET_SAIR = 3           -- s entre pedidos de sair do time
 WBOT_RESET_CONVITE = 4        -- s entre convites ao mesmo membro
 WBOT_RESET_AVISO = 20         -- s numa fase sem andar = diz no chat quem falta
@@ -13080,7 +14542,7 @@ WBOT_RESET_VELHO = 5
 WBOT_RESET_VISTO = {}
 
 function WBOT_ResetLigado()
-	return WBOT_GetCfg("WBotCaveReset") == "1"
+	return WBOT_GetCfg("WBotCaveReset") == "1" or WBOT_GqReset()   -- v2.223
 end
 
 function WBOT_ResetClique(self)
@@ -13210,7 +14672,9 @@ function WBOT_ResetLider(agora, R)
 			if pos == nil or WBOT_FollowEhCave(pos[1]) then table.insert(falta, n) end
 		end
 		R.texto = "waiting to leave the cave: "
-		if table.getn(falta) == 0 then WBOT_ResetFase(agora, R, 1) end
+		-- v2.223: com todos ja fora da cave o lider saia do time em 0,5 s, antes de os membros lerem o pedido (e ai eles
+		-- nao sabiam mais quem era o capitao): a fase 0 dura pelo menos WBOT_RESET_LER s
+		if table.getn(falta) == 0 and agora - R.faseDesde >= WBOT_RESET_LER then WBOT_ResetFase(agora, R, 1) end
 	elseif R.fase == 1 then
 		if T.tem then
 			WBOT_ResetSairTime(agora, R)
@@ -13327,7 +14791,7 @@ function WBOT_ResetTick(agora)
 		local s = "Reset cave stopped, " .. R.texto .. tostring(R.falta)
 		WBOT_ResetFim(s)
 		uiClientMsg("WBOT: " .. s, true)
-		if WBOT.ligado and WBOT.caveRun then WBOT_Desligar(s) end
+		if WBOT.ligado and WBOT.caveRun and not WBOT_HuntDepois(s) then WBOT_Desligar(s) end
 	end
 end
 
@@ -13364,6 +14828,7 @@ function WBOT_EntraClique()
 	end
 	WBOT_SetCfg("WBotEntra", (a:getChecked() == true) and "1" or "0")
 	WBOT_SetCfg("WBotEntraStart", (b:getChecked() == true) and "1" or "0")
+	if b:getChecked() == true and WLOGIN_MUNDO_ATUAL then WBOT_SetCfg("WBotEntraMundo", WLOGIN_MUNDO_ATUAL) end
 end
 
 function WBOT_EntraTick(agora)
@@ -13373,6 +14838,11 @@ function WBOT_EntraTick(agora)
 		WBOT.entraDono, WBOT.entraDesde = eu, agora
 		if WBOT_GetCfg("WBotEntra") == "1" and os and os.time then WBOT_SetCfg("WBotEntraT", tostring(os.time())) end
 	end
+	-- v2.184: mundo do personagem (o cfg e por nome): gravado ao marcar "then open WBOT and Start" e, se vazio, com o bot
+	-- ligado. O Start automatico depois do login so vale nesse mundo.
+	if WLOGIN_MUNDO_ATUAL and WBOT.ligado and (WBOT_GetCfg("WBotEntraMundo") or "") == "" then
+		WBOT_SetCfg("WBotEntraMundo", WLOGIN_MUNDO_ATUAL)
+	end
 	if WBOT_ENTRA_PEDIDO == nil or agora - WBOT.entraDesde < WBOT_ENTRA_START then return end
 	local nome = WBOT_ENTRA_PEDIDO
 	WBOT_ENTRA_PEDIDO = nil                 -- uma vez so
@@ -13380,6 +14850,1237 @@ function WBOT_EntraTick(agora)
 	WBOT_LigarDesligar()
 end
 end -- ===== fim 34_entra.lua =====
+do -- ===== modulo 35_relogin.lua =====
+-- WBOT modulo 35_relogin: v2.185 Re-Login e reconectar na queda dentro do jogo (so client oficial 6403).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+-- O trabalho e do WBOT.bat (ferramentas/inlay/wbot_client.py montar_jogo + wbot_login.py): na queda dentro do jogo o
+-- OK da caixa "Connection interrupted" vai a tela de login (antes fechava o client) e o WBOT.bat entra de novo com a
+-- senha salva, no mesmo mundo e personagem. O botao "Re-Login" (menu System, fila/frm_wbot_sys.lua, e aqui) faz o
+-- mesmo e para na selecao de personagem. Opcao do PC (todos os personagens): ui/wbot_reconectar.txt "1"/"0"
+-- (sem arquivo = ligado).
+
+function WBOT_ReconArq()
+	return (WBOT_CFG_DIR or "ui/") .. "wbot_reconectar.txt"
+end
+
+function WBOT_ReconLigado()
+	if io == nil or io.open == nil then return true end
+	local ok, f = pcall(io.open, WBOT_ReconArq(), "r")
+	if not ok or f == nil then return true end
+	local l = f:read("*l")
+	f:close()
+	return l == nil or string.sub(l, 1, 1) ~= "0"
+end
+
+function WBOT_ReconDesenha()
+	local cb = WBOT_Filho("cbRecon")
+	if cb then cb:SetChecked(WBOT_ReconLigado()) end
+end
+
+function WBOT_ReconClique(cb)
+	local liga = cb and cb:getChecked() == true
+	if io and io.open then
+		local ok, f = pcall(io.open, WBOT_ReconArq(), "w")
+		if ok and f then f:write(liga and "1\n" or "0\n"); f:close() end
+	end
+	local l = WBOT_Filho("lbReSt")
+	if l then
+		l:SetText(liga and "On: the WBOT.bat logs in again after a drop." or "Off: a drop closes the client (game default).")
+	end
+end
+
+function WBOT_ReloginClique()
+	local l = WBOT_Filho("lbReSt")
+	if WBOT_FORM_OBJ == nil then
+		if l then l:SetText("Official client only.") end
+		return
+	end
+	if l then l:SetText("Re-Login: going to the login screen...") end
+	if WSYS_Relogin then
+		WSYS_Relogin()
+	else
+		pcall(uiSendTestEvent, "WBOTG")
+	end
+end
+end -- ===== fim 35_relogin.lua =====
+do -- ===== modulo 36_reconexao.lua =====
+-- WBOT modulo 36_reconexao: v2.191/v2.225 queda dentro do jogo ("Connection interrupted" ou o client que fecha).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+-- Pedido do usuario: o personagem que cai entra de novo sozinho (WBOT.bat, wbot_login.py: tenta sem parar, com fila e
+-- servidor ocupado) e o bot volta como estava; se quem caiu era o lider do time, quem ficou lider devolve a lideranca.
+-- 1) WBotVivo = "<os.time>;<mundo>;<modo>" no cfg do personagem, a cada 10 s com o bot ligado (modo: q = modo Quest,
+--    r = pela rota). O Stop apaga. Depois da queda o WLOGIN_Mundo (fila/frm_wbot_fila.lua) le e liga de novo.
+-- 2) Lider que caiu: o jogo passa o capitao a outro membro e o que caiu fica no time offline. Quem virou capitao (com o
+--    WBOT carregado, ligado ou nao) guarda o nome (WBotLiderVolta) e, quando ele volta online, manda "WBOTZ<id>"
+--    (c2s_team_elevate_captain, wbot_client.py) ate ele ser o capitao de novo. Se o jogo tirou o que caiu do time,
+--    convida pelo nome; o que volta aceita o convite de quem estava no time dele (WBotTimeUlt, aceite armado WBOTY).
+--    v2.225: quem convida grava wbot_volta_<nome de quem caiu>.txt = "<os.time> <meu nome>": quem voltou arma o aceite
+--    so para ele (o patch arma um id por vez; trocando de id a cada 3 s, o convite quase sempre chegava no id errado).
+
+WBOT_RECON_VIVO = 10          -- s entre gravacoes do estado com o bot ligado
+WBOT_RECON_VALE = 86400       -- s: estado mais velho que isso nao religa
+WBOT_RECON_LIDER_VALE = 7200  -- s esperando o lider que caiu voltar
+WBOT_RECON_Z = 5              -- s entre pedidos de passar a lideranca
+WBOT_RECON_Z_VEZES = 12
+WBOT_RECON_CONVITE = 10       -- s entre convites ao lider que saiu do time
+WBOT_RECON_ACEITE = 3         -- s entre trocas do aceite armado (um id por vez)
+WBOT_RECON_ACEITE_VALE = 600  -- s depois de voltar aceitando convite do time antigo
+
+function WBOT_ReconMundo()
+	if WBOT_BestMundoNome then
+		local ok, w = pcall(WBOT_BestMundoNome)
+		if ok and w then return w end
+	end
+	return ""
+end
+
+function WBOT_ReconGravar(agora)
+	if not WBOT.ligado then return end
+	if agora < (WBOT.reconProx or 0) then return end
+	WBOT.reconProx = agora + WBOT_RECON_VIVO
+	if not (os and os.time) then return end
+	local modo = (WBOT.modoQuest and "q" or "n") .. (WBOT.qPorRota and "r" or "")
+	WBOT_SetCfg("WBotVivo", tostring(os.time()) .. ";" .. WBOT_ReconMundo() .. ";" .. modo)
+end
+
+-- chamado pelo WBOT_Desligar: parado de proposito (ou pelo proprio bot) = nao religa depois de uma queda
+function WBOT_ReconParou()
+	WBOT.reconProx = 0
+	if WBOT_CfgNome and WBOT_CfgNome() and (WBOT_GetCfg("WBotVivo") or "") ~= "" then WBOT_SetCfg("WBotVivo", "") end
+end
+
+-- membros do time (sem mim): {evid, nome, capitao, online}
+function WBOT_ReconMembros()
+	local l = {}
+	if not uiTeamGetMemberInfo then return l end
+	for n = 1, 4 do
+		local ok, evid, _, cap, _, online, _, nome = pcall(uiTeamGetMemberInfo, n)
+		if ok and evid ~= nil and nome ~= nil and nome ~= "" then
+			table.insert(l, {evid = tostring(evid), nome = tostring(nome), cap = (cap == true or cap == 1),
+				online = not (online == false or online == 0)})
+		end
+	end
+	return l
+end
+
+function WBOT_ReconLider(agora)
+	if agora < (WBOT.reconLiderProx or 0) then return end
+	WBOT.reconLiderProx = agora + 1
+	local eu = WBOT_CfgNome and WBOT_CfgNome()
+	if eu == nil then return end
+	local M = WBOT_ReconMembros()
+	local agoraS = (os and os.time) and os.time() or 0
+	-- ids do time (o que volta aceita o convite deles)
+	if table.getn(M) > 0 then
+		local ids = {}
+		for _, m in ipairs(M) do table.insert(ids, m.evid .. ":" .. m.nome) end
+		local v = tostring(agoraS) .. ";" .. table.concat(ids, ",")
+		if agora >= (WBOT.reconIdsProx or 0) then
+			WBOT.reconIdsProx = agora + 30
+			WBOT_SetCfg("WBotTimeUlt", v)
+		end
+	end
+	local capitao, souCap = nil, table.getn(M) > 0
+	for _, m in ipairs(M) do if m.cap then capitao = m; souCap = false end end
+	-- lider visto online (outro): se cair e eu virar capitao, devolvo
+	if capitao and capitao.online then WBOT.reconUltLider = capitao.nome end
+	if souCap and WBOT.reconUltLider then
+		for _, m in ipairs(M) do
+			if m.nome == WBOT.reconUltLider and not m.online then
+				WBOT_SetCfg("WBotLiderVolta", m.nome .. ";" .. tostring(agoraS))
+				WBOT_Log("RECON leader " .. m.nome .. " went offline and I am the leader now: giving it back when he returns")
+				WBOT.reconUltLider = nil
+				WBOT.reconZ = nil
+			end
+		end
+	end
+	local _, _, volta, t = string.find(WBOT_GetCfg("WBotLiderVolta") or "", "^(.-);(%d+)$")
+	if volta == nil then return end
+	if agoraS - (tonumber(t) or 0) > WBOT_RECON_LIDER_VALE or table.getn(M) == 0 and agoraS - (tonumber(t) or 0) > 600 then
+		WBOT_SetCfg("WBotLiderVolta", "")
+		WBOT_Log("RECON gave up giving the leadership back to " .. volta)
+		return
+	end
+	local ele
+	for _, m in ipairs(M) do if m.nome == volta then ele = m end end
+	if ele and ele.cap then
+		WBOT_SetCfg("WBotLiderVolta", "")
+		WBOT_Log("RECON " .. volta .. " is the leader again")
+		WBOT.reconZ = nil
+		return
+	end
+	if not souCap then
+		if capitao and capitao.nome ~= volta then WBOT_SetCfg("WBotLiderVolta", "") end   -- outro cuida
+		return
+	end
+	if ele == nil then
+		-- o jogo tirou ele do time: convida pelo nome (ele aceita o convite de quem estava no time dele)
+		if uiTeamInviteByName and agora >= (WBOT.reconConvite or 0) then
+			-- 1o o arquivo (quem voltou arma o aceite), o convite na passada seguinte
+			local avisado = WBOT.reconAviso == volta
+			WBOT_ReconAvisar(volta, eu, agoraS)
+			WBOT.reconConvite = agora + (avisado and WBOT_RECON_CONVITE or WBOT_RECON_ACEITE + 1)
+			if not avisado then WBOT.reconAviso = volta; return end
+			pcall(uiTeamInviteByName, volta)
+			WBOT_Log("RECON " .. volta .. " is not in the team: inviting him again")
+		end
+		return
+	end
+	if not ele.online then return end
+	local Z = WBOT.reconZ
+	if Z == nil or Z.nome ~= volta then Z = {nome = volta, n = 0, prox = agora + 2}; WBOT.reconZ = Z end
+	if agora < Z.prox or Z.n >= WBOT_RECON_Z_VEZES then return end
+	Z.n, Z.prox = Z.n + 1, agora + WBOT_RECON_Z
+	pcall(uiSendTestEvent, "WBOTZ" .. ele.evid)
+	WBOT_Log("RECON " .. volta .. " is back: giving him the leadership (try " .. Z.n .. ")")
+end
+
+function WBOT_ReconArqVolta(nome)
+	return WBOT_CFG_DIR .. "wbot_volta_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+end
+
+function WBOT_ReconAvisar(quem, eu, agoraS)
+	if io == nil or io.open == nil then return end
+	local ok, f = pcall(io.open, WBOT_ReconArqVolta(quem), "w")
+	if not ok or f == nil then return end
+	f:write(tostring(agoraS) .. " " .. tostring(eu) .. "\n")
+	f:close()
+end
+
+-- nome de quem esta me convidando (arquivo de ate 60 s)
+function WBOT_ReconQuemConvida()
+	local eu = WBOT_CfgNome()
+	if eu == nil or io == nil or io.open == nil then return nil end
+	local ok, f = pcall(io.open, WBOT_ReconArqVolta(eu), "r")
+	if not ok or f == nil then return nil end
+	local l = f:read("*l") or ""
+	f:close()
+	local _, _, t, nome = string.find(l, "^(%d+) (.+)$")
+	if t == nil or math.abs(os.time() - tonumber(t)) > 60 then return nil end
+	return nome
+end
+
+-- quem voltou da queda e ficou sem time: aceita o convite de quem estava no time (um id armado por vez)
+function WBOT_ReconAceite(agora)
+	local A = WBOT.reconAceite
+	if A == nil then return end
+	if agora > A.ate or table.getn(WBOT_ReconMembros()) > 0 then
+		WBOT.reconAceite = nil
+		pcall(uiSendTestEvent, "WBOTY")    -- desarma
+		return
+	end
+	if agora < A.prox then return end
+	A.prox = agora + WBOT_RECON_ACEITE
+	local quem = WBOT_ReconQuemConvida()
+	for _, p in ipairs(A.ids) do
+		if quem and p.nome == quem then
+			pcall(uiSendTestEvent, "WBOTY" .. p.id)
+			return
+		end
+	end
+	A.i = math.mod(A.i, table.getn(A.ids)) + 1      -- ninguem avisou ainda: um por vez
+	pcall(uiSendTestEvent, "WBOTY" .. A.ids[A.i].id)
+end
+
+-- chamado uma vez quando o bot liga de novo depois da queda
+function WBOT_ReconVoltou(agora)
+	local _, _, t, ids = string.find(WBOT_GetCfg("WBotTimeUlt") or "", "^(%d+);(.*)$")
+	local agoraS = (os and os.time) and os.time() or 0
+	if t == nil or agoraS - tonumber(t) > WBOT_RECON_VALE then return end
+	local l = {}
+	for p in string.gfind(ids or "", "[^,]+") do
+		local _, _, id, nome = string.find(p, "^(%d+):?(.*)$")
+		if id then table.insert(l, {id = id, nome = nome}) end
+	end
+	if table.getn(l) == 0 or table.getn(WBOT_ReconMembros()) > 0 then return end
+	WBOT.reconAceite = {ids = l, i = 0, prox = agora + 1, ate = agora + WBOT_RECON_ACEITE_VALE}
+	WBOT_Log("RECON back without a team: accepting the invite of my old team (" .. table.getn(l) .. " members)")
+end
+
+function WBOT_ReconTick(agora)
+	WBOT_ReconGravar(agora)
+	WBOT_ReconAceite(agora)
+	WBOT_ReconLider(agora)
+end
+end -- ===== fim 36_reconexao.lua =====
+do -- ===== modulo 37_hell.lua =====
+-- WBOT modulo 37_hell: aba Hell Print (v2.205).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- ===== v2.205 (pedido do usuario): farm de Hell Print na Tide Cave =====
+-- Damage (este client, Start com "Go to the cave as Damage"): vai a Green Scarp (Teleport Stone 903 ou viagem normal,
+-- e marca o Return Spot no Teleport Stele), entra na Tide Cave (cena 7) pelo Fairy Prentice (loop ate entrar), pede ao
+-- WBOT.bat as contas marcadas ("+ Open", ate 4 por vez), convida cada app pronta e mata o que os Hell Prints invocam.
+-- App (client aberto pelo Damage; papel "hell" em ui/wbot_papel_<ficha>.txt, gravado pelo WBOT.bat): pega a 2955 no
+-- Gentleman mais perto (com teleportes), espera o convite do Damage na entrada, entra, usa todos os Hell Print 15507,
+-- sai do time (so quando o Damage deixa: o time nunca fica vazio, 60 s sem time = a cave reseta) e fecha o client.
+-- Coletar (botao "Start collecting"): abre as contas marcadas em grupos; cada uma (papel "coleta") pega e entrega a
+-- 2955 e fecha. O grupo seguinte sai quando o anterior termina (ou 3 min por conta online).
+-- Arquivos (pasta ui/, clients do mesmo PC):
+--   wbot_hell.txt            Damage: "seq TAB dano TAB cena TAB x TAB y TAB luta" / "convite TAB conta" / "sair TAB a,b"
+--   wbot_hellapp_<conta>.txt App:    "seq TAB estado TAB personagem TAB tem item (1/0)"
+WBOT_HELL_CENA = 7               -- Tide Cave
+WBOT_HELL_QUEST = 2955           -- Seek for Ghost (a entrega da o Hell Print)
+WBOT_HELL_ITEM = 15507           -- Hell Print
+WBOT_HELL_PEDRA = 903            -- Teleport Stone (10 s, recarga 1 h, nao gasta)
+WBOT_HELL_PEDRA_RECARGA = 3600
+WBOT_HELL_APPS = 4               -- apps no time de uma vez
+WBOT_HELL_VELHO = 15             -- s sem mudar o arquivo do Damage = Damage parado
+WBOT_HELL_USO = 3                -- s entre um Hell Print e outro (so com o Damage sem luta)
+WBOT_HELL_FIM_CALMO = 8          -- s sem luta do Damage depois do ultimo item = app terminou
+WBOT_HELL_CONVITE = 4            -- s entre convites a mesma app
+WBOT_HELL_QUEST_MAX = 300        -- s tentando pegar/entregar a 2955
+WBOT_HELL_ABERTA_MAX = 1200      -- s de uma conta aberta sem terminar = desiste dela (Damage)
+WBOT_HELL_COL_CONTA = 180        -- s por conta online no Coletar
+WBOT_HELL_COL_LOGIN = 600        -- s esperando a conta aparecer online no Coletar
+WBOT_HELL_PAG = 10
+WBOT_HELL_ESTADOS_FIM = {fim = true, semitem = true, coletado = true}
+
+function WBOT_HellOficial() return WBOT_FORM_OBJ ~= nil end
+function WBOT_HellDadores() return (WBOT_HellOficial() and WBOT_HELL_DADORES_O or WBOT_HELL_DADORES_N) or {} end
+function WBOT_HellStele() return WBOT_HellOficial() and WBOT_HELL_STELE_O or WBOT_HELL_STELE_N end
+
+function WBOT_HellLog(s)
+	if WBOT_Log then pcall(WBOT_Log, "HELL " .. s) end
+end
+
+-- ----- arquivos -----
+function WBOT_HellLer(nome)
+	local r = {}
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return r end
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. nome, "r")
+	if not ok or f == nil then return r end
+	while true do
+		local l = f:read("*l")
+		if l == nil then break end
+		l = string.gsub(l, "[\r\n]", "")
+		if l ~= "" then table.insert(r, l) end
+	end
+	f:close()
+	return r
+end
+
+function WBOT_HellGravar(nome, linhas)
+	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return false end
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. nome, "w")
+	if not ok or f == nil then return false end
+	for _, l in ipairs(linhas) do f:write(l .. "\n") end
+	f:close()
+	return true
+end
+
+function WBOT_HellCampos(l)
+	local r = {}
+	for c in string.gfind((l or "") .. "\t", "([^\t]*)\t") do table.insert(r, c) end
+	return r
+end
+
+function WBOT_HellArqConta(conta)
+	return "wbot_hellapp_" .. string.gsub(string.lower(tostring(conta)), "[^%w_%-]", "_") .. ".txt"
+end
+
+-- arquivo que muda: guarda quando o 1o campo (seq) mudou por ultimo; devolve linhas e ha quantos s mudou
+WBOT_HELL_VISTO = {}
+function WBOT_HellLerVivo(agora, nome)
+	local l = WBOT_HellLer(nome)
+	if l[1] == nil then return nil, 99999 end
+	local seq = WBOT_HellCampos(l[1])[1]
+	local v = WBOT_HELL_VISTO[nome]
+	if v == nil then
+		v = {seq, agora - 60}         -- 1a leitura: nao sabe ha quanto tempo; trata como velho ate mudar
+		WBOT_HELL_VISTO[nome] = v
+	elseif v[1] ~= seq then
+		v[1], v[2] = seq, agora
+	end
+	return l, agora - v[2]
+end
+
+-- ----- configuracao (caixas da aba) -----
+function WBOT_HellCfg(k) return WBOT_GetCfg(k) == "1" end
+
+function WBOT_HellCaixa(self, chave)
+	WBOT_SetCfg(chave, (self:getChecked() == true) and "1" or "0")
+	WBOT_HellDesenhar()
+end
+
+function WBOT_HellPickN()
+	local n = tonumber(WBOT_GetCfg("WBotHlPick") or "") or 1
+	if n < 1 or n > 3 then n = 1 end
+	return n
+end
+
+function WBOT_HellPick(n)
+	WBOT_SetCfg("WBotHlPick", tostring(n))
+	WBOT_HellDesenhar()
+end
+
+function WBOT_HellGrupoN()
+	local n = tonumber(WBOT_GetCfg("WBotHlGrupo") or "") or 1
+	if n < 1 or n > 6 then n = 1 end
+	return n
+end
+
+function WBOT_HellGrupo(n)
+	WBOT_SetCfg("WBotHlGrupo", tostring(n))
+	if n == 6 then
+		uiClientMsg("WBOT: logging in ALL accounts at once is risky (login queue, connection drops, server kicks).", true)
+	end
+	WBOT_HellDesenhar()
+end
+
+-- contas da lista Accounts (as mesmas da tela de login): {nome, temSenha, online}
+function WBOT_HellContas()
+	local fora, senha, on = {}, {}, {}
+	for _, n in ipairs(WBOT_HellLer("wbot_contas_ocultas.txt")) do fora[string.lower(n)] = true end
+	for _, n in ipairs(WBOT_HellLer("wbot_contas_senha.txt")) do senha[string.lower(n)] = true end
+	for _, n in ipairs(WBOT_HellLer("wbot_contas_on.txt")) do on[string.lower(n)] = true end
+	local todas = WBOT_HellLer("wbot_contas.txt")
+	for _, n in ipairs(WBOT_HellLer("wbot_contas_extra.txt")) do table.insert(todas, n) end
+	local r, visto = {}, {}
+	for _, n in ipairs(todas) do
+		local k = string.lower(n)
+		if not fora[k] and not visto[k] then
+			visto[k] = true
+			table.insert(r, {n, senha[k] == true, on[k] == true})
+		end
+	end
+	table.sort(r, function(a, b) return string.lower(a[1]) < string.lower(b[1]) end)
+	return r
+end
+
+function WBOT_HellOn()
+	local on = {}
+	for _, n in ipairs(WBOT_HellLer("wbot_contas_on.txt")) do on[string.lower(n)] = true end
+	return on
+end
+
+-- contas marcadas, na ordem da lista
+function WBOT_HellMarcadas()
+	local m, r = {}, {}
+	for c in string.gfind((WBOT_GetCfg("WBotHlContas") or "") .. ",", "([^,]*),") do
+		if c ~= "" then m[string.lower(c)] = true end
+	end
+	for _, c in ipairs(WBOT_HellContas()) do
+		if m[string.lower(c[1])] then table.insert(r, c[1]) end
+	end
+	return r
+end
+
+function WBOT_HellMarcar(conta, sim)
+	local lst, achou = {}, false
+	for c in string.gfind((WBOT_GetCfg("WBotHlContas") or "") .. ",", "([^,]*),") do
+		if c ~= "" then
+			if string.lower(c) == string.lower(conta) then
+				achou = true
+				if sim then table.insert(lst, c) end
+			else
+				table.insert(lst, c)
+			end
+		end
+	end
+	if sim and not achou then table.insert(lst, conta) end
+	WBOT_SetCfg("WBotHlContas", table.concat(lst, ","))
+end
+
+function WBOT_HellConta(self, k)
+	local c = WBOT.hellLinhas and WBOT.hellLinhas[k]
+	if c then WBOT_HellMarcar(c, self:getChecked() == true) end
+	WBOT_HellDesenhar()
+end
+
+function WBOT_HellTodas(sim)
+	for _, c in ipairs(WBOT_HellContas()) do WBOT_HellMarcar(c[1], sim) end
+	WBOT_HellDesenhar()
+end
+
+function WBOT_HellPg(d)
+	WBOT.hellPag = math.max(1, (WBOT.hellPag or 1) + d)
+	WBOT_HellDesenhar()
+end
+
+-- estado de uma app (arquivo dela): estado, personagem, temItem, idade
+function WBOT_HellApp(agora, conta)
+	local l, idade = WBOT_HellLerVivo(agora, WBOT_HellArqConta(conta))
+	if l == nil then return nil end
+	local c = WBOT_HellCampos(l[1])
+	return {estado = c[2] or "", pers = c[3] or "", item = c[4] == "1", idade = idade}
+end
+
+-- ----- desenho da aba -----
+function WBOT_HellTexto(nome, txt)
+	local w = WBOT_Filho(nome)
+	if w then w:SetText(txt or "") end
+end
+
+function WBOT_HellDesenhar(forcar)
+	local f = WBOT_Filho("wbHell")
+	if f == nil then return end
+	local agora = WBOT_Agora()
+	local function chk(nome, v)
+		local c = WBOT_Filho(nome)
+		if c then c:SetChecked(v == true) end
+	end
+	chk("cbHlDano", WBOT_HellCfg("WBotHlDano"))
+	chk("cbHlStele", WBOT_HellCfg("WBotHlStele"))
+	chk("cbHlColeta", WBOT_HellCfg("WBotHlColeta"))
+	local pk = WBOT_HellPickN()
+	for i = 1, 3 do chk("cbHlPk" .. i, i == pk) end
+	local g = WBOT_HellGrupoN()
+	for i = 1, 6 do chk("cbHlG" .. i, i == g) end
+	for i = 1, 3 do
+		local r = WBOT_Filho("lbHlRisco" .. i)
+		if r then if g == 6 then r:Show() else r:Hide() end end
+	end
+	local contas = WBOT_HellContas()
+	local marc = {}
+	for _, c in ipairs(WBOT_HellMarcadas()) do marc[string.lower(c)] = true end
+	local pags = math.max(1, math.ceil(table.getn(contas) / WBOT_HELL_PAG))
+	WBOT.hellPag = math.min(math.max(1, WBOT.hellPag or 1), pags)
+	local ini = (WBOT.hellPag - 1) * WBOT_HELL_PAG
+	WBOT.hellLinhas = {}
+	for i = 1, WBOT_HELL_PAG do
+		local c = contas[ini + i]
+		local cbw, lbw, lbb = WBOT_Filho("cbHlA" .. i), WBOT_Filho("lbHlA" .. i), WBOT_Filho("lbHlA" .. i .. "b")
+		if c then
+			WBOT.hellLinhas[i] = c[1]
+			if cbw then cbw:Show(); cbw:SetChecked(marc[string.lower(c[1])] == true) end
+			if lbw then lbw:Show(); lbw:SetText(c[1] .. (c[2] and "" or "  (no password)")) end
+			local ap = WBOT_HellApp(agora, c[1])
+			local st = c[3] and "online" or "offline"
+			if ap and ap.estado ~= "" then st = st .. " - " .. ap.estado .. (ap.pers ~= "" and (" (" .. ap.pers .. ")") or "") end
+			if lbb then lbb:Show(); lbb:SetText(st) end
+		else
+			if cbw then cbw:Hide() end
+			if lbw then lbw:Hide() end
+			if lbb then lbb:Hide() end
+		end
+	end
+	WBOT_HellTexto("lbHlPag", WBOT.hellPag .. "/" .. pags)
+	local st = WBOT.hellSt or {}
+	for i = 1, 8 do WBOT_HellTexto("lbHlSt" .. i, st[i] or (i == 1 and "Idle" or "")) end
+	local co = WBOT.hellColSt or {}
+	for i = 1, 5 do WBOT_HellTexto("lbHlCo" .. i, co[i] or (i == 1 and (WBOT.hellCol and "Collecting" or "Idle") or "")) end
+	WBOT_HellTexto("btHlColeta", WBOT.hellCol and "Stop collecting" or "Start collecting")
+end
+
+function WBOT_HellStatus(linhas)
+	WBOT.hellSt = linhas
+	if linhas[1] then WBOT_Estado(linhas[1]) end
+end
+
+-- ----- papel deste client (pelo WBOT.bat) -----
+function WBOT_HellFicha()
+	return WCONTA and WCONTA.ficha
+end
+
+function WBOT_HellPapelLer(agora)
+	if agora < (WBOT.hellPapelProx or 0) then return WBOT.hellPapel end
+	WBOT.hellPapelProx = agora + 3
+	local fi = WBOT_HellFicha()
+	if fi == nil then WBOT.hellPapel = nil; return nil end
+	local l = WBOT_HellLer("wbot_papel_" .. fi .. ".txt")
+	local c = WBOT_HellCampos(l[1])
+	if (c[1] == "hell" or c[1] == "coleta") and c[2] and c[2] ~= "" then
+		if WBOT.hellPapel == nil or WBOT.hellPapel.papel ~= c[1] then WBOT_HellLog("role " .. c[1] .. " for account " .. c[2]) end
+		WBOT.hellPapel = {papel = c[1], conta = c[2]}
+	else
+		WBOT.hellPapel = nil
+	end
+	return WBOT.hellPapel
+end
+
+-- no OnUpdate: app aberta pelo Damage liga o bot sozinha (e o Coletar anda mesmo com o bot parado)
+function WBOT_HellOnUpdate(agora)
+	local P = WBOT_HellPapelLer(agora)
+	if P and not WBOT.ligado and not WBOT.hellFechou and agora >= (WBOT.hellLigarProx or 0) then
+		WBOT.hellLigarProx = agora + 10
+		WBOT_HellLog("app (" .. P.papel .. "): starting the bot")
+		pcall(WBOT_LigarDesligar)
+	end
+	if WBOT.hellCol then
+		local ok, e = pcall(WBOT_HellColetaTick, agora)
+		if not ok then WBOT_HellLog("collect error: " .. tostring(e)) end
+	end
+	if agora >= (WBOT.hellDesProx or 0) then
+		WBOT.hellDesProx = agora + 2
+		local p = WBOT_Filho("wbHell")
+		if p and p:getVisible() then pcall(WBOT_HellDesenhar) end
+	end
+end
+
+-- o modulo cuida deste tick?
+function WBOT_HellAtivo()
+	if WBOT.modoQuest or WBOT.caveRun then return false end
+	if WBOT.hellPapel then return true end
+	return WBOT_HellCfg("WBotHlDano")
+end
+
+-- tick: true = cuidando (o tick para); false = caca ali (WBOT.ini ja posto)
+function WBOT_HellTick(agora)
+	WBOT.hell = WBOT.hell or {}
+	if WBOT.hellPapel then return WBOT_HellAppTick(agora, WBOT.hell, WBOT.hellPapel) end
+	return WBOT_HellDanoTick(agora, WBOT.hell)
+end
+
+-- ----- pecas comuns -----
+function WBOT_HellTimeAgora()
+	local T = WBOT_ResetTime()
+	T.n = table.getn(T.nomes) + (T.tem and 1 or 0)
+	return T
+end
+
+function WBOT_HellParar(agora, F)
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return false end
+	local p = F.paradoEm
+	if p == nil or p[1] ~= c or math.abs(p[2] - x) > 0.3 or math.abs(p[3] - y) > 0.3 then
+		F.paradoEm, F.paradoDesde = {c, x, y}, agora
+		WBOT_IrFim()
+		pcall(WBOT_Andar, "hell:parar", c, x, y)
+		return false
+	end
+	return agora - F.paradoDesde >= 1
+end
+
+-- usa a Teleport Stone (10 s parado, sem montaria, sem luta). true = ainda usando
+function WBOT_HellPedra(agora, F, oid)
+	local P = F.pedra
+	if P == nil then
+		P = {t = agora, vezes = 0}
+		F.pedra = P
+		WBOT_HellLog("Teleport Stone: going to use it")
+	end
+	local c, x, y = WBOT_Posicao()
+	if P.usou then
+		if c ~= P.pos[1] or math.abs(x - P.pos[2]) + math.abs(y - P.pos[3]) > 50 then
+			WBOT_HellLog(string.format("Teleport Stone: teleported to %d %d,%d", c, x, y))
+			F.pedra = nil
+			return false
+		end
+		if math.abs(x - P.pos[2]) + math.abs(y - P.pos[3]) > 0.6 and agora - P.usou < 10 then
+			WBOT_HellLog("Teleport Stone: moved while using it, trying again")
+			P.usou = nil
+		elseif agora - P.usou > 15 then
+			WBOT_HellLog("Teleport Stone: did not teleport (cooldown or return spot elsewhere)")
+			F.pedra = nil
+			F.pedraRuimAte = agora + WBOT_HELL_PEDRA_RECARGA
+			return false
+		end
+		WBOT_HellStatus({"Using Teleport Stone...", "(10 s, do not move)"})
+		return true
+	end
+	if agora < (WBOT.hpCaiuAte or 0) or uiUserIsDead() == true then
+		F.pedra = nil
+		return false
+	end
+	if WBOT_Montado() then
+		if not WBOT_Desmontar(agora) and agora - P.t > 12 then
+			WBOT_HellLog("Teleport Stone: could not dismount (set the Mount key)")
+			F.pedra, F.pedraRuimAte = nil, agora + 600
+			return false
+		end
+		WBOT_HellStatus({"Teleport Stone: dismounting"})
+		return true
+	end
+	if not WBOT_HellParar(agora, F) then
+		WBOT_HellStatus({"Teleport Stone: stopping"})
+		return true
+	end
+	P.vezes = P.vezes + 1
+	if P.vezes > 2 then
+		F.pedra, F.pedraRuimAte = nil, agora + 600
+		return false
+	end
+	P.usou, P.pos = agora, {c, x, y}
+	WBOT_SetCfg("WBotHlPedraT", tostring(os.time()))
+	pcall(function() Local_Item_UseItemDispatcher:Use(oid) end)
+	WBOT_HellLog("Teleport Stone: used (try " .. P.vezes .. ")")
+	return true
+end
+
+-- vai ate o NPC e abre o dialogo (o evento do dialogo e tratado no WBOT_HellEvento); true = cuidando
+function WBOT_HellIrNpc(agora, F, loc, rotulo)
+	local d = 99999
+	local c = WBOT_Posicao()
+	if c == loc[1] then d = WBOT_QDist(loc) end
+	if d > WBOT_Q_PERTO_NPC then
+		F.npcE = nil
+		local id = uiUserGetTargetInfo()
+		if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+		WBOT_QIr(agora, loc)
+		return d
+	end
+	WBOT_IrFim()
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	if not (dlg and dlg:getVisible()) then
+		F.npcE = F.npcE or {n = 0, prox = 0}
+		WBOT_NpcAbrirDialogo(agora, F.npcE, rotulo, loc[1], loc[2], loc[3], loc[4], loc[5])
+	end
+	return d
+end
+
+function WBOT_HellCliqueLink(link)
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local ed = dlg and SAPI.GetChild(dlg, "edtdialogerTest")
+	if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
+		pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, link)
+		return true
+	end
+	return false
+end
+
+-- ----- eventos (chamado no comeco do WBOT_QEvento) -----
+function WBOT_HellEvento(event, arg)
+	local F = WBOT.hell
+	if F == nil or F.dlg == nil or arg == nil or not WBOT.ligado then return false end
+	local agora = WBOT_Agora()
+	if event == "event_interactive_with_npc" then
+		local texto = arg[2]
+		if type(texto) ~= "string" then return false end
+		texto = string.gsub(texto, "&amp;", "&")
+		if F.dlg == "sethome" then
+			local _, _, l = string.find(texto, 'hlink="String:(sethome:[^"]*)"')
+			if l then
+				WBOT_HellCliqueLink(l)
+				F.homeClicou = agora
+				WBOT_HellLog("Teleport Stele: clicked " .. l)
+			else
+				F.homeSemLink = (F.homeSemLink or 0) + 1
+				WBOT_HellLog("Teleport Stele: dialog without the sethome link")
+			end
+			return true
+		elseif F.dlg == "quest" then
+			local q = WBOT_HELL_QUEST
+			local _, _, lf = string.find(texto, 'hlink="String:(task:TryFinish%?id=' .. q .. '[^%d][^"]*)"')
+			if lf == nil then _, _, lf = string.find(texto, 'hlink="String:(task:TryFinish%?id=' .. q .. ')"') end
+			local _, _, la = string.find(texto, 'hlink="String:(task:TryAccept%?id=' .. q .. '[^%d][^"]*)"')
+			if la == nil then _, _, la = string.find(texto, 'hlink="String:(task:TryAccept%?id=' .. q .. ')"') end
+			if lf then
+				WBOT_Fila(function() uiPost(lf) end, WBOT_ESPERA_DIALOGO)
+				F.qPasso = "entregando"
+				WBOT_HellLog("quest " .. q .. ": deliver link")
+			elseif la then
+				WBOT_HellCliqueLink(la)   -- o tratador do clique no link (uiPost de TryAccept derrubava o oficial)
+				F.qPasso = "aceitando"
+				WBOT_HellLog("quest " .. q .. ": accept link")
+			else
+				F.qSemLink = (F.qSemLink or 0) + 1
+				WBOT_HellLog("quest " .. q .. ": dialog without the quest (" .. F.qSemLink .. ")")
+			end
+			F.npcE = nil
+			return true
+		end
+	elseif event == "event_show_task_dialog" and tonumber(arg[2]) == WBOT_HELL_QUEST and F.dlg == "quest" then
+		if arg[1] == EV_TASK_DLG_TRYACCEPT then
+			F.aceitarT = agora + 0.3
+		elseif arg[1] == EV_TASK_DLG_TRYFINISH then
+			F.concluirT = agora + 0.2
+		end
+		return true
+	end
+	return false
+end
+
+-- pega e entrega a 2955 no Gentleman de menor custo (andar / estacoes / item de Stone City). "ok" = tem o Hell Print,
+-- "nao" = nao deu (ja feita hoje?), nil = cuidando
+function WBOT_HellQuest(agora, F)
+	if WBOT_AcharItem(WBOT_HELL_ITEM) and not F.qComecou then return "ok" end
+	F.qComecou = F.qComecou or agora
+	if agora - F.qComecou > WBOT_HELL_QUEST_MAX or (F.qSemLink or 0) >= 4 then
+		F.dlg = nil
+		return WBOT_AcharItem(WBOT_HELL_ITEM) and "ok" or "nao"
+	end
+	if F.aceitarT and agora >= F.aceitarT then
+		F.aceitarT = nil
+		local f = uiGetglobal("layWorld.frmTaskEx")
+		local bt = f and f:getVisible() and SAPI.GetChild(f, "btAction")
+		if bt then
+			local x, y, w, h = uiGetWidgetRect(bt)
+			if x and w then WBOT_ClicarUI(x + w / 2, y + h / 2) end
+		end
+		F.depoisAceitar = agora + 1.5
+		return nil
+	end
+	if F.concluirT and agora >= F.concluirT then
+		F.concluirT = nil
+		local q = WBOT_HELL_QUEST
+		WBOT_Fila(function() uiTaskFinishTask(q) end, WBOT_ESPERA_ENTREGA)
+		F.concluiu = agora
+		return nil
+	end
+	if F.concluiu and agora - F.concluiu < 4 then return nil end
+	if F.concluiu and WBOT_AcharItem(WBOT_HELL_ITEM) then
+		WBOT_QEsconde("layWorld.frmTaskEx")
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		F.dlg, F.qComecou, F.concluiu = nil, nil, nil
+		WBOT_HellLog("quest " .. WBOT_HELL_QUEST .. " done: got the Hell Print")
+		return "ok"
+	end
+	if F.depoisAceitar and agora < F.depoisAceitar then return nil end
+	if F.depoisAceitar and WBOT_QEstaAceita(WBOT_HELL_QUEST) then
+		F.depoisAceitar = nil              -- aceita: fala de novo para entregar
+		WBOT_QEsconde("layWorld.frmTaskEx")
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		F.npcE = nil
+	end
+	-- Gentleman de menor custo
+	if F.dador == nil or agora >= (F.dadorProx or 0) then
+		F.dadorProx = agora + 30
+		local c, x, y = WBOT_Posicao()
+		local melhor, mc = nil, nil
+		for _, d in ipairs(WBOT_HellDadores()) do
+			local okc, custo = pcall(WBOT_PotCusto, c, x, y, d[3], d[4], d[5], agora)
+			if not okc then custo = (c == d[3]) and math.sqrt((x - d[4]) * (x - d[4]) + (y - d[5]) * (y - d[5])) or 99999 end
+			if custo < 99999 and (mc == nil or custo < mc) then melhor, mc = d, custo end
+		end
+		if melhor and (F.dador == nil or melhor[4] ~= F.dador[2] or melhor[5] ~= F.dador[3]) then
+			F.dador = {melhor[3], melhor[4], melhor[5], melhor[2], melhor[1]}
+			WBOT_HellLog(string.format("quest giver: %s at %d %d,%d (cost %d)", melhor[2], melhor[3], melhor[4], melhor[5], math.floor(mc)))
+		end
+	end
+	if F.dador == nil then
+		WBOT_HellStatus({"No known way to a Gentleman (quest " .. WBOT_HELL_QUEST .. ")"})
+		return nil
+	end
+	F.dlg = "quest"
+	local d = WBOT_HellIrNpc(agora, F, F.dador, "hell quest")
+	WBOT_HellStatus({string.format("Hell Print quest: %s (%s)", F.dador[4], d >= 99999 and "other map" or tostring(math.floor(d)))})
+	return nil
+end
+
+-- ===== Damage =====
+function WBOT_HellDanoTick(agora, F)
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	local ent = WBOT_CAVES and WBOT_CAVES[WBOT_HELL_CENA] and WBOT_CAVES[WBOT_HELL_CENA][1]
+	if c == WBOT_HELL_CENA then
+		if not F.dentro then
+			F.dentro, F.ini = true, {c, x, y}
+			F.run = nil
+			WBOT_IrFim()
+			WBOT_HellLog(string.format("Damage inside the Tide Cave at %d,%d", x, y))
+		end
+		return WBOT_HellDanoDentro(agora, F)
+	end
+	if F.dentro then
+		F.dentro = false
+		WBOT_HellLog("Damage left the cave")
+	end
+	if ent == nil then
+		WBOT_Desligar("Hell Print: Tide Cave entrance unknown")
+		return true
+	end
+	if agora < (WBOT.hpCaiuAte or 0) then   -- apanhando no caminho: luta ali
+		F.pedra = nil
+		WBOT_IrFim()
+		WBOT.ini = {c, x, y}
+		return false
+	end
+	local loc = {ent[4], ent[5], ent[6], ent[3], ent[2]}
+	local st = WBOT_HellStele()
+	-- 1) Teleport Stone (marcada, na bolsa, fora da recarga, Return Spot marcado aqui) quando estou longe de Green Scarp
+	if WBOT_HellCfg("WBotHlStele") and st then
+		local longe = (c ~= st[3]) or math.sqrt((x - st[4]) * (x - st[4]) + (y - st[5]) * (y - st[5])) > 300
+		local _, oid = WBOT_AcharItem(WBOT_HELL_PEDRA)
+		local recarga = os.time() - (tonumber(WBOT_GetCfg("WBotHlPedraT") or "") or 0) < WBOT_HELL_PEDRA_RECARGA
+		if F.pedra or (longe and oid and not recarga and WBOT_GetCfg("WBotHlHome") == "1" and agora >= (F.pedraRuimAte or 0)) then
+			if oid and WBOT_HellPedra(agora, F, oid) then return true end
+		end
+		-- 2) Return Spot ainda nao marcado neste personagem: vai ao Teleport Stele e clica "Set Return Spot"
+		if WBOT_GetCfg("WBotHlHome") ~= "1" and agora >= (F.homeRuimAte or 0) then
+			if F.homeClicou and agora - F.homeClicou > 1.5 then
+				WBOT_SetCfg("WBotHlHome", "1")
+				WBOT_QEsconde("layWorld.frmDialogerEx")
+				F.dlg, F.homeClicou = nil, nil
+				uiClientMsg("WBOT: return spot set at the Teleport Stele of Green Scarp", true)
+			else
+				F.dlg = "sethome"
+				F.homeDesde = F.homeDesde or agora
+				if agora - F.homeDesde > 180 or (F.homeSemLink or 0) >= 4 then
+					WBOT_HellLog("Teleport Stele: could not set the return spot")
+					F.homeRuimAte, F.dlg, F.homeDesde = agora + 1800, nil, nil
+				else
+					local d = WBOT_HellIrNpc(agora, F, {st[3], st[4], st[5], st[2], st[1]}, "hell stele")
+					WBOT_HellStatus({string.format("Going to the Teleport Stele (%s)", d >= 99999 and "other map" or tostring(math.floor(d))),
+						"to set the return spot"})
+					return true
+				end
+			end
+		end
+	end
+	-- 3) entrada da Tide Cave (loop ate entrar)
+	F.dlg = nil
+	local d = 99999
+	if c == loc[1] then d = WBOT_QDist(loc) end
+	if d > WBOT_Q_PERTO_NPC then
+		WBOT_QIr(agora, loc)
+		WBOT_HellStatus({string.format("Going to the Tide Cave (%s)", d >= 99999 and "other map" or tostring(math.floor(d)))})
+	else
+		WBOT_IrFim()
+		F.run = F.run or {nome = "Tide Cave"}
+		WBOT_CaveRunEntrar(agora, F.run, WBOT_HELL_CENA, loc)
+		WBOT.hellSt = {"Entering the Tide Cave", "(keeps trying until it gets in)"}
+	end
+	return true
+end
+
+-- dentro da cave: chama as apps, convida, mata o que nasce, libera quem terminou
+function WBOT_HellDanoDentro(agora, F)
+	local c, x, y = WBOT_Posicao()
+	WBOT.ini = F.ini
+	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0
+	if vivo or agora < (WBOT.hpCaiuAte or 0) then F.lutaT = agora end
+	local luta = agora - (F.lutaT or -99) < 3
+	if agora < (F.proxApps or 0) then return false end
+	F.proxApps = agora + 1
+	local T = WBOT_HellTimeAgora()
+	if T.lider ~= nil then
+		WBOT_HellStatus({"Hell Print: I am not the team leader", "(leader: " .. T.lider .. ")"})
+		return false
+	end
+	F.abertas = F.abertas or {}
+	F.feitas = F.feitas or {}
+	F.conv = F.conv or {}
+	local marc = WBOT_HellMarcadas()
+	local on = WBOT_HellOn()
+	F.fimVisto = F.fimVisto or {}
+	local apps = {}
+	local ativas, pend = 0, 0
+	local antes = 0                    -- apps que ainda nao terminaram (fora as "done")
+	for _, conta in ipairs(marc) do
+		local k = string.lower(conta)
+		local ap = WBOT_HellApp(agora, conta)
+		apps[k] = ap
+		-- terminou = disse que acabou e o client ja fechou (ou 15 s depois de dizer): so entao abre a proxima
+		if ap and WBOT_HELL_ESTADOS_FIM[ap.estado] then
+			F.fimVisto[k] = F.fimVisto[k] or agora
+			if not on[k] or agora - F.fimVisto[k] > 15 then F.feitas[k] = F.feitas[k] or agora end
+		end
+		if F.abertas[k] and not F.feitas[k] and agora - F.abertas[k] > WBOT_HELL_ABERTA_MAX
+				and (ap == nil or ap.idade > 300) then
+			F.feitas[k] = agora
+			WBOT_HellLog("account " .. conta .. ": no news for too long, skipping it")
+		end
+		if F.feitas[k] then
+		elseif F.abertas[k] then
+			ativas = ativas + 1
+			if not (ap and ap.estado == "done") then antes = antes + 1 end
+		else
+			pend = pend + 1
+		end
+	end
+	-- abre as proximas (ate WBOT_HELL_APPS ao mesmo tempo)
+	if ativas < WBOT_HELL_APPS and pend > 0 and agora >= (F.proxAbrir or 0) then
+		local lst = {}
+		for _, conta in ipairs(marc) do
+			local k = string.lower(conta)
+			if not F.abertas[k] and not F.feitas[k] and ativas + table.getn(lst) < WBOT_HELL_APPS then
+				table.insert(lst, conta)
+				F.abertas[k] = agora
+			end
+		end
+		if table.getn(lst) > 0 then
+			F.proxAbrir = agora + 5
+			F.abrirSeq = (F.abrirSeq or math.floor(agora)) + 1
+			local linha = F.abrirSeq .. ""
+			if WLOGIN_MUNDO_ATUAL then linha = linha .. "\t@" .. WLOGIN_MUNDO_ATUAL end
+			linha = linha .. "\t#hell\t" .. table.concat(lst, "\t")
+			WBOT_HellGravar("wbot_abrir.txt", {linha})
+			WBOT_HellLog("opening apps: " .. table.concat(lst, ", "))
+			ativas = ativas + table.getn(lst)
+			antes = antes + table.getn(lst)
+		end
+	end
+	-- convida a primeira app pronta que nao esta no time
+	local convite = ""
+	if T.n < 5 then
+		for _, conta in ipairs(marc) do
+			local k = string.lower(conta)
+			local ap = apps[k]
+			if F.abertas[k] and not F.feitas[k] and ap and ap.estado == "pronto" and ap.pers ~= ""
+					and ap.idade < WBOT_HELL_VELHO and not WBOT_ResetTem(T, ap.pers) then
+				convite = conta
+				if agora >= (F.conv[k] or 0) then
+					F.conv[k] = agora + WBOT_HELL_CONVITE
+					WBOT_HellLog("inviting " .. ap.pers .. " (" .. conta .. ")")
+					pcall(uiTeamInviteByName, ap.pers)
+				end
+				break
+			end
+		end
+	end
+	-- time cresceu = Pick Mode escolhido
+	if T.n > (F.timeN or 1) and T.n >= 2 then
+		pcall(uiSendTestEvent, "WBOTF" .. WBOT_HellPickN())
+		WBOT_HellLog("team now " .. T.n .. ": pick mode " .. WBOT_HellPickN())
+	end
+	F.timeN = T.n
+	-- quem pode sair do time: o time nunca fica so comigo enquanto ainda ha app por vir (60 s sem time = reset)
+	local sair = {}
+	if not luta then
+		for _, conta in ipairs(marc) do
+			local k = string.lower(conta)
+			local ap = apps[k]
+			if F.abertas[k] and ap and (ap.estado == "done" or ap.estado == "fim") then
+				local podeSair = (T.n - table.getn(sair)) >= 3 or (pend == 0 and antes == 0)
+				if podeSair then table.insert(sair, conta) end
+			end
+		end
+	end
+	F.seq = (F.seq or math.floor(agora * 10)) + 1
+	WBOT_HellGravar("wbot_hell.txt", {
+		table.concat({F.seq, WBOT_CfgNome() or "", c or 0, math.floor(x or 0), math.floor(y or 0), luta and 1 or 0}, "\t"),
+		"convite\t" .. convite,
+		"sair\t" .. table.concat(sair, ","),
+	})
+	local feitas = 0
+	for _ in pairs(F.feitas) do feitas = feitas + 1 end
+	WBOT_HellStatus({string.format("Hell Print: team %d, apps %d", T.n, ativas),
+		string.format("done %d of %d accounts", feitas, table.getn(marc)),
+		convite ~= "" and ("inviting " .. convite) or (luta and "fighting" or "waiting apps"),
+		table.getn(sair) > 0 and ("may leave: " .. table.concat(sair, ", ")) or ""})
+	if table.getn(marc) > 0 and feitas >= table.getn(marc) and T.n <= 1 then
+		WBOT_Desligar("Hell Print: all accounts done")
+		return true
+	end
+	return false                       -- caca ali (mata os Hell Fiend que nascem)
+end
+
+-- ===== App =====
+function WBOT_HellAppGravar(agora, F, P, estado)
+	if estado ~= F.estado then
+		WBOT_HellLog("app " .. P.conta .. ": " .. estado)
+		F.estado = estado
+	end
+	if agora < (F.proxGrav or 0) and not F.gravarJa then return end
+	F.proxGrav, F.gravarJa = agora + 1, nil
+	F.aseq = (F.aseq or math.floor(agora * 10)) + 1
+	WBOT_HellGravar(WBOT_HellArqConta(P.conta), {table.concat({F.aseq, estado, WBOT_CfgNome() or "",
+		WBOT_AcharItem(WBOT_HELL_ITEM) and "1" or "0"}, "\t")})
+end
+
+function WBOT_HellAppFechar(agora, F, P, estado)
+	F.gravarJa = true
+	WBOT_HellAppGravar(agora, F, P, estado)
+	if not F.fecharT then F.fecharT = agora + 2 end
+	if agora >= F.fecharT and not WBOT.hellFechou then
+		WBOT.hellFechou = true
+		WBOT_HellLog("app " .. P.conta .. ": closing the client")
+		if WCONTA_Pedir then pcall(WCONTA_Pedir, "fechar", "hell print " .. estado) end
+		WBOT_Desligar("Hell Print: " .. estado .. " (closing)")
+	end
+	WBOT_HellStatus({"Hell Print app: " .. estado, "closing the client"})
+	return true
+end
+
+function WBOT_HellAppTick(agora, F, P)
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	if F.fechando then return WBOT_HellAppFechar(agora, F, P, F.fechando) end
+	-- quest (pega e entrega a 2955) se ainda nao tem o item
+	if not F.temItem then
+		local r = WBOT_HellQuest(agora, F)
+		if r == "ok" then
+			F.temItem = true
+			if P.papel == "coleta" then F.fechando = "coletado"; return WBOT_HellAppFechar(agora, F, P, "coletado") end
+		elseif r == "nao" then
+			F.fechando = "semitem"
+			return WBOT_HellAppFechar(agora, F, P, "semitem")
+		else
+			WBOT_HellAppGravar(agora, F, P, "quest")
+			if agora < (WBOT.hpCaiuAte or 0) then WBOT.ini = {c, x, y}; return false end
+			return true
+		end
+	end
+	-- Damage
+	local l, idade = WBOT_HellLerVivo(agora, "wbot_hell.txt")
+	local h = WBOT_HellCampos(l and l[1])
+	local dano = h[2]
+	local convite, sair = "", {}
+	for _, linha in ipairs(l or {}) do
+		local cc = WBOT_HellCampos(linha)
+		if cc[1] == "convite" then convite = cc[2] or "" end
+		if cc[1] == "sair" then for s in string.gfind((cc[2] or "") .. ",", "([^,]*),") do if s ~= "" then sair[string.lower(s)] = true end end end
+	end
+	local T = WBOT_HellTimeAgora()
+	-- no time de outro capitao = sai
+	if T.tem and dano and T.lider ~= nil and T.lider ~= dano and agora >= (F.proxSairErr or 0) then
+		F.proxSairErr = agora + 3
+		WBOT_HellLog("app " .. P.conta .. ": team of " .. T.lider .. " (not the Damage): leaving")
+		pcall(uiSendTestEvent, "WBOTL")
+		return true
+	end
+	local noTime = T.tem and dano ~= nil and T.lider == dano
+	if agora < (WBOT.hpCaiuAte or 0) then WBOT.ini = {c, x, y}; return false end   -- apanhando: luta ali
+	if not noTime then
+		if F.usouAlgum then            -- ja estava no time e saiu: terminou
+			F.fechando = "fim"
+			return WBOT_HellAppFechar(agora, F, P, "fim")
+		end
+		-- espera o convite do Damage na entrada da Tide Cave
+		local ent = WBOT_CAVES and WBOT_CAVES[WBOT_HELL_CENA] and WBOT_CAVES[WBOT_HELL_CENA][1]
+		if ent and c ~= WBOT_HELL_CENA then
+			local loc = {ent[4], ent[5], ent[6], ent[3], ent[2]}
+			local d = (c == loc[1]) and WBOT_QDist(loc) or 99999
+			if d > 15 then
+				WBOT_QIr(agora, loc)
+				WBOT_HellAppGravar(agora, F, P, "indo")
+				WBOT_HellStatus({string.format("Going to the Tide Cave (%s)", d >= 99999 and "other map" or tostring(math.floor(d)))})
+				return true
+			end
+			WBOT_IrFim()
+		end
+		WBOT_HellAppGravar(agora, F, P, "pronto")
+		if idade < WBOT_HELL_VELHO and string.lower(convite) == string.lower(P.conta) and agora >= (F.proxArma or 0) then
+			F.proxArma = agora + 2
+			pcall(uiSendTestEvent, "WBOTYA")      -- aceita o proximo convite (o do Damage), uma vez
+		end
+		WBOT_HellStatus({"Hell Print app: waiting the invite", dano and ("from " .. dano) or "(Damage not seen yet)"})
+		return true
+	end
+	-- no time do Damage: entra na cave
+	if c ~= WBOT_HELL_CENA then
+		local ent = WBOT_CAVES and WBOT_CAVES[WBOT_HELL_CENA] and WBOT_CAVES[WBOT_HELL_CENA][1]
+		if ent == nil then return true end
+		local loc = {ent[4], ent[5], ent[6], ent[3], ent[2]}
+		local d = (c == loc[1]) and WBOT_QDist(loc) or 99999
+		WBOT_HellAppGravar(agora, F, P, "cave")
+		if d > WBOT_Q_PERTO_NPC then
+			WBOT_QIr(agora, loc)
+		else
+			WBOT_IrFim()
+			F.run = F.run or {nome = "Tide Cave"}
+			WBOT_CaveRunEntrar(agora, F.run, WBOT_HELL_CENA, loc)
+		end
+		return true
+	end
+	F.run = nil
+	-- dentro: vai ate o Damage
+	local dx, dy = tonumber(h[4]), tonumber(h[5])
+	local dd = (dx and tonumber(h[3]) == c) and math.sqrt((x - dx) * (x - dx) + (y - dy) * (y - dy)) or 0
+	if dd > 5 then
+		if agora >= (F.proxAndar or 0) then
+			F.proxAndar = agora + 2
+			pcall(WBOT_Andar, "hell:dano", c, dx, dy)
+		end
+		WBOT_HellAppGravar(agora, F, P, "cave")
+		WBOT_HellStatus({string.format("Going to the Damage (%d)", math.floor(dd))})
+		return true
+	end
+	local lutaDano = h[6] == "1" and idade < WBOT_HELL_VELHO
+	if lutaDano then F.lutaT = agora end
+	local calmo = agora - (F.lutaT or -99)
+	local _, oid = WBOT_AcharItem(WBOT_HELL_ITEM)
+	if oid then
+		WBOT_HellAppGravar(agora, F, P, "usando")
+		if calmo >= 2 and agora >= (F.proxUso or 0) and not WBOT_Montado() then
+			F.proxUso, F.usouAlgum, F.ultUso = agora + WBOT_HELL_USO, true, agora
+			pcall(function() Local_Item_UseItemDispatcher:Use(oid) end)
+			WBOT_HellLog("app " .. P.conta .. ": used a Hell Print")
+		elseif WBOT_Montado() then
+			pcall(WBOT_Desmontar, agora)
+		end
+		WBOT_HellStatus({"Hell Print app: using the Hell Prints", lutaDano and "(Damage fighting)" or ""})
+		return true
+	end
+	-- sem item: terminou quando o Damage ficou sem luta por um tempo
+	F.usouAlgum = true
+	if agora - (F.ultUso or 0) < WBOT_HELL_FIM_CALMO or calmo < WBOT_HELL_FIM_CALMO then
+		WBOT_HellAppGravar(agora, F, P, "usando")
+		WBOT_HellStatus({"Hell Print app: waiting the Damage to finish"})
+		return true
+	end
+	WBOT_HellAppGravar(agora, F, P, "done")
+	if sair[string.lower(P.conta)] then
+		if agora >= (F.proxSair or 0) then
+			F.proxSair = agora + 3
+			WBOT_HellLog("app " .. P.conta .. ": leaving the team")
+			pcall(uiSendTestEvent, "WBOTL")
+		end
+		WBOT_HellStatus({"Hell Print app: leaving the team"})
+	else
+		WBOT_HellStatus({"Hell Print app: done", "(waiting the next app to join first)"})
+	end
+	return true
+end
+
+-- ===== Coletar Hell Print (este client so organiza; pode estar com o bot parado) =====
+function WBOT_HellColetaClique()
+	if WBOT.hellCol then
+		WBOT.hellCol = nil
+		WBOT.hellColSt = {"Stopped"}
+		WBOT_HellLog("collect: stopped")
+	else
+		local marc = WBOT_HellMarcadas()
+		if table.getn(marc) == 0 then
+			uiClientMsg("WBOT: check the accounts in the Apps Login list first.", true)
+			return
+		end
+		if not WBOT_HellCfg("WBotHlColeta") then
+			uiClientMsg("WBOT: check 'Take + deliver quest' first.", true)
+			return
+		end
+		WBOT.hellCol = {fila = marc, i = 1, grupo = {}, t = WBOT_Agora(), feitas = 0}
+		WBOT_HellLog("collect: " .. table.getn(marc) .. " accounts, group " .. WBOT_HellGrupoN())
+		if WBOT_HellGrupoN() == 6 then uiClientMsg("WBOT: ALL accounts at once: risky (queue, drops, kicks).", true) end
+	end
+	WBOT_HellDesenhar()
+end
+
+function WBOT_HellColetaTick(agora)
+	local C = WBOT.hellCol
+	if agora < (C.prox or 0) then return end
+	C.prox = agora + 2
+	local on = WBOT_HellOn()
+	local abertas = 0
+	for k, g in pairs(C.grupo) do
+		local ap = WBOT_HellApp(agora, g.conta)
+		if on[k] then g.visto = g.visto or agora end
+		-- terminou = disse que acabou e ja saiu do jogo (ou 15 s depois de dizer), ou saiu do jogo depois de entrar
+		if ap and WBOT_HELL_ESTADOS_FIM[ap.estado] and g.visto then g.acabou = g.acabou or agora end
+		local fim = (g.acabou and (not on[k] or agora - g.acabou > 15))
+			or (g.visto and not on[k] and agora - g.visto > 20)
+			or (g.visto and agora - g.visto > WBOT_HELL_COL_CONTA)
+			or (not g.visto and agora - g.t > WBOT_HELL_COL_LOGIN)
+		if fim then
+			WBOT_HellLog("collect: " .. g.conta .. " finished (" .. tostring(ap and ap.estado) .. ")")
+			C.grupo[k] = nil
+			C.feitas = C.feitas + 1
+		else
+			abertas = abertas + 1
+		end
+	end
+	local n = table.getn(C.fila)
+	if abertas == 0 and C.i <= n then
+		local g = WBOT_HellGrupoN()
+		if g == 6 then g = n end
+		local lst = {}
+		while C.i <= n and table.getn(lst) < g do
+			local conta = C.fila[C.i]
+			C.i = C.i + 1
+			table.insert(lst, conta)
+			C.grupo[string.lower(conta)] = {conta = conta, t = agora}
+		end
+		C.seq = (C.seq or math.floor(agora)) + 1
+		local linha = C.seq .. ""
+		if WLOGIN_MUNDO_ATUAL then linha = linha .. "\t@" .. WLOGIN_MUNDO_ATUAL end
+		WBOT_HellGravar("wbot_abrir.txt", {linha .. "\t#coleta\t" .. table.concat(lst, "\t")})
+		WBOT_HellLog("collect: opening " .. table.concat(lst, ", "))
+		abertas = table.getn(lst)
+	end
+	if abertas == 0 and C.i > n then
+		WBOT.hellCol = nil
+		WBOT.hellColSt = {"Collect done: " .. C.feitas .. " accounts"}
+		uiClientMsg("WBOT: Hell Print collect done (" .. C.feitas .. " accounts).", true)
+		WBOT_HellLog("collect: done")
+		return
+	end
+	local nomes = {}
+	for _, g in pairs(C.grupo) do table.insert(nomes, g.conta) end
+	WBOT.hellColSt = {string.format("Collecting: %d of %d done", C.feitas, n), "now: " .. table.concat(nomes, ", ")}
+end
+end -- ===== fim 37_hell.lua =====
 do -- ===== modulo 40_time.lua =====
 -- WBOT modulo 40_time: Time: arquivos wbot_luta/sync/qdes, lider e membro, quest em time, time na cave, Gather, Defend.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -13598,6 +16299,26 @@ end
 -- v1.185: time no modo Quest (pedido do usuario): o lider (capitao) faz a rota de quests; os membros pegam a mesma quest
 -- (se der), senao acompanham o lider e ajudam (o Sync da v1.119-1.148, religado so para isso; WBotTimeQuest = "0"
 -- desliga). Quest aceita e DESMARCADA no painel de qualquer um do time = todos ignoram (wbot_qdes_<nome>.txt).
+-- v2.221 (usuario: Char25 com uma quest marcada, "Start quests", foi pegar a 459 do lider e entrou na cave dela: "era so
+-- ele completar a quest"): caixa "Team: do the leader's quests" (cbQLider, WBotQLider, desligada por padrao) no OPTIONS
+-- da aba Quest. Desligada, o membro no modo Quest faz so as quests dele, sem seguir o lider, e o lider nao espera por
+-- ele (nao grava o wbot_sync_). Quem segue pelo Follow nao muda.
+function WBOT_QLiderLigado()
+	return WBOT_GetCfg("WBotQLider") == "1"
+end
+
+function WBOT_QSozinho()   -- modo Quest por conta propria (so vale para quem nao e o capitao)
+	return WBOT.ligado and WBOT.modoQuest and not WBOT_SyncLigado() and not WBOT_QLiderLigado()
+end
+
+function WBOT_QLiderClique(self)
+	WBOT_SetCfg("WBotQLider", (self:getChecked() == true) and "1" or "0")
+	-- comeca limpo: larga o que estava fazendo pelo lider (ou por conta propria)
+	WBOT.syncQ, WBOT.syncAcompanha, WBOT.syncSoEntrega, WBOT.qAtual = nil, nil, nil, nil
+	if WBOT.qProx and WBOT.qProx.sync then WBOT.qProx = nil end
+	if WBOT.ligado and WBOT.modoQuest then WBOT_IrFim() end
+end
+
 function WBOT_TimeQuestLigado()
 	return WBOT_GetCfg("WBotTimeQuest") ~= "0"
 end
@@ -13844,6 +16565,13 @@ function WBOT_SyncTick(agora)
 	WBOT_SYNC.prox = agora + WBOT_SYNC_GRAVA
 	local me = WBOT_CfgNome()
 	if me == nil or io == nil or io.open == nil then return end
+	if WBOT_QSozinho() and WBOT_TimeQuestLigado() then   -- v2.221: por conta propria: o lider nao me espera
+		local ms, lid = WBOT_SyncTime()
+		if lid and lid ~= me then
+			pcall(WBOT_QTemGravar, agora, me)
+			return
+		end
+	end
 	local c, x, y = WBOT_Posicao()
 	local i = 0
 	if WBOT.ligado and WBOT.qRota and WBOT.qRota.cena == c and agora < (WBOT.rotaCaveAte or 0) then i = WBOT.qRota.i end
@@ -13883,6 +16611,7 @@ function WBOT_SyncPapel(agora)
 	local membros, lider, me = WBOT_SyncTime()
 	if lider == nil or me == nil then return nil end
 	if lider == me then return "lider", nil, membros end
+	if WBOT_QSozinho() then return nil end   -- v2.221
 	return "membro", WBOT_SyncLer(agora, lider), membros, lider
 end
 
@@ -13923,7 +16652,7 @@ function WBOT_SyncEspera(agora, R, membros, cena, p)
 	local quem = WBOT_SyncFalta(agora, membros, cena, p)
 	if quem == nil then return false end
 	if R.syncPonto ~= R.i then R.syncPonto, R.syncDesde = R.i, agora end
-	if agora - (R.syncDesde or agora) >= WBOT_SYNC_ESPERA_MAX then return false end
+	if agora - (R.syncDesde or agora) >= (membros.espera or WBOT_SYNC_ESPERA_MAX) then return false end
 	WBOT_Estado((membros.caveTime and "Team: waiting " or "Sync: waiting ") .. quem)
 	return true
 end
@@ -14294,6 +17023,18 @@ function WBOT_SyncMontar(agora, lider, d)
 	if c and WBOT_FollowEhCave and WBOT_FollowEhCave(c) then return end
 	local _, _, _, montLider = WBOT_FollowLerLuta(agora, lider)
 	local quer
+	local lento = WBOT_MontaTempo() > 1 and not WBOT_Montado()
+	-- v2.217: montaria lenta: parado ate o efeito aparecer (andar cancela); true = o membro nao anda neste tick
+	if lento and WBOT.syncMontando and agora < WBOT.syncMontando and agora >= (WBOT.hpCaiuAte or 0) then return true end
+	WBOT.syncMontando = nil
+	if montLider ~= true and lento and d > WBOT_SYNC_MONTA_LONGE then   -- v2.217: montaria lenta so com ele fora da visao
+		local id
+		for i = 1, 4 do
+			local ok, _, oid, _, _, _, _, nome = pcall(uiTeamGetMemberInfo, i)
+			if ok and nome ~= nil and tostring(nome) == lider then id = oid end
+		end
+		if WBOT_LiderVisto(agora, lider, id, d) ~= false then return end
+	end
 	if d > WBOT_SYNC_MONTA_LONGE or montLider == true then quer = true
 	elseif montLider == false then quer = false
 	else return end
@@ -14314,8 +17055,10 @@ function WBOT_SyncMontar(agora, lider, d)
 		WBOT_Desmontar(agora)
 	end
 	WBOT.syncMontaN = (WBOT.syncMontaN or 0) + 1
-	WBOT.syncMontaProx = agora + 4
+	WBOT.syncMontaProx = agora + (quer and WBOT_MontaEspera() or 4)
+	if quer and lento then WBOT.syncMontando = agora + WBOT_MontaTempo() + 1 end
 	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST team mount: %s (leader %s, %s mounted=%s)", quer and "mount" or "dismount", lider, tostring(math.floor(d)), tostring(montLider))) end
+	return WBOT.syncMontando ~= nil
 end
 
 function WBOT_SyncQuest(agora)
@@ -14420,7 +17163,7 @@ function WBOT_SyncQuest(agora)
 		-- sozinho; sem nenhuma, espera o lider ali (antes caia no fluxo normal: desligava ou cacava longe do time)
 		WBOT.syncQ, WBOT.syncAcompanha, WBOT.syncSoEntrega = nil, nil, nil
 		if WBOT_QTemPropria(agora) then return false end
-		if WBOT_Apanhando(agora) then
+		if WBOT_Apanhando(agora) and not WBOT_Correndo(agora) then
 			WBOT.ini = {c, x, y}
 			return "cacar"
 		end
@@ -14499,7 +17242,7 @@ function WBOT_SyncQuest(agora)
 	-- v2.52 (print do usuario: em time so um personagem catava os itens de quest): o membro ajudava o lider e, com o
 	-- mob morto, ia direto a "with the leader" sem passar pelo WBOT_Loot da caca. Corpo do alvo morto (ou loot em
 	-- andamento) = devolve a caca, que abre o corpo e pega
-	if WBOT.loot or (WBOT_LootLigado() and ((tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid])
+	if WBOT.loot or (WBOT_LootLigado() and WBOT_LootFilaTem(agora)) or (WBOT_LootLigado() and ((tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid])
 			or (WBOT.ultimoAlvo and not WBOT.lootados[WBOT.ultimoAlvo] and (tid == nil or tid == 0)))) then
 		WBOT.ini = {c, x, y}
 		return "cacar"
@@ -14509,7 +17252,7 @@ function WBOT_SyncQuest(agora)
 	-- apanhando: luta perto do lider ou com um alvo vivo; longe dele e sem alvo, volta para o lider (o mob que vier
 	-- atras apanha do time junto; antes o membro cacava ali para sempre: cada TAB puxava outro mob)
 	local alvoVivo = tid and tid ~= 0 and thp and thp > 0
-	if WBOT_Apanhando(agora) and (d <= WBOT_SYNC_SEGUIR or alvoVivo) then
+	if WBOT_Apanhando(agora) and not WBOT_Correndo(agora) and (d <= WBOT_SYNC_SEGUIR or (alvoVivo and WBOT_FbLigado())) then   -- v2.228
 		WBOT.ini = {c, x, y}
 		WBOT_Estado("Sync: fighting attacker")
 		return "cacar"
@@ -14527,7 +17270,11 @@ function WBOT_SyncQuest(agora)
 		WBOT.ini = {c, x, y}
 		return "cacar"
 	end
-	pcall(WBOT_SyncMontar, agora, liderNome, d)   -- v1.189
+	local okMt, rMt = pcall(WBOT_SyncMontar, agora, liderNome, d)   -- v1.189
+	if okMt and rMt then   -- v2.217
+		WBOT_Estado("Sync: mounting")
+		return true
+	end
 	-- v2.2: faixa de folga (junto do lider, so volta a andar a mais de 1,8x WBOT_SYNC_JUNTO)
 	local limJunto = WBOT.syncJunto and WBOT_SYNC_JUNTO * 1.8 or WBOT_SYNC_JUNTO
 	WBOT.syncJunto = d <= limJunto
@@ -14537,7 +17284,7 @@ function WBOT_SyncQuest(agora)
 		-- WBOT_FOLLOW_TELE_MIN) tambem na mesma cena usa o planejador de viagem (estacoes de teleporte, Return Charm), o
 		-- mesmo do lider; o destino vai arredondado (WBOT_SYNC_TELE_GRADE) para o plano nao recomecar a cada passo dele
 		local g = WBOT_SYNC_TELE_GRADE
-		local destino = {L[1], math.floor(L[3] / g + 0.5) * g, math.floor(L[4] / g + 0.5) * g, "leader"}
+		local destino = {L[1], math.floor(L[3] / g + 0.5) * g, math.floor(L[4] / g + 0.5) * g, "leader", ganho = WBOT_FOLLOW_GANHO}
 		if L[1] ~= c then
 			WBOT_QIr(agora, {L[1], L[3], L[4], "leader"})
 		elseif (d > WBOT_FOLLOW_TELE_MIN or (WBOT.follow and WBOT.follow.tele)) and WBOT_QViagem(agora, destino) then
@@ -14806,7 +17553,7 @@ WBOT_FOLLOW_MOVEU = 3       -- o seguido andou mais que isso do destino pedido =
 WBOT_FOLLOW_LUTA = 6        -- s depois do HP do seguido cair = ainda em batalha (sem arquivo)
 WBOT_FOLLOW_LONGE = 12      -- em batalha, mais longe que isso do seguido = chega perto antes de atacar
 WBOT_FOLLOW_VELHO = 3       -- arquivo sem mudar ha mais que isso = WBOT do seguido parado
-WBOT_FOLLOW_GRAVA = 0.5
+WBOT_FOLLOW_GRAVA = 0.3
 WBOT_FOLLOW_VISTOS = WBOT_FOLLOW_VISTOS or {}
 
 function WBOT_FollowLigado()
@@ -14832,6 +17579,7 @@ function WBOT_FollowArq(nome)
 	return WBOT_CFG_DIR .. "wbot_luta_" .. limpo .. ".txt"
 end
 
+WBOT_FOLLOW_COLADO = 100       -- distancia do jogo (20 = 1 unidade): o tank encostou no mob
 function WBOT_FollowGravar(agora)
 	if agora < (WBOT.followGravaProx or 0) then return end
 	WBOT.followGravaProx = agora + WBOT_FOLLOW_GRAVA
@@ -14847,6 +17595,8 @@ function WBOT_FollowGravar(agora)
 		if WBOT.followTId ~= tid then WBOT.followTCaiu = nil end
 		WBOT.followTId, WBOT.followTHp = tid, thp
 		if WBOT.ligado and WBOT_EmBatalha(agora) and not cheio then luta = tid end
+		-- v2.228: alvo que o meu bot decidiu atacar, ja corpo a corpo = avisa antes do 1o dano (o time chega junto)
+		if WBOT.ligado and WBOT.alvoLuta == tid and WBOT_EmBatalha(agora) and (WBOT_AlvoDist() or 999) <= WBOT_FOLLOW_COLADO then luta = tid end
 		if agora - (WBOT.followTCaiu or -999) < WBOT_FOLLOW_LUTA then luta = tid end
 	else
 		-- v2.157: o alvo que eu estava ferindo morreu (ou saiu da selecao) = fim da luta: pancadas de antes nao contam
@@ -14855,6 +17605,8 @@ function WBOT_FollowGravar(agora)
 		WBOT.followTId, WBOT.followTHp, WBOT.followTCaiu = nil, nil, nil
 	end
 	local cc, x, y = WBOT_Posicao()
+	pcall(WBOT_GqGravar, agora, me)   -- v2.223: quest de guilda (pegar/entregar junto)
+	pcall(WBOT_KillGravar, agora, me, cc)   -- v2.218: contadores da quest de guilda na Snake Cave
 	pcall(WBOT_RotaAprender, agora, cc)   -- v1.174: cliquei num NPC e troquei de mapa = rota aprendida
 	if not (WBOT.ligado and WBOT.modoQuest) then pcall(WBOT_QTemGravar, agora, me, true) end   -- v2.94: quests para quem me segue
 	pcall(WBOT_SitAnunciar, agora, me)   -- v2.96: o ajudante grava se estou sentado
@@ -14894,10 +17646,12 @@ function WBOT_FollowGravar(agora)
 			local a = nmL and WBOT_BOSS_AREA and WBOT_BOSS_AREA[tostring(nmL)]
 			if a then areaL = math.ceil(a) end
 		end
-		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
 			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, apanhando and 1 or 0, sit,
 			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0, ba[1], ba[2],
-			WBOT_CaveModeGravar and WBOT_CaveModeGravar(agora) or 0, areaL))   -- v1.172: campo 9 = montado
+			WBOT_CaveModeGravar and WBOT_CaveModeGravar(agora) or 0, areaL,
+			(WBOT.corre and WBOT.ligado) and 1 or 0,
+			WBOT_OrdemEstado(), WBOT_OrdemCampos()))   -- v2.235: 21 bot ligado, 22 quem sigo, 23 ida da bolsa   -- v2.234: campo 20 = ordem do menu do time (1 Hold, 2 vindo)   -- v2.228: campo 19 = morto / voltando   -- v1.172: campo 9 = montado
 		f:close()
 	end
 end
@@ -14940,7 +17694,8 @@ function WBOT_FollowLerLuta(agora, nome)
 	local cavemode
 	if cmv then cavemode = (cmv == "1") end
 	local _, _, arv = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.158
-	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1", bolsa, cavemode, tonumber(arv) or 0
+	local _, _, cor = string.find(l or "", "^%d+ %d+ %-?%d+ %-?%d+ %-?%d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ %d+ (%d+)")   -- v2.228
+	return tonumber(id) or 0, pos, tele, montado, rota, ap == "1", sentado, en == "1", bolsa, cavemode, tonumber(arv) or 0, cor == "1"
 end
 
 -- v1.163: estou numa cave/instancia (ali a posicao do time no mapa nao vale)
@@ -14953,9 +17708,9 @@ WBOT_FOLLOW_OUTRO_MAPA = 8   -- s entre pedidos de caminho para outro mapa
 
 function WBOT_FollowMembro(n)
 	if uiTeamGetMemberInfo == nil then return nil end
-	local ok, _, oid, _, buffs, online, _, nome, _, _, hp = pcall(uiTeamGetMemberInfo, n)
+	local ok, _, oid, _, buffs, online, _, nome, _, _, hp, maxhp = pcall(uiTeamGetMemberInfo, n)
 	if not ok or nome == nil or tostring(nome) == "" then return nil end
-	local m = {nome = tostring(nome), id = oid, hp = tonumber(hp),
+	local m = {nome = tostring(nome), id = oid, hp = tonumber(hp), maxhp = tonumber(maxhp),
 		online = (online == true or (type(online) == "number" and online ~= 0))}
 	if type(buffs) == "table" then   -- v1.172: montado = efeito de montaria (2001, ou o mesmo icone) nos buffs dele
 		m.montado = false
@@ -14987,7 +17742,8 @@ function WBOT_FollowMembro(n)
 end
 
 function WBOT_FollowSt(texto)
-	WBOT_Estado(texto)
+	-- v2.220: indo a cave o status e o do cave run (os dois alternavam a cada tick e enchiam o log)
+	if not (WBOT.qViagemDentro and (WBOT.caveRun or WBOT.huntIr)) and (WBOT.ordemViaja or 0) <= WBOT_Agora() then WBOT_Estado(texto) end
 	local lb = WBOT_Filho("lbFollowSt")
 	if lb then lb:SetText(texto) end
 end
@@ -15005,8 +17761,27 @@ function WBOT_FollowAndar(agora, m, F)
 		pcall(WBOT_Andar, "follow", m.c, m.x, m.y)
 		return
 	end
-	-- v2.33: na cave com rota desenhada, longe dele (ou travado na reta) = segue pela rota ponto a ponto
-	if WBOT_FollowCaveRota(agora, m, F, c0) then return end
+	-- v2.206: dentro de cave: reta ate ele; longe (ou travado de verdade) = pela trilha dele (por onde ELE andou);
+	-- sem trilha perto = rota desenhada (com limite de tempo). O auto path do jogo nao serve na cave.
+	if WBOT_FollowEhCave(c0) or (WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[c0] ~= nil) then
+		local _, mx, my = WBOT_Posicao()
+		if mx == nil then return end
+		local dist = math.sqrt((mx - m.x) * (mx - m.x) + (my - m.y) * (my - m.y))
+		if WBOT_FollowCaveAstar(agora, m, F, c0, mx, my, dist) then return end   -- v2.212
+		local travado = WBOT_FollowCaveTravado(agora, F, mx, my, dist)
+		if WBOT_FollowCaveTrilha(agora, m, F, c0, mx, my, dist, travado) then return end
+		if WBOT_FollowCaveRota(agora, m, F, c0, travado) then return end
+		F.ap, F.preso, F.apAgora = nil, nil, false
+		if WBOT_Perseguir(agora, "follow", m.c, m.x, m.y, true) then
+			F.dest = {m.c, m.x, m.y}
+			if F.cvPed == nil then F.cvPed = agora end
+		end
+		return
+	end
+	if c0 == WBOT_GQ_CENA and m.x then   -- v2.230: Guild Demesne: parede entre nos dois = contorna
+		local _, gx, gy = WBOT_Posicao()
+		if gx and WBOT_FollowCaveAstar(agora, m, F, c0, gx, gy, math.sqrt((gx - m.x) * (gx - m.x) + (gy - m.y) * (gy - m.y))) then return end
+	end
 	-- v1.167: o uiWorldMap_AutoWalk anda em linha reta e para em obstaculo. Travado = EU sem sair do lugar por
 	-- WBOT_FOLLOW_PRESO s com ELE parado (ele andando nao conta: o destino muda e a reta e refeita). Ai usa o auto
 	-- path (uiTaskActiveLocate, o caminho pelos nos do mapa) ate chegar ou ele andar mais de WBOT_FOLLOW_AP_MOVEU.
@@ -15054,8 +17829,140 @@ WBOT_FOLLOW_CAVE_ATALHO = 9     -- pontos da rota a ate isso um do outro se liga
 WBOT_FOLLOW_CAVE_PRESO = 1.5    -- v2.130: s sem andar indo ate ele = reta bloqueada, vai pela rota
 WBOT_FOLLOW_CAVE_ANDOU = 1      -- andei mais que isso = nao travado
 WBOT_FOLLOW_CAVE_TEIMA = 8      -- travou de novo ate isso depois de largar a rota = rota ate o ponto dele
+WBOT_FOLLOW_CAVE_PROGRESSO = 3  -- v2.206: na rota, chegar isso mais perto dele conta como progresso
+WBOT_FOLLOW_CAVE_SEM = 20       -- v2.206: s sem progresso na rota = larga a rota
+WBOT_FOLLOW_CAVE_BLOQ = 15      -- v2.206: s sem voltar a rota depois de largar
+WBOT_FOLLOW_TRILHA_PASSO = 4    -- v2.206: um ponto da trilha do seguido a cada isso que ele anda
+WBOT_FOLLOW_TRILHA_MAX = 400    -- pontos guardados
+WBOT_FOLLOW_TRILHA_ENTRA = 12   -- ponto da trilha a ate isso de mim = sigo a trilha dali
+WBOT_FOLLOW_TRILHA_CHEGOU = 2.5 -- cheguei no ponto da trilha = vou ao proximo
+WBOT_FOLLOW_TRILHA_PARADO = 2.5 -- s sem andar indo a um ponto da trilha = pede de novo; na 2a vez pula o ponto
+WBOT_FOLLOW_TRILHA_SEM = 25     -- s sem chegar mais perto dele pela trilha = larga a trilha
 
-function WBOT_FollowCaveRota(agora, m, F, c0)
+-- v2.206: guarda por onde o seguido andou (posicao do arquivo dele): esse chao da para andar, a reta entre dois pontos
+-- seguidos tambem. Pulo (teleporte) ou outro mapa = trilha nova.
+function WBOT_FollowTrilhaAdd(agora, F, m)
+	if m.c == nil or m.x == nil then return end
+	local T = F.trilha
+	if T == nil or T.c ~= m.c then
+		if T and table.getn(T.p) > 0 then F.trilhaAnt = T end   -- a trilha da cave de onde ele saiu (ir ao NPC de saida)
+		T = {c = m.c, p = {}, cortados = 0}
+		F.trilha = T
+		F.ct = nil
+	end
+	local n = table.getn(T.p)
+	local u = T.p[n]
+	if u then
+		local d = math.sqrt((u[1] - m.x) * (u[1] - m.x) + (u[2] - m.y) * (u[2] - m.y))
+		if d > WBOT_FOLLOW_PULO then
+			T.cortados = T.cortados + n
+			T.p = {}
+			F.ct = nil
+		elseif d < WBOT_FOLLOW_TRILHA_PASSO then
+			return
+		end
+	end
+	table.insert(T.p, {m.x, m.y})
+	if table.getn(T.p) > WBOT_FOLLOW_TRILHA_MAX then
+		table.remove(T.p, 1)
+		T.cortados = T.cortados + 1
+	end
+end
+
+-- v2.206: travado de verdade na cave = pedi para andar ate ele e, desde o 1o pedido, nao sai do lugar por
+-- WBOT_FOLLOW_CAVE_PRESO s. Sem pedido (curando, lutando, parado ao lado dele) nao conta; uma pausa nas chamadas
+-- (o Follow nao rodou) recomeca a conta.
+-- v2.212: cave com mapa de bloqueio (WBOT_ASTAR_GRADE): com pedra entre nos dois, caminho pelo A*; reta livre ou
+-- colado nele = o andar reto de sempre. O A* desistiu (porta fechada, preso) = trilha / rota desenhada, como antes.
+function WBOT_FollowCaveAstar(agora, m, F, c0, mx, my, dist)
+	if c0 ~= m.c or m.x == nil or dist <= 3 or not WBOT_AstarLigado() then return false end
+	local G = WBOT_AstarGrade(c0)
+	if G == nil or (dist <= 40 and WBOT_AstarReta(G, mx, my, m.x, m.y, 1.5)) then return false end   -- v2.224: era 3 (raspando na quina ficava preso)
+	if WBOT_AstarIr(agora, "follow:astar", c0, m.x, m.y) ~= "andando" then return false end
+	F.ct, F.cr, F.ap, F.preso, F.cvPed = nil, nil, nil, nil, nil
+	F.dest = {m.c, m.x, m.y}
+	F.apAgora = true
+	WBOT_FollowSt(string.format("Following %s (%d) - A*", tostring(m.nome), math.floor(dist)))
+	return true
+end
+
+function WBOT_FollowCaveTravado(agora, F, mx, my, dist)
+	local M = F.cvMov
+	if M == nil or agora - (F.cvUlt or -999) > 0.8 or math.abs(mx - M.x) + math.abs(my - M.y) > WBOT_FOLLOW_CAVE_ANDOU then
+		F.cvMov = {t = agora, x = mx, y = my}
+		F.cvPed = nil
+	end
+	F.cvUlt = agora
+	if dist <= WBOT_FOLLOW_CAVE_FIM then F.cvPed = nil return false end
+	return F.cvPed ~= nil and agora - F.cvPed >= WBOT_FOLLOW_CAVE_PRESO
+end
+
+-- v2.206 (usuario: "refaca as rotas de forma que nao se percam no follow"): longe dele (> WBOT_FOLLOW_CAVE_RETA) ou
+-- travado = anda pela trilha dele, ponto a ponto (passos curtos de WBOT_FOLLOW_TRILHA_PASSO, sempre chao por onde ele
+-- passou). Pula para frente quando estou perto de um ponto mais adiante. Larga a trilha perto dele (reta).
+function WBOT_FollowCaveTrilha(agora, m, F, c0, mx, my, dist, travado)
+	local T = F.trilha
+	if T == nil or T.c ~= c0 or c0 ~= m.c then F.ct = nil return false end
+	local n = table.getn(T.p)
+	if n == 0 then F.ct = nil return false end
+	local function d2(q) return math.sqrt((q[1] - mx) * (q[1] - mx) + (q[2] - my) * (q[2] - my)) end
+	local Tr = F.ct
+	if Tr and Tr.T ~= T then Tr, F.ct = nil, nil end
+	if Tr == nil then
+		if not (travado or dist > WBOT_FOLLOW_CAVE_RETA) or agora < (F.ctBloq or 0) then return false end
+		-- o ponto da trilha mais ADIANTE entre os perto de mim
+		local i
+		for k = n, 1, -1 do
+			if d2(T.p[k]) <= WBOT_FOLLOW_TRILHA_ENTRA then i = k break end
+		end
+		if i == nil then return false end
+		Tr = {T = T, k = i + T.cortados, parado = agora, mx = mx, my = my, falhas = 0, melhor = dist, melhorT = agora}
+		F.ct = Tr
+		F.cr, F.ap, F.preso = nil, nil, nil
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave trail: following %s's trail from point %d of %d (%s, dist %d)",
+			m.nome, i, n, travado and "stuck" or "far", dist)) end
+	end
+	if dist <= WBOT_FOLLOW_CAVE_FIM then F.ct = nil return false end
+	local idx = Tr.k - T.cortados
+	if idx < 1 then idx = 1 end
+	if idx > n then idx = n end
+	-- adiante: o ponto mais adiante a ate WBOT_FOLLOW_TRILHA_CHEGOU de mim
+	for k = n, idx, -1 do
+		if d2(T.p[k]) <= WBOT_FOLLOW_TRILHA_CHEGOU then idx = k + 1 break end
+	end
+	if idx > n then              -- cheguei no fim da trilha (onde ele esta): reta
+		F.ct = nil
+		return false
+	end
+	if idx + T.cortados ~= Tr.k then Tr.k, Tr.falhas, Tr.parado = idx + T.cortados, 0, agora end
+	if dist < Tr.melhor - WBOT_FOLLOW_CAVE_PROGRESSO then Tr.melhor, Tr.melhorT = dist, agora end
+	if agora - Tr.melhorT > WBOT_FOLLOW_TRILHA_SEM then
+		F.ct, F.ctBloq = nil, agora + WBOT_FOLLOW_CAVE_BLOQ
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave trail: no progress in %d s: dropping the trail", WBOT_FOLLOW_TRILHA_SEM)) end
+		return false
+	end
+	if math.abs(mx - Tr.mx) + math.abs(my - Tr.my) > 1 then
+		Tr.mx, Tr.my, Tr.parado = mx, my, agora
+	elseif agora - Tr.parado >= WBOT_FOLLOW_TRILHA_PARADO then
+		Tr.parado, Tr.falhas, Tr.pedK = agora, Tr.falhas + 1, nil
+		if Tr.falhas >= 2 and idx < n then
+			idx = idx + 1
+			Tr.k, Tr.falhas = idx + T.cortados, 0
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave trail: stuck, skipping to point %d", idx)) end
+		end
+	end
+	if Tr.pedK ~= Tr.k then
+		Tr.pedK = Tr.k
+		local q = T.p[idx]
+		F.dest = {m.c, m.x, m.y}
+		pcall(WBOT_Andar, "follow:trilha", c0, q[1], q[2])
+	end
+	F.apAgora = true
+	WBOT_FollowSt(string.format("Following %s (%d) - his trail", m.nome, math.floor(dist)))
+	return true
+end
+
+function WBOT_FollowCaveRota(agora, m, F, c0, travado)
 	local rota = WBOT_CAVE_ROTA and c0 and WBOT_CAVE_ROTA[c0]
 	if rota == nil or c0 ~= m.c or m.x == nil or table.getn(rota) < 2 then F.cr = nil return false end
 	local _, mx, my = WBOT_Posicao()
@@ -15075,21 +17982,16 @@ function WBOT_FollowCaveRota(agora, m, F, c0)
 		-- Char26/13/15: com o seguido a 20 (reta livre) o modo rota entrava so pela distancia e levava para o norte
 		-- (580,202 -> 582,172) e de volta. Agora a rota so entra travado na reta: sem andar WBOT_FOLLOW_CAVE_PRESO s
 		-- indo ate ele (ou o auto path antigo, F.ap). Ele andando nao zera a conta (na cave a reta bate na pedra igual).
-		local CP = F.crPreso
-		if CP == nil or agora - CP.ult > 0.8 or dist <= WBOT_FOLLOW_CAVE_FIM or math.abs(mx - CP.mx) + math.abs(my - CP.my) > WBOT_FOLLOW_CAVE_ANDOU then
-			F.crPreso = {t = agora, ult = agora, mx = mx, my = my}
-		else
-			CP.ult = agora
-		end
-		local travado = F.crPreso and agora - F.crPreso.t >= WBOT_FOLLOW_CAVE_PRESO
-		if not travado and not F.ap then return false end
-		F.crPreso = nil
+		-- v2.206: so travado de verdade (pedi para andar e nao sai do lugar; WBOT_FollowCaveTravado) e sem a trilha
+		-- dele por perto. Antes o F.ap (auto path) de um "travado" falso, curando, tambem ligava a rota: na HH a Char20
+		-- estava a 8 do Char30, a rota deu a volta pelo sul e ela ficou 18 min pedindo o ultimo ponto.
+		if not travado or agora < (F.crBloq or 0) then return false end
 		local teimoso = agora - (F.crSaiu or -999) < WBOT_FOLLOW_CAVE_TEIMA   -- travou logo depois de largar a rota
 		local i, di = perto(mx, my)
 		local j = perto(m.x, m.y)
 		local k = i
 		if di <= WBOT_FOLLOW_CAVE_ENTRA and i ~= j then k = WBOT_RotaGrafoProx(rota, i, j, WBOT_FOLLOW_CAVE_ATALHO) or i end
-		R = {k = k, pedido = 0, mx = mx, my = my, parado = agora, falhas = 0, teimoso = teimoso}
+		R = {k = k, pedido = 0, mx = mx, my = my, parado = agora, falhas = 0, teimoso = teimoso, melhor = dist, melhorT = agora}
 		F.cr = R
 		F.ap, F.preso = nil, nil
 		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: straight line blocked at %d,%d; from point %d to point %d (%s at %d,%d, dist %d)%s",
@@ -15097,6 +17999,14 @@ function WBOT_FollowCaveRota(agora, m, F, c0)
 	end
 	if dist <= WBOT_FOLLOW_CAVE_FIM then          -- cheguei nele
 		F.cr, F.crSaiu = nil, agora
+		return false
+	end
+	-- v2.206: sem chegar WBOT_FOLLOW_CAVE_PROGRESSO mais perto dele em WBOT_FOLLOW_CAVE_SEM s = larga a rota (reta)
+	if dist < (R.melhor or dist) - WBOT_FOLLOW_CAVE_PROGRESSO then R.melhor, R.melhorT = dist, agora end
+	if agora - (R.melhorT or agora) > WBOT_FOLLOW_CAVE_SEM then
+		F.cr, F.crSaiu, F.crBloq = nil, agora, agora + WBOT_FOLLOW_CAVE_BLOQ
+		if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: no progress in %d s (%s at %d): back to the straight line",
+			WBOT_FOLLOW_CAVE_SEM, m.nome, dist)) end
 		return false
 	end
 	local j = perto(m.x, m.y)
@@ -15123,6 +18033,11 @@ function WBOT_FollowCaveRota(agora, m, F, c0)
 		R.mx, R.my, R.parado = mx, my, agora
 	elseif agora - R.parado >= WBOT_FOLLOW_CAVE_PARADO then
 		R.parado, R.falhas, R.pedido = agora, R.falhas + 1, 0
+		if R.falhas >= 2 and R.k == j then   -- v2.206: travado no ultimo ponto (antes pedia o mesmo ponto para sempre)
+			F.cr, F.crSaiu, F.crBloq = nil, agora, agora + WBOT_FOLLOW_CAVE_BLOQ
+			if WBOT_Log then pcall(WBOT_Log, string.format("FOLLOW cave route: stuck at the last point %d: back to the straight line", R.k)) end
+			return false
+		end
 		if R.falhas >= 2 and R.k ~= j then
 			local k0 = R.k
 			R.k = WBOT_RotaGrafoProx(rota, R.k, j, WBOT_FOLLOW_CAVE_ATALHO) or j
@@ -15212,6 +18127,7 @@ end
 
 -- texto do perigo (nao vai) ou nil
 function WBOT_FollowPerigo(m, c)
+	if WBOT.vem or (WBOT.ordemViaja or 0) > WBOT_Agora() then return nil end   -- v2.234: "Come" e uma ordem direta
 	local lv = WBOT_MeuNivel()
 	if lv <= 0 or m.c == nil then return nil end
 	if WBOT_FollowEhCave(m.c) then
@@ -15230,11 +18146,61 @@ function WBOT_FollowPerigo(m, c)
 end
 
 -- plano de viagem de (c,x,y) ate (tc,tx,ty): {de, para, custo, direto} da 1a linha a usar, ou nil (andar)
-function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora)
+-- v2.220 (pedido do usuario): caixa "Economy mode": no mesmo mapa anda em vez de usar teleporte pago (estacoes, Return
+-- Charm / Guild Token). Outro mapa so se alcanca por teleporte: usa. Preso WBOT_ECO_PRESO s no lugar (andando nao
+-- chega) = libera o teleporte por WBOT_ECO_LIBERA s. Copiar o teleporte que o seguido clicou nao muda.
+WBOT_ECO_PRESO = 20
+WBOT_ECO_LIBERA = 300
+function WBOT_EcoLigado()
+	return WBOT_GetCfg("WBotEco") == "1"
+end
+
+function WBOT_EcoAnda(c, tc, agora)   -- true = vai andando
+	return WBOT_EcoLigado() and c == tc and agora >= (WBOT.ecoLibera or 0)
+end
+
+function WBOT_EcoClique(self)
+	local lig = self:getChecked() == true
+	WBOT_SetCfg("WBotEco", lig and "1" or "0")
+	WBOT.ecoLibera, WBOT.ecoPos = nil, nil
+	local F = WBOT.follow
+	if F then
+		if lig and F.tele and not F.tele.seguiu then F.tele, F.plano = nil, nil end
+		F.planoProx, F.scProx = 0, 0
+	end
+end
+
+-- chamado a cada pedido de ida longe (WBOT_QViagem / Follow) no mesmo mapa
+function WBOT_EcoVigia(agora, c, x, y, tc)
+	if not WBOT_EcoAnda(c, tc, agora) then WBOT.ecoPos = nil; return end
+	local P = WBOT.ecoPos
+	if P == nil or agora - P.visto > 3 or math.abs(x - P.x) + math.abs(y - P.y) > 3
+			or agora < (WBOT.hpCaiuAte or 0) or WBOT_EmBatalha(agora) then
+		WBOT.ecoPos = {x = x, y = y, desde = agora, visto = agora}
+		return
+	end
+	P.visto = agora
+	if agora - P.desde >= WBOT_ECO_PRESO then
+		WBOT.ecoPos, WBOT.ecoLibera = nil, agora + WBOT_ECO_LIBERA
+		WBOT.ecoPreso = {c, x, y}      -- daqui a reta nao passa: o plano nao conta com ela
+		if WBOT.follow then WBOT.follow.planoProx, WBOT.follow.scProx = 0, 0 end
+		if WBOT_Log then pcall(WBOT_Log, string.format("WALK economy: stuck at %d,%d, teleport allowed for %d s",
+			math.floor(x), math.floor(y), WBOT_ECO_LIBERA)) end
+	end
+end
+
+function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora, ganho)
+	if WBOT_EcoAnda(c, tc, agora) then return nil end
 	if WBOT_ESTACOES == nil or WBOT_LINHAS == nil then return nil end
 	local E = WBOT_ESTACOES
+	-- v2.226: so a ida a entrada da cave (32_caverun) mede pelo terreno. Follow, quests e lojas continuam em linha reta
+	-- (usuario: "o sistema de follow estava perfeito", "quest e loja tambem")
+	local terr = WBOT.viagemTerreno
 	local function andar(c1, x1, y1, c2, x2, y2)
-		if c1 == c2 then return math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)) end
+		if c1 == c2 then
+			if terr then return (WBOT_DistAndando(c1, x1, y1, x2, y2)) end
+			return math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2))
+		end
 		if WBOT_FollowEhCave(c1) or WBOT_FollowEhCave(c2) then return nil end   -- cave nao se entra andando
 		return WBOT_FOLLOW_K_MAPA
 	end
@@ -15260,6 +18226,9 @@ function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora)
 		if d then dist[k] = d end
 	end
 	local direto = andar(c, x, y, tc, tx, ty)
+	local ep = WBOT.ecoPreso       -- v2.220: preso aqui no modo economico: so teleporte serve
+	if ep and agora < (WBOT.ecoLibera or 0) and c == ep[1] and c == tc
+			and math.abs(x - ep[2]) + math.abs(y - ep[3]) < 20 then direto = nil end
 	local melhor, melhorPrim = direto, nil
 	while true do
 		local k, dk = nil, nil
@@ -15270,11 +18239,13 @@ function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora)
 		feito[k] = true
 		local ek = E[k]
 		if prim[k] then                  -- cheguei aqui por teleporte: daqui posso andar ao destino
-			local dg = andar(ek[1], ek[2], ek[3], tc, tx, ty)
+			local dg = andar(tc, tx, ty, ek[1], ek[2], ek[3])   -- do destino: a mesma conta serve a todas
 			if dg and (melhor == nil or dk + dg < melhor) then melhor, melhorPrim = dk + dg, prim[k] end
 			for n in pairs(nos) do        -- ou andar ate outra estacao
 				if not feito[n] and saidas[n] then
-					local dn = andar(ek[1], ek[2], ek[3], E[n][1], E[n][2], E[n][3])
+					local dn
+					if terr and ek[1] == E[n][1] then dn = WBOT_DistEstacoes(k, n)
+					else dn = andar(ek[1], ek[2], ek[3], E[n][1], E[n][2], E[n][3]) end
 					if dn and (dist[n] == nil or dk + dn < dist[n]) then dist[n], prim[n] = dk + dn, prim[k] end
 				end
 			end
@@ -15288,7 +18259,7 @@ function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora)
 			end
 		end
 	end
-	if melhorPrim and (direto == nil or melhor + WBOT_FOLLOW_GANHO < direto) then
+	if melhorPrim and (direto == nil or melhor + (ganho or WBOT_FOLLOW_GANHO) < direto) then
 		return {de = melhorPrim[1], para = melhorPrim[2], custo = melhor, direto = direto}
 	end
 	return nil
@@ -15407,6 +18378,13 @@ function WBOT_FollowDialogo(texto)
 	if WBOT_Log then pcall(WBOT_Log, "FOLLOW dialog text: " .. string.sub(texto, 1, 300)) end
 	local links = {}
 	for l in WBOT_Itera(texto, 'hlink="String:(traffic:Station[^"]*)"') do table.insert(links, l) end
+	-- v2.214: no Nimbus as estacoes sao em Lua: "NpcDialog:traffic<estacao de destino>?npc=.."
+	for l in WBOT_Itera(texto, 'hlink="String:(NpcDialog:traffic%d[^"]*)"') do table.insert(links, l) end
+	local function destino(l)
+		local _, _, to = string.find(l, "to=(%d+)")
+		if to == nil then _, _, to = string.find(l, "^NpcDialog:traffic(%d+)") end
+		return tonumber(to)
+	end
 	if WBOT_Log then pcall(WBOT_Log, "FOLLOW station dialog: " .. table.concat(links, " | ")) end
 	if table.getn(links) == 0 then
 		if WBOT_Log then pcall(WBOT_Log, "FOLLOW station dialog without traffic links: " .. string.sub(texto, 1, 400)) end
@@ -15414,23 +18392,20 @@ function WBOT_FollowDialogo(texto)
 	end
 	local esc
 	for _, l in ipairs(links) do
-		local _, _, to = string.find(l, "to=(%d+)")
-		if tonumber(to) == T.para then esc = l end
+		if destino(l) == T.para then esc = l end
 	end
 	if esc == nil and F.alvoViagem and WBOT_ESTACOES then   -- o destino do plano nao esta no menu: o que deixa mais perto
 		local a = F.alvoViagem
 		local md
 		for _, l in ipairs(links) do
-			local _, _, to = string.find(l, "to=(%d+)")
-			local ep = WBOT_ESTACOES[tonumber(to) or 0]
+			local ep = WBOT_ESTACOES[destino(l) or 0]
 			if ep and ep[1] == a[1] then
 				local d = math.sqrt((ep[2] - a[2]) * (ep[2] - a[2]) + (ep[3] - a[3]) * (ep[3] - a[3]))
 				if md == nil or d < md then esc, md = l, d end
 			end
 		end
 		if esc then
-			local _, _, to = string.find(esc, "to=(%d+)")
-			T.para = tonumber(to)
+			T.para = destino(esc)
 		end
 	end
 	if esc == nil then
@@ -15507,6 +18482,7 @@ function WBOT_FollowIr(agora, m, F, c, x, y)
 	-- teleporte em andamento continua; senao, planeja de tempos em tempos
 	if F.tele == nil and dist > WBOT_FOLLOW_TELE_MIN and agora >= (F.planoProx or 0) then
 		F.planoProx = agora + WBOT_FOLLOW_PLANO
+		pcall(WBOT_EcoVigia, agora, c, x, y, tc)   -- v2.220
 		local ok, p = pcall(WBOT_FollowPlano, c, x, y, tc, tx, ty, WBOT_MeuNivel(), F.ruim, agora)
 		F.plano = ok and p or nil
 		if not F.plano and WBOT_Log then
@@ -15546,9 +18522,27 @@ function WBOT_FollowIr(agora, m, F, c, x, y)
 		-- seguidor ficava parado; com rota desenhada na cave, vai pela rota ate o ponto mais perto do NPC
 		if F.tele == nil and c == rn[1] and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[c] then
 			local alvo = {c = rn[1], x = rn[2], y = rn[3], nome = rn[4]}
-			local okR, rR = pcall(WBOT_FollowCaveRota, agora, alvo, F, c)
-			if okR and rR then return true end
+			-- v2.206: 1o a trilha que o seguido deixou nesta cave (termina perto do NPC por onde ele saiu); sem ela,
+			-- a rota desenhada so quando travado de verdade
+			local _, mx, my = WBOT_Posicao()
+			if mx then
+				local dist = math.sqrt((mx - alvo.x) * (mx - alvo.x) + (my - alvo.y) * (my - alvo.y))
+				if WBOT_FollowCaveAstar(agora, alvo, F, c, mx, my, dist) then return true end   -- v2.212
+				local travado = WBOT_FollowCaveTravado(agora, F, mx, my, dist)
+				local T0 = F.trilha
+				if F.trilhaAnt and F.trilhaAnt.c == c then F.trilha = F.trilhaAnt end
+				local okT, rT = pcall(WBOT_FollowCaveTrilha, agora, alvo, F, c, mx, my, dist, travado)
+				F.trilha = T0
+				if okT and rT then return true end
+				local okR, rR = pcall(WBOT_FollowCaveRota, agora, alvo, F, c, travado)
+				if okR and rR then return true end
+				if F.cvPed == nil then F.cvPed = agora end
+			end
 		end
+		-- v2.230 (Char18/06/07/09 na Guild Demesne: "Failed to auto-path (383,90)->(336,101)" sem fim): mapa da guilda, com
+		-- parede no meio, nao e cave nem tem rota desenhada: contorna pelo A* (tem o bloqueio do mapa)
+		if F.tele == nil and c == rn[1] and c == WBOT_GQ_CENA
+				and WBOT_AstarIr(agora, "follow:npc", c, rn[2], rn[3], true) == "andando" then return true end
 		if F.tele == nil then WBOT_QIr(agora, {rn[1], rn[2], rn[3], rn[4], 0}) end
 		return true
 	end
@@ -15564,6 +18558,37 @@ WBOT_FOLLOW_MONTA_PERTO = 10   -- "ja cheguei" para copiar a montaria dele
 WBOT_FOLLOW_MONTA_ESPERA = 4   -- s esperando o efeito de montaria aparecer/sumir depois de cada aperto
 WBOT_FOLLOW_MONTA_VEZES = 3    -- apertos seguidos sem efeito = desiste por WBOT_FOLLOW_MONTA_FALHOU s
 WBOT_FOLLOW_MONTA_FALHOU = 30
+
+-- v2.217 (pedido do usuario): montaria que leva mais de 1 s (as de 5 s): quem segue so monta com o lider montado ou
+-- fora do campo de visao. Visao = consigo selecionar o lider (tentar na hora, sem alvo vivo e fora de luta); muito
+-- perto = vejo, muito longe = nao vejo, sem precisar selecionar.
+WBOT_VISAO_PERTO = 20
+WBOT_VISAO_MAX = 60
+WBOT_VISAO_VALE = 2      -- s que a resposta vale
+function WBOT_LiderVisto(agora, nome, id, dist)   -- true / false / nil (ainda tentando)
+	if dist == nil or dist <= WBOT_VISAO_PERTO then return true end
+	if dist > WBOT_VISAO_MAX then return false end
+	local V = WBOT.lidVis
+	if V == nil or V.nome ~= nome then V = {nome = nome, n = 0}; WBOT.lidVis = V end
+	if V.ate and agora < V.ate then return V.ok end
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	if WBOT_EmBatalha(agora) or (tid and tid ~= 0 and tostring(tid) ~= tostring(id) and thp and thp > 0) then return true end
+	if id == nil then return dist <= WBOT_FOLLOW_DEFESA end
+	uiUserSetTarget(id)
+	local vid, vnome = uiUserGetTargetInfo()
+	local viu = vid ~= nil and vid ~= 0 and (tostring(vid) == tostring(id) or tostring(vnome) == nome)
+	if not viu then
+		V.n = V.n + 1
+		if V.n < 3 then return nil end
+	end
+	uiUserSetTarget(0)
+	V.n, V.ok, V.ate = 0, viu, agora + WBOT_VISAO_VALE
+	if WBOT_Log and V.log ~= viu then
+		V.log = viu
+		pcall(WBOT_Log, string.format("FOLLOW mount: %s %s (%d away)", nome, viu and "in sight, walking" or "not in sight", math.floor(dist)))
+	end
+	return viu
+end
 
 function WBOT_FollowMontaLigado()
 	return WBOT_GetCfg("WBotFollowMonta") == "1"
@@ -15581,9 +18606,21 @@ function WBOT_FollowMontaSync(agora, F, m, dist, c)
 	if agora < (F.semMontarAte or 0) then return false end
 	local emRota = dist > WBOT_FOLLOW_MONTA_PERTO or F.tele ~= nil or c ~= m.c
 	local quer
-	if emRota then
+	local montando = F.montaAte ~= nil and agora < F.montaAte   -- ja apertou: nao anda ate o efeito aparecer
+	if emRota and not montando and m.montado ~= true and WBOT_MontaTempo() > 1 and not WBOT_Montado() then
+		-- v2.217: montaria lenta: com o lider a pe e a vista, vou andando; nao corta o loot
+		if WBOT_FollowLootPendente() then return false end
+		if F.tele == nil and c == m.c and WBOT_LiderVisto(agora, m.nome, m.id, dist) ~= false then return false end
+		quer = true
+	elseif emRota then
 		quer = true
 	elseif m.montado ~= nil then
+		local MM = WBOT.montaManual            -- v2.235: botao Mount do menu do time vale ate o seguido montar / descer
+		if MM then
+			if MM.lider == nil then MM.lider = m.montado end
+			if MM.lider == m.montado then return false end
+			WBOT.montaManual = nil
+		end
 		quer = m.montado
 	else
 		return false                     -- nao sei se ele esta montado: nao mexe
@@ -15610,7 +18647,7 @@ function WBOT_FollowMontaSync(agora, F, m, dist, c)
 		return false
 	end
 	F.montaN = (F.montaN or 0) + 1
-	F.montaAte = agora + WBOT_FOLLOW_MONTA_ESPERA
+	F.montaAte = agora + (quer and WBOT_MontaEspera() or WBOT_FOLLOW_MONTA_ESPERA)
 	if WBOT_Log then
 		pcall(WBOT_Log, string.format("FOLLOW mount: %s (%s, %s %s)", quer and "mount" or "dismount",
 			emRota and "on the way" or "arrived", m.nome, tostring(m.montado)))
@@ -15653,7 +18690,9 @@ function WBOT_FollowNpcV(agora, F, c, x, y)
 	local d = (c == r.cena) and WBOT_QDist(loc) or 99999
 	if d > WBOT_Q_PERTO_NPC and not V.clicou then
 		V.pos0 = {c, x, y}
-		WBOT_QIr(agora, loc)
+		if not (c == r.cena and c == WBOT_GQ_CENA and WBOT_AstarIr(agora, "follow:npc", c, r.x, r.y, true) == "andando") then   -- v2.230
+			WBOT_QIr(agora, loc)
+		end
 		WBOT_FollowSt("Follow: going to " .. r.nome)
 		return true
 	end
@@ -15723,7 +18762,7 @@ end
 -- de Stone City ate ele, com andar e as Transport Fay) sai pelo menos WBOT_FOLLOW_SC_GANHO mais barato que o melhor
 -- caminho daqui. Vale com ele em Stone City e tambem em Moon Dragon Village, Jade City etc. (Stone City e o centro das
 -- linhas). Antes de usar: para de andar e DESCE da montaria (montado o jogo nao usa: log da v2.33, o Charm nao levou);
--- depois de chegar: monta de novo (tecla do "Mount / key") e segue ele. Ordem: Charm, depois Token; sem pulo em
+-- depois de chegar: monta de novo (tecla do "Mount / key") e segue ele. Ordem: Token, depois Charm (v2.228); sem pulo em
 -- WBOT_FOLLOW_SC_ESPERA s = o proximo; nenhum = WBOT_FOLLOW_SC_FALHOU s sem tentar. Em combate nao usa.
 -- Seguindo um teleporte que ele clicou (F.tele.seguiu) ou repetindo os links dele num NPC (F.npcV) tambem nao.
 WBOT_FOLLOW_SC_ESPERA = 15
@@ -15732,9 +18771,12 @@ WBOT_FOLLOW_SC_CUSTO = 60       -- custo do item no plano (como um teleporte: 2 
 WBOT_FOLLOW_SC_GANHO = 100      -- ir por Stone City tem de sair pelo menos isso mais barato
 WBOT_FOLLOW_SC_MIN = 150        -- mais perto dele que isso (mesmo mapa) nem pensa no item
 WBOT_FOLLOW_SC_DESCE = 3        -- s esperando descer da montaria (por aperto) antes de usar o item
+-- v2.228 (pedido do usuario): em todo modo o Guild Token vem primeiro; o Return Charm so sem Token (nao marcado, sem
+-- item, em recarga ou nao teleportou). 10o campo = ID do item: vale o item que esta de fato na tecla (Char11 com as teclas
+-- trocadas: o "Guild Token" do F9 era o Return Charm)
 WBOT_FOLLOW_SC_ITENS = {
-	{"cbFollowCharm", "WBotFollowCharmOn", "ebFollowCharm", "WBotFollowCharm", "Stone City Return Charm", 1, 178, -516, true},
-	{"cbFollowToken", "WBotFollowTokenOn", "ebFollowToken", "WBotFollowToken", "Guild Token", 1, 241, -478, false},
+	{"cbFollowCharm", "WBotFollowCharmOn", "ebFollowCharm", "WBotFollowCharm", "Stone City Return Charm", 1, 178, -516, true, 1089},
+	{"cbFollowToken", "WBotFollowTokenOn", "ebFollowToken", "WBotFollowToken", "Guild Token", 1, 241, -478, false, 4034},
 }
 
 function WBOT_EmStoneCity(c, x, y)
@@ -15743,8 +18785,7 @@ function WBOT_EmStoneCity(c, x, y)
 	return nome ~= nil and string.sub(nome, 1, 10) == "Stone City"
 end
 
-function WBOT_FollowScTecla(it)
-	if WBOT_GetCfg(it[2]) ~= "1" then return nil end
+function WBOT_FollowScTeclaCampo(it)
 	local eb = WBOT_Filho(it[3])
 	local t = eb and eb:getText()
 	if type(t) ~= "string" or t == "" then t = WBOT_GetCfg(it[4]) end
@@ -15754,11 +18795,47 @@ function WBOT_FollowScTecla(it)
 	return t
 end
 
+-- ID do item no botao dessa tecla (nil = sem botao / vazio)
+function WBOT_FollowScItemTecla(tecla)
+	local bt = tecla and WBOT_BotaoDaTecla(tecla)
+	if bt == nil then return nil end
+	local ok, cid = pcall(function() return bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) end)
+	cid = ok and tonumber(cid or 0) or 0
+	if cid == 0 then return nil end
+	return cid
+end
+
+-- tecla do item (caixa marcada): a do campo dele, ou a do outro campo se o item esta la
+function WBOT_FollowScTecla(it)
+	if WBOT_GetCfg(it[2]) ~= "1" then return nil end
+	local minha = WBOT_FollowScTeclaCampo(it)
+	local naMinha = WBOT_FollowScItemTecla(minha)
+	if naMinha == it[10] then return minha end
+	for _, o in ipairs(WBOT_FOLLOW_SC_ITENS) do
+		if o ~= it then
+			local t = WBOT_FollowScTeclaCampo(o)
+			if WBOT_FollowScItemTecla(t) == it[10] then
+				WBOT.scTrocaLog = WBOT.scTrocaLog or {}
+				if WBOT_Log and WBOT.scTrocaLog[it[5]] ~= t then
+					WBOT.scTrocaLog[it[5]] = t
+					pcall(WBOT_Log, string.format("FOLLOW Stone City: %s is on key %s (keys swapped in the Team tab), using it", it[5], t))
+				end
+				return t
+			end
+			if naMinha == o[10] then return nil end      -- na minha tecla esta o outro item
+		end
+	end
+	return minha
+end
+
 -- custo do melhor caminho (andar ou com teleportes de estacao) de (c,x,y) ate (tc,tx,ty); 99999 = nao da
 function WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, ruim, agora)
 	local ok, p = pcall(WBOT_FollowPlano, c, x, y, tc, tx, ty, lv, ruim or {}, agora)
 	if ok and p then return p.custo end
-	if c == tc then return math.sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty)) end
+	if c == tc then
+		if WBOT.viagemTerreno then return (WBOT_DistAndando(c, x, y, tx, ty)) end   -- v2.226
+		return math.sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty))
+	end
 	if WBOT_FollowEhCave(c) or WBOT_FollowEhCave(tc) then return 99999 end
 	return WBOT_FOLLOW_K_MAPA
 end
@@ -15766,11 +18843,23 @@ end
 -- itens disponiveis agora (marcados, com tecla e botao na barra, e que valem aqui)
 function WBOT_FollowScItens(c)
 	local lst = {}
-	for i, it in ipairs(WBOT_FOLLOW_SC_ITENS) do
-		local tecla = WBOT_FollowScTecla(it)
-		if tecla and not (it[9] and WBOT_FollowEhCave(c)) and WBOT_BotaoDaTecla(tecla) then
-			table.insert(lst, i)
-		end
+	local gq = WBOT_Agora() < (WBOT.gqToken or 0)   -- v2.223: indo a Guild Demesne (mesmo com a caixa desmarcada / modo economico)
+	local token, charm = WBOT_FOLLOW_SC_ITENS[2], WBOT_FOLLOW_SC_ITENS[1]
+	-- Token: pela tecla ou direto da bolsa, fora da recarga
+	local function botao(it)
+		local t = WBOT_FollowScTecla(it)
+		return t and WBOT_BotaoDaTecla(t) or nil
+	end
+	local r = WBOT_Recarga(botao(token))
+	if r == nil and (gq or WBOT_GetCfg(token[2]) == "1") then
+		local _, oid = WBOT_AcharItem(WBOT_GQ_TOKEN)
+		if oid then r = uiItemGetBagItemMaskValueByObjectId and uiItemGetBagItemMaskValueByObjectId(oid) or 0 end
+	end
+	if r and r <= 0 then table.insert(lst, 2) end
+	-- Charm: nao funciona dentro de cave
+	if not (charm[9] and WBOT_FollowEhCave(c)) and not (gq and WBOT_EcoLigado())
+			and WBOT_Recarga(botao(charm)) ~= nil then
+		table.insert(lst, 1)
 	end
 	return lst
 end
@@ -15786,6 +18875,7 @@ function WBOT_FollowScVale(agora, F, m, c, x, y, dist)
 		if cave == nil then return nil end
 		tc, tx, ty = cave[4], cave[5], cave[6]
 	end
+	if WBOT_EcoAnda(c, tc, agora) and agora >= (WBOT.gqToken or 0) then return nil end   -- v2.220
 	local lv = WBOT_MeuNivel()
 	local daqui = WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, F.ruim, agora)
 	local deSC = WBOT_FOLLOW_SC_CUSTO + WBOT_FollowCusto(1, 178, -516, tc, tx, ty, lv, F.ruim, agora)
@@ -15885,12 +18975,25 @@ function WBOT_FollowStoneCity(agora, F, m, c, x, y, dist)
 		WBOT_FollowSt("Follow: stopping to use the item")
 		return true
 	end
-	-- 3) aperta o item (Charm, depois Token) e espera o pulo sem mexer em nada
+	-- 3) aperta o item (Token, depois Charm) e espera o pulo sem mexer em nada
 	while V.i <= table.getn(V.itens) do
 		local it = WBOT_FOLLOW_SC_ITENS[V.itens[V.i]]
 		local tecla = WBOT_FollowScTecla(it)
+		if tecla and WBOT_Recarga(WBOT_BotaoDaTecla(tecla)) == nil then tecla = nil end   -- sem botao / botao vazio
+		local oidT
+		if tecla == nil and V.itens[V.i] == 2 then   -- v2.223: sem tecla: direto da bolsa (v2.228: em todo modo)
+			local _
+			_, oidT = WBOT_AcharItem(WBOT_GQ_TOKEN)
+			if oidT then tecla = "bag" end
+		end
 		if tecla then
-			if WBOT_ApertarMontaria(tecla) then
+			local usou
+			if oidT then
+				usou = pcall(function() Local_Item_UseItemDispatcher:Use(oidT) end)
+			else
+				usou = WBOT_ApertarMontaria(tecla)
+			end
+			if usou then
 				V.vezes = (V.vezes or 0) + 1
 				V.tecla, V.nome = tecla, it[5]
 				V.ate, V.usoAte = agora + WBOT_FOLLOW_SC_ESPERA, agora + WBOT_FOLLOW_SC_USO
@@ -15917,7 +19020,7 @@ function WBOT_FollowScMontar(agora, F)
 	if mt == nil or agora < (WBOT.hpCaiuAte or 0) then F.montarAte = nil return false end
 	if agora >= (F.montarProx or 0) then
 		if (F.montarN or 0) >= 3 then F.montarAte = nil return false end
-		F.montarN, F.montarProx = (F.montarN or 0) + 1, agora + 4
+		F.montarN, F.montarProx = (F.montarN or 0) + 1, agora + WBOT_MontaEspera()
 		WBOT_ApertarMontaria(mt)
 		if WBOT_Log then pcall(WBOT_Log, "FOLLOW Stone City: mounting to go after him") end
 	end
@@ -15964,6 +19067,19 @@ function WBOT_FollowDefesaInicio(agora)
 	WBOT.followDefT = agora
 end
 
+-- v2.206: colega com o WBOT apanhando ha WBOT_FOLLOW_DEF_ESPERA s sem dizer qual mob (nao revidou)?
+WBOT_FOLLOW_DEF_ESPERA = 4
+function WBOT_FollowSemRevide(agora, F, nome)
+	F.semRev = F.semRev or {}
+	local v = F.semRev[nome]
+	if v == nil or agora - v.ult > 3 then
+		v = {desde = agora}
+		F.semRev[nome] = v
+	end
+	v.ult = agora
+	return agora - v.desde >= WBOT_FOLLOW_DEF_ESPERA
+end
+
 function WBOT_FollowApanhando(agora)
 	local t = WBOT.hpCaiuT
 	if t == nil or agora - t >= WBOT_FOLLOW_PANCADA then return false end
@@ -15972,10 +19088,12 @@ function WBOT_FollowApanhando(agora)
 end
 
 -- o TAB da defesa so pode pegar mob em combate (o tick chama com o alvo selecionado vivo)
-function WBOT_FollowSoLutaOk(agora, id, hp, maxhp)
+function WBOT_FollowSoLutaOk(agora, id, hp, maxhp, nome)
 	local FL = WBOT.followSoLuta
 	if FL == nil or agora >= FL.ate then return true end
 	if FL.id and id == FL.id then return true end
+	-- v2.202: mob que so ataca se for atacado (WBOT_PASSIVOS): a defesa pelo TAB nao pega, nem ferido
+	if WBOT_MobPassivo(nome) then return false end
 	if WBOT_FollowApanhando(agora) then return true end
 	if hp and maxhp and maxhp > 0 and hp < maxhp then return true end
 	if maxhp == nil then return true end   -- client sem vida maxima: nao filtra
@@ -15986,13 +19104,55 @@ end
 -- v2.142: colega do time apanhando perto de mim (campo de visao): {nome, inimigo (id ou nil), d} do mais perto
 WBOT_FOLLOW_DEFESA = 35        -- distancia (campo de visao) para defender um colega
 WBOT_FOLLOW_DEFESA_HP = 2.5    -- s depois do HP de um colega sem WBOT cair = ainda apanhando (v2.157: era 4)
+-- v2.216 (pedido do usuario): secao Follow, "Defend team members" (WBotFollowDef, ligada se nunca mexida) e "Only when
+-- his HP is below [N] %" (WBotFollowDefHpOn + WBotFollowDefHp, padrao 60). A % e da vida de quem esta apanhando;
+-- comecou a defender = vai ate a briga dele acabar (a cura subir a vida acima da % nao faz largar no meio).
+WBOT_FOLLOW_DEF_FICA = 5       -- s depois da ultima pancada nele = a briga acabou (a % vale de novo)
+function WBOT_FollowDefLigado()
+	return WBOT_GetCfg("WBotFollowDef") ~= "0"
+end
+
+function WBOT_FollowDefPct()   -- nil = defende com qualquer vida
+	if WBOT_GetCfg("WBotFollowDefHpOn") ~= "1" then return nil end
+	local eb = WBOT_Filho("ebFollowDefHp")
+	local v = eb and tonumber(eb:getText() or "")
+	if v == nil then v = tonumber(WBOT_GetCfg("WBotFollowDefHp") or "") end
+	return v or 60
+end
+
+-- posso defender esse membro agora? (so chamada com ele apanhando)
+function WBOT_FollowDefPode(agora, nome, hp, maxhp)
+	if not WBOT_FollowDefLigado() then return false end
+	local pct = WBOT_FollowDefPct()
+	if pct == nil then return true end
+	WBOT.followDefLib = WBOT.followDefLib or {}
+	local lib = WBOT.followDefLib
+	hp, maxhp = tonumber(hp), tonumber(maxhp)
+	local ja = lib[nome] ~= nil and agora - lib[nome] <= WBOT_FOLLOW_DEF_FICA
+	if ja or hp == nil or maxhp == nil or maxhp <= 0 or hp * 100 < pct * maxhp then
+		if not ja and hp and maxhp and maxhp > 0 and WBOT_Log then
+			pcall(WBOT_Log, string.format("FOLLOW %s HP %d%% below %d%%: defending", nome, math.floor(hp * 100 / maxhp), pct))
+		end
+		lib[nome] = agora
+		return true
+	end
+	return false
+end
+
+function WBOT_FollowDefClique(self, chave)
+	WBOT_SetCfg(chave, (self:getChecked() == true) and "1" or "0")
+	WBOT.followDefLib = nil
+	WBOT_FollowCarregar()
+end
+
 function WBOT_FollowDefesa(agora, c, x, y)
 	if uiTeamGetMemberInfo == nil or c == nil or x == nil then return nil end
+	if not WBOT_FollowDefLigado() then return nil end
 	WBOT.timeHpVisto = WBOT.timeHpVisto or {}
 	local me = WBOT_CfgNome()
 	local melhor
 	for i = 1, 4 do
-		local ok, _, _, _, _, online, _, nome, _, _, hp = pcall(uiTeamGetMemberInfo, i)
+		local ok, _, _, _, _, online, _, nome, _, _, hp, maxhp = pcall(uiTeamGetMemberInfo, i)
 		nome = (ok and nome ~= nil) and tostring(nome) or ""
 		if nome ~= "" and nome ~= me and online then
 			local luta, pos, _, _, _, ap = WBOT_FollowLerLuta(agora, nome)
@@ -16012,8 +19172,8 @@ function WBOT_FollowDefesa(agora, c, x, y)
 			end
 			if atacado and mc == c and mx then
 				local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
-				if d <= WBOT_FOLLOW_DEFESA and (melhor == nil or d < melhor.d) then
-					melhor = {nome = nome, inimigo = inimigo, d = d}
+				if d <= WBOT_FOLLOW_DEFESA and WBOT_FollowDefPode(agora, nome, hp, maxhp) and (melhor == nil or d < melhor.d) then
+					melhor = {nome = nome, inimigo = inimigo, d = d, arq = pos ~= nil}
 				end
 			end
 		end
@@ -16021,8 +19181,54 @@ function WBOT_FollowDefesa(agora, c, x, y)
 	return melhor
 end
 
+-- v2.225: o Follow guarda a POSICAO no time (First..Fourth). Quando o seguido cai, a lideranca passa a outro, a lista
+-- muda e quem seguia o Char30 passou a seguir o Char18 (22/12 17:16). Agora fica na mesma PESSOA: mudou de posicao = a
+-- escolha acompanha; saiu do time = espera ele voltar (WBOT_FOLLOW_PERDIDO s) antes de aceitar quem ficou no lugar.
+-- Clicar em First..Fourth escolhe de novo (WBOT_FollowAlvoClique zera).
+WBOT_FOLLOW_PERDIDO = 900
+function WBOT_FollowFixar(agora)
+	local n = WBOT_FollowAlvoN()
+	if n == nil or uiTeamGetMemberInfo == nil then return nil end
+	local P = WBOT.followPessoa
+	local nomes, algum = {}, false
+	for i = 1, 4 do
+		local ok, _, _, _, _, _, _, nome = pcall(uiTeamGetMemberInfo, i)
+		if ok and nome ~= nil and tostring(nome) ~= "" then nomes[i], algum = tostring(nome), true end
+	end
+	if not algum then return nil end         -- sem time (reset da cave): nao esquece quem eu sigo
+	if P == nil then
+		if nomes[n] then WBOT.followPessoa = {nome = nomes[n]} end
+		return nil
+	end
+	if nomes[n] == P.nome then P.sumiu = nil; return nil end
+	for i = 1, 4 do
+		if nomes[i] == P.nome then
+			P.sumiu = nil
+			WBOT_SetCfg("WBotFollowAlvo", tostring(i))
+			WBOT_FollowCarregar()
+			if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. P.nome .. " is now team member " .. i .. " (was " .. n .. "): still following him") end
+			return nil
+		end
+	end
+	if P.sumiu == nil then
+		P.sumiu = agora
+		if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. P.nome .. " left the team: waiting for him to come back") end
+	end
+	if agora - P.sumiu > WBOT_FOLLOW_PERDIDO then
+		WBOT.followPessoa = nil
+		return nil
+	end
+	return P.nome
+end
+
 function WBOT_Follow(agora)
 	if not WBOT_FollowLigado() then return false end
+	local okF, espera = pcall(WBOT_FollowFixar, agora)
+	if okF and espera then
+		if agora < (WBOT.hpCaiuAte or 0) then return false end    -- apanhando: a caca normal se defende
+		WBOT_FollowSt("Follow: waiting for " .. espera .. " to come back")
+		return true
+	end
 	local n = WBOT_FollowAlvoN()
 	if n == nil then
 		WBOT_FollowSt("Follow: choose who (Team panel)")
@@ -16040,10 +19246,16 @@ function WBOT_Follow(agora)
 	end
 	if m.hp and F.hp and m.hp < F.hp then F.hpCaiu = agora end
 	F.hp = m.hp
+	-- v2.223: o seguido esta pegando/entregando a quest de guilda: faco a minha parte (com o meu Guild Token)
+	local okG, rG = pcall(WBOT_GqSeguidor, agora, F, m.nome)
+	if not okG and WBOT_Log then pcall(WBOT_Log, "FOLLOW guild quest error: " .. tostring(rG)) end
+	if okG and rG then return true end
 	WBOT.followDist, WBOT.followDistT = nil, nil   -- v2.105: distancia ao seguido (a Fay nao segura o Follow longe dele)
 	local inimigo, posArq, teleArq, montArq, _, apanhaArq, sitArq, _, bolsaArq, _, areaArq = WBOT_FollowLerLuta(agora, m.nome)
 	if montArq ~= nil then m.montado = montArq end   -- v1.172: o arquivo vale mais que a lista de buffs do time
 	if posArq then m.c, m.x, m.y = posArq[1], posArq[2], posArq[3] end   -- v1.163: posicao do arquivo vale mais
+	if posArq then pcall(WBOT_FollowTrilhaAdd, agora, F, m) end   -- v2.206: trilha dele (seguir na cave)
+	if inimigo ~= nil and inimigo ~= 0 then WBOT.lutaTime = {id = inimigo, ate = agora + 0.6} end   -- v2.228
 	local emLuta = (inimigo ~= nil and inimigo ~= 0) or agora - (F.hpCaiu or -999) < WBOT_FOLLOW_LUTA
 	if emLuta then
 		if F.lutaDesde == nil then F.lutaDesde = agora end
@@ -16140,6 +19352,18 @@ function WBOT_Follow(agora)
 			WBOT.fayAreaTank = {area = areaArq or 0, ate = agora + 3}
 			local okF, rF = pcall(WBOT_FaySegura, agora, m.c, m.x, m.y, areaArq or 0, m.nome)
 			if not okF and WBOT_Log then pcall(WBOT_Log, "FAY safe error: " .. tostring(rF)) end
+			-- v2.228 (usuario: "ela fica parada enquanto poderia voltar a bater no boss"): na faixa segura bate no alvo do
+			-- tank com as skills (alcance 15, igual a cura); sem ataque normal, que anda ate o mob
+			if okF and rF == "faixa" and inimigo and inimigo ~= 0 and not WBOT_FaySemSkills()
+					and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, inimigo, 1.5, "fay " .. m.nome) then
+				local dA = WBOT_AlvoDist()
+				if dA == nil or dA <= WBOT_FAY_ATAQUE then
+					if WBOT_Montado() then WBOT.followMontadoAte = 0; WBOT_Desmontar(agora) return true end
+					WBOT.rangeDentro, WBOT.rangeAte = true, agora + 0.6
+					WBOT_Estado("Fay: attacking from a safe distance")
+					WBOT_Atacar(agora)
+				end
+			end
 		end
 		return true
 	end
@@ -16153,6 +19377,23 @@ function WBOT_Follow(agora)
 	-- quem esta sendo atacado perto, no campo de visao"): colega do time (o seguido ou outro) apanhando a ate
 	-- WBOT_FOLLOW_DEFESA de mim = luto ali: com o WBOT dele, o alvo dele; sem, a caca da TAB perto
 	local okDf, def = pcall(WBOT_FollowDefesa, agora, c, x, y)
+	-- v2.206 (usuario na HH: "ninguem mandou atacar os mobs"): colega com o WBOT apanhando sem dizer qual mob (o arquivo
+	-- so anuncia o alvo ja ferido) = nao dou TAB no mob mais perto (puxava grupo parado); sigo normal e ajudo quando o
+	-- arquivo dele disser o mob. Quem bate em MIM continua sendo atacado (a caca, apanhando).
+	-- Espera WBOT_FOLLOW_DEF_ESPERA s para ele revidar (ai o arquivo dele diz o mob e todos atacam o mesmo); so se ele
+	-- continuar apanhando sem revidar (parado, Fay) e que procuro o mob mais perto.
+	if okDf and def and def.arq and (def.inimigo == nil or def.inimigo == 0) and not WBOT_FollowApanhando(agora)
+			and not WBOT_FollowSemRevide(agora, F, def.nome) then
+		if WBOT_Log and agora >= (F.defSemLog or 0) then
+			F.defSemLog = agora + 10
+			pcall(WBOT_Log, string.format("FOLLOW %s under attack, enemy unknown: waiting for him to hit back (not pulling the nearest mob)", def.nome))
+		end
+		def = nil
+	end
+	-- v2.228: voltando depois de morrer (ou "Fight back outside" desligado e longe do seguido) nao paro para defender: um
+	-- apanhava na volta e todos desciam e lutavam ali
+	local correndo = WBOT_Correndo(agora)
+	if okDf and def and (correndo or (dist > WBOT_FOLLOW_LONGE and not WBOT_FbLigado())) then def = nil end
 	if okDf and def then
 		WBOT.followSoAlvo = nil
 		if WBOT.qProx and WBOT.qProx.follow then   -- como a v2.140: colega em luta = largo a ida ao NPC e ajudo
@@ -16164,6 +19405,7 @@ function WBOT_Follow(agora)
 			if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. def.nome .. " in battle: dropping the trip to take quest " .. tostring(q) .. ", going to help") end
 		end
 		WBOT.followMontadoAte = nil
+		WBOT.followSemPassivo = {ate = agora + 0.6, id = def.inimigo}   -- v2.202: TAB nao pega mob passivo
 		if def.inimigo and def.inimigo ~= 0 and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, def.inimigo, 1.5,
 				"defend " .. def.nome) then
 			WBOT_FollowSt("Follow: defending " .. def.nome)
@@ -16181,14 +19423,14 @@ function WBOT_Follow(agora)
 	end
 	-- v1.168: montaria: fora de batalha (ou longe dele) nunca desce; o WBOT_Desmontar respeita WBOT.followMontadoAte
 	local pertoDele = dist <= WBOT_FOLLOW_LONGE
-	if not (pertoDele and (emLuta or agora < (WBOT.hpCaiuAte or 0))) then
+	if correndo or not (pertoDele and (emLuta or agora < (WBOT.hpCaiuAte or 0))) then
 		WBOT.followMontadoAte = agora + 1.5
 		-- v1.172: Sync Mount (fora de batalha perto dele)
 		local okM, rM = pcall(WBOT_FollowMontaSync, agora, F, m, dist, c)
 		if okM and rM then return true end
 	end
 	-- apanhando: luta com quem bate se estou perto dele; longe, sigo montado (nao paro para brigar no caminho)
-	if WBOT_FollowApanhando(agora) and pertoDele then   -- v2.157: so pancada fresca, depois da ultima morte
+	if WBOT_FollowApanhando(agora) and pertoDele and not correndo then   -- v2.157: so pancada fresca, depois da ultima morte
 		if fayFollow then return fayOuCaca() end   -- v2.158: a Fay se afasta em vez de lutar
 		WBOT_FollowDefesaInicio(agora)   -- v2.157
 		WBOT_FollowSt("Follow: attacked, fighting")
@@ -16243,6 +19485,9 @@ function WBOT_Follow(agora)
 			return true
 		end
 		if fayFollow then return fayOuCaca() end   -- v2.158: Fay nao ataca o alvo do lider
+		-- v2.224 (HH no simulador): com parede entre nos dois, atacar o alvo dele daqui = correr contra a parede a luta
+		-- toda; primeiro chego do lado dele pelo A* (apanhando, luto onde estou)
+		if m.x and not WBOT_FollowApanhando(agora) and WBOT_FollowCaveAstar(agora, m, F, c, x, y, dist) then return true end
 		if falta > 0 then
 			WBOT_FollowSt(string.format("Follow: %s in battle, attack in %d s", m.nome, math.ceil(falta)))
 			return true
@@ -16251,7 +19496,11 @@ function WBOT_Follow(agora)
 		-- v2.129 (usuario: "o seguido matou o alvo e os seguidores buscam outro, mas ele nao atacou mais ninguem"):
 		-- com o WBOT dele (arquivo), so ataco o alvo dele; procurar o inimigo mais perto (TAB) so se eu apanho ou ele
 		-- esta apanhando agora. Sem o arquivo dele (sem WBOT), o HP dele caindo continua valendo (como antes).
-		local livre = WBOT_FollowApanhando(agora) or posArq == nil or apanhaArq == true   -- v2.157
+		-- v2.206: ele apanhando sem dizer qual mob nao libera mais o TAB (puxava o mob parado mais perto na HH)
+		local livre = WBOT_FollowApanhando(agora) or posArq == nil
+			or (apanhaArq == true and WBOT_FollowSemRevide(agora, F, m.nome)
+				and WBOT_FollowDefPode(agora, m.nome, m.hp, m.maxhp))   -- v2.216: defender o seguido tambem segue as caixas
+		WBOT.followSemPassivo = {ate = agora + 0.6, id = inimigo}   -- v2.202: TAB nao pega mob passivo
 		if inimigo ~= nil and inimigo ~= 0 and WBOT_AlvoPedir(agora, "time:follow", WBOT_PRIO_TIME, inimigo, 1.5,
 				"follow " .. m.nome) then   -- v2.0: arbitro (os filtros nao trocam o alvo)
 			WBOT_FollowSt("Follow: attacking " .. m.nome .. "'s target")
@@ -16376,7 +19625,7 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 				ia = tonumber(ia)
 				if ia and FQ.ac2[ia] == nil then
 					FQ.ac2[ia] = {agora, LR}
-					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " clicked to take quest " .. ia .. ": taking it now") end
+					if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " clicked to take quest " .. ia .. ": waiting for him to accept it") end
 				end
 			end
 		end
@@ -16431,9 +19680,19 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	local pedida = meu and LT.pede and LT.pede[string.gsub(tostring(meu), "[,:]", "_")]
 	local cand, visto = {}, {}
 	if pedida then table.insert(cand, pedida); visto[pedida] = true end
+	-- v2.190 (usuario: "os seguidores estao pegando a quest antes do seguido aceitar"): o clique dele no TryAccept so
+	-- abre a janela da quest; so pego quando ela aparece na lista de quests aceitas dele (linha 1 do qtem)
+	local temEle = {}
+	for _, q in ipairs(LT.lista) do temEle[q] = true end
 	for q, v in pairs(FQ.ac2) do
 		if agora - v[1] > WBOT_FOLLOW_Q_CLIQUE then FQ.ac2[q] = nil
-		else table.insert(cand, q); visto[q] = true end
+		elseif temEle[q] then
+			table.insert(cand, q); visto[q] = true
+			if not v.aceitoLog then
+				v.aceitoLog = true
+				if WBOT_Log then pcall(WBOT_Log, "FOLLOW " .. m.nome .. " accepted quest " .. q .. ": taking it now") end
+			end
+		end
 	end
 	for _, q in ipairs(LT.lista) do
 		if not visto[q] then table.insert(cand, q); visto[q] = true end
@@ -16507,6 +19766,7 @@ function WBOT_FollowLootPendente()
 	if not WBOT_LootLigado() then return false end
 	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
 	if tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid] then return true end
+	if WBOT_LootFilaTem(WBOT_Agora()) and (tid == nil or tid == 0 or (thp or 0) <= 0) then return true end   -- v2.228
 	return WBOT.ultimoAlvo ~= nil and not WBOT.lootados[WBOT.ultimoAlvo] and (tid == nil or tid == 0)
 end
 
@@ -16546,6 +19806,10 @@ function WBOT_FollowCarregar()
 		local cb = WBOT_Filho(it[1])
 		if cb then cb:SetChecked(WBOT_GetCfg(it[2]) == "1") end
 	end
+	local cd = WBOT_Filho("cbFollowDef")   -- v2.216
+	if cd then cd:SetChecked(WBOT_FollowDefLigado()) end
+	local cdh = WBOT_Filho("cbFollowDefHp")
+	if cdh then cdh:SetChecked(WBOT_GetCfg("WBotFollowDefHpOn") == "1") end
 	local cs2 = WBOT_Filho("cbFollowSit")   -- v2.96
 	if cs2 then cs2:SetChecked(WBOT_FollowSitLigado()) end
 	local cm = WBOT_Filho("cbFollowMonta")   -- v1.172
@@ -16567,7 +19831,7 @@ end
 
 function WBOT_FollowAlvoClique(self, n)
 	WBOT_SetCfg("WBotFollowAlvo", tostring(n))
-	WBOT.follow = nil
+	WBOT.follow, WBOT.followPessoa = nil, nil
 	WBOT_FollowCarregar()
 end
 
@@ -17108,8 +20372,11 @@ WBOT_GUARDA_LONGE = 150        -- mais longe que isto (ou outra cena) nao vou
 WBOT_GUARDA_AJUDA = 30         -- colega em luta a ate isto de quem encanta = luto junto
 WBOT_GUARDA_LUTA = 4           -- s depois da ultima pancada no time ainda lutando
 
+-- v2.200 (pedido do usuario: "o time esta indo defender quem encanta, para tudo que ta fazendo e vai; substitua por:
+-- ao player encantar tem que estar num raio de 10 do seguido"): a guarda saiu. Quem segue alguem so encanta perto dele
+-- (13_enc, WBOT_ENC_SEGUIDO). WBotGuarda = "1" liga a guarda antiga de novo.
 function WBOT_GuardaLigada()
-	return WBOT_GetCfg("WBotGuarda") ~= "0"
+	return WBOT_GetCfg("WBotGuarda") == "1"
 end
 
 -- estou encantando (campo 14 do meu arquivo)
@@ -17237,6 +20504,7 @@ function WBOT_Guarda(agora)
 		WBOT_PerseguirFim()
 		WBOT_Estado("Guard: watching " .. alvo.nome .. " (enhancing)")
 	end
+	WBOT_QPausarPrazos(agora)   -- v2.183
 	return true
 end
 end -- ===== fim 43_guarda.lua =====
@@ -17366,6 +20634,1583 @@ function WBOT_CaveModeOnUpdate(agora)
 	end
 end
 end -- ===== fim 44_cavemode.lua =====
+do -- ===== modulo 45_astar.lua =====
+-- WBOT modulo 45_astar: A* sobre o mapa de bloqueio da cave (v2.212; por enquanto a Snake Cave).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- WBOT_ASTAR_GRADE[cena] (src/dados, gerada do .blb) = onde se pode andar. WBOT_AstarIr(agora, fonte, cena, x, y) acha
+-- o caminho e leva o personagem trecho a trecho (retas livres, o que o uiWorldMap_AutoWalk consegue andar).
+-- A busca e feita em fatias (WBOT_ASTAR_FATIA nos por quadro) para nao travar o jogo.
+WBOT_ASTAR_FATIA = 1500
+WBOT_ASTAR_CHEGOU = 1.5      -- distancia que conta como "no ponto"
+WBOT_ASTAR_TRECHO = 40       -- trecho reto maximo
+WBOT_ASTAR_PARADO = 2        -- s sem sair do lugar = preso
+WBOT_ASTAR_TENTAR = 5        -- vezes preso no mesmo lugar antes de desistir
+WBOT_ASTAR_BLOQ = 20         -- s sem tentar o A* depois de desistir
+WBOT_ASTAR_PUNE = 200        -- custo extra de porta fechada / lugar onde fiquei preso
+WBOT_ASTAR_PUNE_T = 60       -- s que o lugar onde fiquei preso continua caro
+WBOT_ASTAR_CUSTO = {b = 3, c = 1.5, d = 1}   -- encostado na parede custa mais
+WBOT_ASTAR_G = {}            -- grades ja abertas
+
+function WBOT_AstarLigado() return WBOT_GetCfg("WBotAstar") ~= "0" end
+
+-- grade aberta: {x0, y0, w, h, c = {[indice] = custo}}; nil = cave sem grade
+function WBOT_AstarGrade(cena)
+	local d = cena and WBOT_ASTAR_GRADE and WBOT_ASTAR_GRADE[cena]
+	if d == nil then return nil end
+	local G = WBOT_ASTAR_G[cena]
+	if G then return G end
+	G = {x0 = d[1], y0 = d[2], w = d[3], h = d[4], c = {}, portas = d[6] or {}, pune = {}}
+	local i = 0
+	for _, linha in ipairs(d[5]) do
+		for letra, n in string.gfind(linha, "(%a)(%d+)") do
+			local custo = WBOT_ASTAR_CUSTO[letra]
+			n = tonumber(n)
+			if custo then for k = i + 1, i + n do G.c[k] = custo end end
+			i = i + n
+		end
+	end
+	WBOT_ASTAR_G[cena] = G
+	return G
+end
+
+function WBOT_AstarIdx(G, x, y)
+	local gx, gy = math.floor(x + 0.5) - G.x0, math.floor(y + 0.5) - G.y0
+	if gx < 0 or gy < 0 or gx >= G.w or gy >= G.h then return nil end
+	return gy * G.w + gx + 1
+end
+
+function WBOT_AstarXY(G, i)
+	local gx = math.mod(i - 1, G.w)
+	return G.x0 + gx, G.y0 + (i - 1 - gx) / G.w
+end
+
+-- celula livre mais perto (ate 8)
+function WBOT_AstarLivre(G, x, y)
+	local i = WBOT_AstarIdx(G, x, y)
+	if i and G.c[i] then return i end
+	for r = 1, 8 do
+		local mi, md
+		for dx = -r, r do
+			for dy = -r, r do
+				if math.abs(dx) == r or math.abs(dy) == r then
+					local k = WBOT_AstarIdx(G, x + dx, y + dy)
+					local d = dx * dx + dy * dy
+					if k and G.c[k] and (md == nil or d < md) then mi, md = k, d end
+				end
+			end
+		end
+		if mi then return mi end
+	end
+	return nil
+end
+
+-- a reta entre dois lugares e livre? maxc = custo maximo aceito por celula (1.5 = longe da parede; 3 = pode encostar)
+function WBOT_AstarReta(G, ax, ay, bx, by, maxc)
+	local dx, dy = bx - ax, by - ay
+	local n = math.ceil(math.sqrt(dx * dx + dy * dy) * 2)
+	for k = 0, n do
+		local t = n > 0 and k / n or 0
+		local i = WBOT_AstarIdx(G, ax + dx * t, ay + dy * t)
+		local c = i and G.c[i]
+		if c == nil or c > maxc or (G.extra and G.extra[i]) then return false end
+	end
+	return true
+end
+
+-- custo extra: portas (NPC) que ainda estao la e lugares onde fiquei preso
+function WBOT_AstarExtra(agora, G)
+	local e, tem = {}, false
+	local function marca(x, y, r)
+		for dx = -r, r do
+			for dy = -r, r do
+				local k = WBOT_AstarIdx(G, x + dx, y + dy)
+				if k then e[k] = WBOT_ASTAR_PUNE; tem = true end
+			end
+		end
+	end
+	for _, p in ipairs(G.portas) do
+		if table.getn(WBOT_RotaObjs(p[1])) > 0 then marca(p[3], p[4], 5) end
+	end
+	local vivos = {}
+	for _, p in ipairs(G.pune) do
+		if agora < p[3] then table.insert(vivos, p); marca(p[1], p[2], p[4]) end
+	end
+	G.pune = vivos
+	G.extra = tem and e or nil
+end
+
+-- comeca uma busca; nil = sem celula livre perto de um dos dois
+function WBOT_AstarBusca(agora, cena, ax, ay, bx, by)
+	local G = WBOT_AstarGrade(cena)
+	if G == nil then return nil end
+	WBOT_AstarExtra(agora, G)
+	local ini, fim = WBOT_AstarLivre(G, ax, ay), WBOT_AstarLivre(G, bx, by)
+	if ini == nil or fim == nil then return nil end
+	local fx, fy = WBOT_AstarXY(G, fim)
+	return {G = G, cena = cena, ini = ini, fim = fim, fx = fx, fy = fy, x = bx, y = by,
+		g = {[ini] = 0}, ant = {}, feito = {}, hn = 1, hi = {ini}, hf = {0}, nos = 0}
+end
+
+-- avanca a busca ate "n" nos; devolve nil (continua), false (sem caminho) ou a lista de indices do caminho
+function WBOT_AstarPasso(B, n)
+	local G, g, ant, feito, hi, hf = B.G, B.g, B.ant, B.feito, B.hi, B.hf
+	local custo, extra, w, x0, y0 = G.c, G.extra, G.w, G.x0, G.y0
+	local fgx, fgy = B.fx - x0, B.fy - y0
+	local hn = B.hn
+	local mod, abs = math.mod, math.abs
+	while n > 0 do
+		if hn == 0 then B.hn = 0 return false end
+		-- tira o menor F do monte
+		local i = hi[1]
+		local ui, uf = hi[hn], hf[hn]
+		hi[hn], hf[hn] = nil, nil
+		hn = hn - 1
+		if hn > 0 then
+			local p = 1
+			while true do
+				local f = p * 2
+				if f > hn then break end
+				if f < hn and hf[f + 1] < hf[f] then f = f + 1 end
+				if hf[f] >= uf then break end
+				hi[p], hf[p] = hi[f], hf[f]
+				p = f
+			end
+			hi[p], hf[p] = ui, uf
+		end
+		if not feito[i] then
+			feito[i] = true
+			n = n - 1
+			B.nos = B.nos + 1
+			if i == B.fim then
+				B.hn = hn
+				local inv, c = {}, i
+				while c do table.insert(inv, c); c = ant[c] end
+				local cam, k = {}, table.getn(inv)
+				while k > 0 do table.insert(cam, inv[k]); k = k - 1 end
+				return cam
+			end
+			local gx = mod(i - 1, w)
+			local gy = (i - 1 - gx) / w
+			local gi = g[i]
+			for dx = -1, 1 do
+				local nx = gx + dx
+				if nx >= 0 and nx < w then
+					for dy = -1, 1 do
+						local j = i + dy * w + dx
+						local c = custo[j]
+						if c and not feito[j] and (dx == 0 or dy == 0 or (custo[i + dx] and custo[i + dy * w])) then
+							if extra and extra[j] then c = c + extra[j] end
+							local ng = gi + ((dx == 0 or dy == 0) and c or c * 1.414)
+							local velho = g[j]
+							if velho == nil or ng < velho then
+								g[j], ant[j] = ng, i
+								local ax, ay = abs(nx - fgx), abs(gy + dy - fgy)
+								local f = ng + (ax > ay and ax + 0.414 * ay or ay + 0.414 * ax)
+								hn = hn + 1
+								local p = hn
+								while p > 1 do
+									local pai = math.floor(p / 2)
+									if hf[pai] <= f then break end
+									hi[p], hf[p] = hi[pai], hf[pai]
+									p = pai
+								end
+								hi[p], hf[p] = j, f
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	B.hn = hn
+	return nil
+end
+
+-- caminho celula a celula -> pontos ligados por retas livres (so encosta na parede onde o caminho ja encosta)
+function WBOT_AstarCortar(G, cam)
+	local n = table.getn(cam)
+	local pts, a = {}, 1
+	local function xy(k) local x, y = WBOT_AstarXY(G, cam[k]); return x, y end
+	while a < n do
+		local ax, ay = xy(a)
+		local melhor, maxc = a + 1, G.c[cam[a]]
+		for b = a + 1, n do
+			local c = G.c[cam[b]]
+			if c > maxc then maxc = c end
+			local bx, by = xy(b)
+			local dx, dy = bx - ax, by - ay
+			if dx * dx + dy * dy > WBOT_ASTAR_TRECHO * WBOT_ASTAR_TRECHO then break end
+			if WBOT_AstarReta(G, ax, ay, bx, by, math.max(maxc, 1.5)) then melhor = b end
+		end
+		local bx, by = xy(melhor)
+		table.insert(pts, {bx, by})
+		a = melhor
+	end
+	return pts
+end
+
+-- roda a busca pendente (OnUpdate, todo quadro)
+function WBOT_AstarTick()
+	local S = WBOT.astar
+	local B = S and S.busca
+	if B == nil then return end
+	local r = WBOT_AstarPasso(B, WBOT_ASTAR_FATIA)
+	if r == nil then return end
+	S.busca = nil
+	if r == false then
+		S.falhou = "no way"
+		return
+	end
+	S.pts = WBOT_AstarCortar(B.G, r)
+	S.k, S.pediu, S.dx, S.dy = 1, nil, B.x, B.y
+	S.parT = nil
+	local soma = 0
+	for k = 2, table.getn(r) do
+		local ax, ay = WBOT_AstarXY(B.G, r[k - 1])
+		local bx, by = WBOT_AstarXY(B.G, r[k])
+		soma = soma + math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+	end
+	S.compr = soma
+	if S.ini == nil then S.ini = WBOT_Agora() end
+	if S.logX == nil or math.abs(S.logX - B.x) + math.abs(S.logY - B.y) > 15 or S.presos > 0 then
+		S.logX, S.logY = B.x, B.y
+		WBOT_Log(string.format("ASTAR %s: path to %d,%d = %d long, %d points (%d cells searched)", S.fonte, B.x, B.y,
+			soma, table.getn(S.pts), B.nos))
+	end
+end
+
+-- "sem" = nao da (sem grade, desligado, ou desistiu ha pouco): quem chama usa o jeito antigo;
+-- "andando" = calculando ou no caminho; "chegou" = no destino
+function WBOT_AstarIr(agora, fonte, cena, x, y, sempre)
+	local c, mx, my = WBOT_Posicao()
+	if c == nil or c ~= cena or x == nil or not (sempre or WBOT_AstarLigado()) then return "sem" end
+	local G = WBOT_AstarGrade(cena)
+	if G == nil then return "sem" end
+	local S = WBOT.astar
+	if S and (S.fonte ~= fonte or S.cena ~= cena or agora - S.visto > 3) then S = nil end
+	if S == nil then
+		S = {fonte = fonte, cena = cena, presos = 0, k = 1, visto = agora}
+		WBOT.astar = S
+	end
+	S.visto = agora
+	if S.bloqAte then
+		if agora < S.bloqAte then return "sem" end
+		S.bloqAte, S.presos, S.pts = nil, 0, nil
+	end
+	local dd = math.sqrt((x - mx) * (x - mx) + (y - my) * (y - my))
+	if dd <= WBOT_ASTAR_CHEGOU then return "chegou" end
+	local function desiste(motivo)
+		S.bloqAte, S.busca, S.motivo = agora + WBOT_ASTAR_BLOQ, nil, motivo
+		WBOT_Log(string.format("ASTAR %s: gave up at %d,%d going to %d,%d: %s", fonte, mx, my, x, y, motivo))
+		return "sem"
+	end
+	if S.falhou then
+		local m = S.falhou
+		S.falhou = nil
+		return desiste(m)
+	end
+	-- caminho novo: o primeiro, ou o destino mudou (quem segue: ele andou)
+	local mudou = S.dx and math.abs(S.dx - x) + math.abs(S.dy - y) > math.max(2, dd * 0.15)
+	if S.busca == nil and (S.pts == nil or mudou) then
+		S.busca = WBOT_AstarBusca(agora, cena, mx, my, x, y)
+		if S.busca == nil then return desiste("no free cell near") end
+		if S.pts == nil then return "andando" end
+	end
+	if S.pts == nil then return "andando" end
+	local n = table.getn(S.pts)
+	-- ponto alcancado, ou ja vejo o seguinte em linha reta livre: passa adiante (anda sem parar em cada quina)
+	while S.k < n do
+		local p, q = S.pts[S.k], S.pts[S.k + 1]
+		local d = math.sqrt((p[1] - mx) * (p[1] - mx) + (p[2] - my) * (p[2] - my))
+		if d <= WBOT_ASTAR_CHEGOU or (d <= 8 and WBOT_AstarReta(G, mx, my, q[1], q[2], 1.5)) then
+			S.k = S.k + 1
+		else
+			break
+		end
+	end
+	local p = S.pts[S.k]
+	if p == nil then S.pts = nil return "chegou" end
+	if S.k == n and math.abs(p[1] - mx) + math.abs(p[2] - my) <= 1.5 and not mudou then return "chegou" end
+	-- preso?
+	if S.parT == nil or math.abs(mx - S.parX) + math.abs(my - S.parY) > 1 then
+		S.parT, S.parX, S.parY = agora, mx, my
+	elseif agora - S.parT >= WBOT_ASTAR_PARADO then
+		S.parT, S.pediu = agora, nil
+		S.presos = S.presos + 1
+		if S.presX == nil or math.abs(mx - S.presX) + math.abs(my - S.presY) > 25 then
+			S.presos, S.presX, S.presY = 1, mx, my      -- outro lugar: recomeca a conta
+		end
+		if S.presos > WBOT_ASTAR_TENTAR then return desiste("stuck " .. S.presos .. " times") end
+		if S.presos >= 2 then            -- 1a vez so pede de novo; depois o lugar a frente fica caro (raio 2, 4, 8, 16)
+			local d = math.max(1, math.sqrt((p[1] - mx) * (p[1] - mx) + (p[2] - my) * (p[2] - my)))
+			table.insert(G.pune, {mx + (p[1] - mx) / d * 2.5, my + (p[2] - my) / d * 2.5, agora + WBOT_ASTAR_PUNE_T,
+				math.min(16, math.pow(2, S.presos - 1))})
+			S.busca = WBOT_AstarBusca(agora, cena, mx, my, x, y)
+			S.recalc = (S.recalc or 0) + 1
+			WBOT_Log(string.format("ASTAR %s: stuck at %d,%d going to %d,%d: new path", fonte, mx, my, p[1], p[2]))
+			return "andando"
+		end
+	end
+	if S.pediu ~= S.k then
+		S.pediu = S.k
+		pcall(WBOT_Andar, fonte, cena, p[1], p[2])
+	end
+	return "andando"
+end
+
+-- ===== comandos de teste =====
+-- "-wir x y" anda ate a coordenada na cave atual pelo A* (bot ligado ou nao; nao luta no caminho); "-wir" para.
+-- "-wastar" liga/desliga o A* no Follow e na Fay.
+function WBOT_AstarComando(msg)
+	if msg == "-wastar" then
+		local liga = not WBOT_AstarLigado()
+		WBOT_SetCfg("WBotAstar", liga and "1" or "0")
+		WBOT.astar = nil
+		uiClientMsg("WBOT: A* path in caves " .. (liga and "ON" or "OFF") .. ".", true)
+		return true
+	end
+	if msg == "-wir" then
+		uiClientMsg(WBOT.wir and "WBOT: walk stopped." or "WBOT: type -wir x y (example: -wir 117 -139).", true)
+		WBOT_AstarParar()
+		return true
+	end
+	local _, _, x, y = string.find(msg or "", "^%-wir%s+%[?(%-?%d+)[%s,;]+(%-?%d+)%]?%s*$")
+	if x == nil then return false end
+	x, y = tonumber(x), tonumber(y)
+	local c, mx, my = WBOT_Posicao()
+	if WBOT_AstarGrade(c) == nil then
+		uiClientMsg("WBOT: -wir works only inside Snake Cave for now.", true)
+	elseif not WBOT_AstarLigado() then
+		uiClientMsg("WBOT: the A* is OFF (type -wastar).", true)
+	elseif WBOT_AstarLivre(WBOT_AstarGrade(c), x, y) == nil then
+		uiClientMsg(string.format("WBOT: %d,%d is inside a wall.", x, y), true)
+	else
+		WBOT.astar = nil
+		WBOT.wir = {c = c, x = x, y = y, t = WBOT_Agora()}
+		uiClientMsg(string.format("WBOT: walking to %d,%d (type -wir to stop).", x, y), true)
+		WBOT_Log(string.format("ASTAR test: from %d,%d to %d,%d", mx, my, x, y))
+	end
+	return true
+end
+
+function WBOT_AstarParar()
+	if WBOT.wir == nil then return end
+	WBOT.wir = nil
+	local c, x, y = WBOT_Posicao()
+	if c then pcall(WBOT_Andar, "wir", c, x, y) end
+end
+
+-- o teste em andamento (OnUpdate)
+function WBOT_AstarTeste(agora)
+	local W = WBOT.wir
+	if W == nil or agora < (W.prox or 0) then return end
+	W.prox = agora + 0.1
+	if uiUserIsDead() == true then WBOT.wir = nil return end
+	local r = WBOT_AstarIr(agora, "wir", W.c, W.x, W.y)
+	local S = WBOT.astar
+	if r == "andando" then
+		if S and S.pts and not W.disse then
+			W.disse = true
+			uiClientMsg(string.format("WBOT: path found: %d long, %d points.", S.compr or 0, table.getn(S.pts)), true)
+		end
+		return
+	end
+	local txt
+	if r == "chegou" then
+		txt = string.format("arrived in %d s, %d recalculation(s)", agora - W.t, S and S.recalc or 0)
+	else
+		local _, mx, my = WBOT_Posicao()
+		txt = string.format("could not get there (%s), stopped at %s,%s", S and S.motivo or "left the cave", tostring(mx), tostring(my))
+	end
+	WBOT.wir = nil
+	uiClientMsg("WBOT: " .. txt .. ".", true)
+	WBOT_Log("ASTAR test: " .. txt)
+end
+end -- ===== fim 45_astar.lua =====
+do -- ===== modulo 46_cavequest.lua =====
+-- WBOT modulo 46_cavequest: Snake Cave pela lista da quest de guilda (v2.218).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- Pedido do usuario: quest de guilda 476 (Stone of Sword; a 456, de reputacao, pede os mesmos mobs): matar exatamente a
+-- lista, com o time todo, e so seguir quando todos completarem. Modo "2G" da aba Caves. Cada WBOT dentro da cave grava
+-- os contadores "n/m" da quest dele (wbot_kill_<nome>.txt); quem puxa a rota (o capitao, ou quem roda o modo se o
+-- capitao nao roda) para em cada grupo, espera o time chegar perto, mata so os mobs que alguem ainda precisa e pula o
+-- grupo cujo mob todos ja completaram. Entre um ponto e outro anda pelo A* (rota.direto, v2.213).
+-- Pontos na melhor ordem andando (distancias no .blb, 22/12). m = mobs do ponto; res = so se ainda faltar com o
+-- contador lido; npc = acao da rota desenhada (WBOT_CAVE_ACAO); apos = so se o ponto anterior foi feito agora;
+-- fim = so estando na ultima sala (o Soul of Snake Demon faz nascer a saida ali; sem ele, a volta e de ~800).
+WBOT_KILL = {["2G"] = {cena = 2, nome = "Snake Cave", quests = {476, 456}, pega = {476}, rep = 456,
+	alvos = {{146, "Elite Jungle King Boa", 6}, {147, "Elite Servant of Snake Head", 6}, {148, "Elite Snake Captor", 6},
+		{149, "Elite Snake Head", 6}, {154, "Elite Golden Horn Boa", 6}, {155, "Elite Captain of Snake Head", 6},
+		{156, "Dicephalous Snake", 1}, {158, "Avatar of Snake Demon", 1}},
+	pontos = {
+		{370, -123, m = {146}}, {418, -74, m = {146}}, {npc = 176, m = {156}},
+		{324, -74, m = {146}}, {316, -55, m = {146}}, {318, -105, m = {146}},
+		{329, -148, m = {146}, res = true}, {300, -43, m = {146}, res = true}, {319, -184, m = {146}, res = true},
+		{380, -207, m = {146}, res = true},
+		-- espiral, na ordem do caminho ate o Avatar
+		{237, -143, m = {147, 148}}, {199, -172, m = {147}}, {58, -208, m = {147}}, {46, -167, m = {147, 148}},
+		{43, -102, m = {147}}, {172, -97, m = {148}}, {169, -178, m = {147, 149}}, {82, -183, m = {149}},
+		{79, -109, m = {149}}, {157, -160, m = {148, 149}}, {96, -172, m = {149}}, {96, -122, m = {148, 149}},
+		{141, -148, m = {148, 149}}, {107, -142, m = {149}},
+		-- o Avatar abre a porta 173 e o Ghost Wind Tao a 179 (a ultima sala)
+		{npc = 158, m = {158, 154, 155}}, {npc = 180, apos = true}, {depois = 180, apos = true},
+		{200, -78, m = {147}}, {204, -45, m = {148}}, {npc = 157, m = {154, 155}},
+		{22, 185, m = {154, 155}}, {16, 202, m = {154}}, {34, 221, m = {154}}, {69, 221, m = {154, 155}},
+		{98, 221, m = {154}}, {112, 212, m = {155}}, {112, 190, m = {155}}, {74, 182, m = {154}, res = true},
+		{npc = 159, fim = true},
+	}},
+-- v2.224 (pedido do usuario): Happiness Hall, quests de guilda 477 (nivel 23+, guilda 3+, predio 3+) e 478 (nivel 28+,
+-- guilda 4+, predio 4+), feitas juntas na mesma volta; 459 (reputacao) pede os mobs da 477 + Elite Lecher. lista = o que
+-- cada quest pede: mob que nenhuma quest aceita pede conta como feito. Sem portas; pontos no centro de cada par de
+-- spawns (npclocation_fb002, a ate 5), na ordem de menor caminho andando no .blb (~1420 ate a saida do Servant Child,
+-- ao lado do ultimo boss).
+["3G"] = {cena = 3, nome = "Happiness Hall", quests = {477, 478, 459}, pega = {477, 478}, rep = 459,
+	lista = {
+		[477] = {[267] = 1, [268] = 1, [269] = 1, [270] = 1, [260] = 1, [263] = 1},
+		[478] = {[271] = 1, [276] = 1, [277] = 1, [262] = 1, [264] = 1, [266] = 1},
+		[459] = {[267] = 1, [268] = 1, [269] = 1, [270] = 1, [271] = 1, [260] = 1, [263] = 1},
+	},
+	alvos = {{267, "Elite Bandit", 8}, {268, "Elite Mace Fatso", 8}, {269, "Elite Blackshirt Bandit", 8},
+		{270, "Elite Play Boy", 8}, {271, "Elite Lecher", 6}, {276, "Elite Monk Ranger", 6},
+		{277, "Elite Axe Monk Soldier", 6}, {260, "Monk Mao Tai", 1}, {263, "Fa-Yuan", 1}, {266, "Zaton", 1},
+		{262, "Green Robe Master", 1}, {264, "Buddhist Monk Purple Moon", 1}},
+	pontos = {
+		{102, 46, m = {267}}, {133, 44, m = {267}}, {146, 100, m = {267}}, {175, 81, m = {267}},
+		{151, 80, m = {267}, res = true}, {135, 72, m = {267}, res = true}, {113, 107, m = {267}, res = true},
+		{87, 106, m = {267}, res = true}, {105, 167, m = {267}, res = true}, {62, 206, m = {267}, res = true},
+		{187, 115, m = {268}}, {npc = 260, m = {260}}, {208, 150, m = {268}}, {191, 150, m = {268}}, {215, 190, m = {268}},
+		{185, 190, m = {268}, res = true}, {167, 164, m = {268}, res = true}, {205, 85, m = {268}, res = true},
+		{272, 193, m = {270}}, {287, 175, m = {270}}, {302, 199, m = {270}}, {325, 190, m = {270}}, {317, 180, m = {270}},
+		{337, 180, m = {270}, res = true},
+		{323, 161, m = {269}}, {316, 139, m = {269}}, {296, 144, m = {269}}, {285, 145, m = {269}}, {npc = 263, m = {263}},
+		{366, 135, m = {269}},
+		{339, 147, m = {269}, res = true}, {296, 133, m = {269}, res = true}, {285, 132, m = {269}, res = true},
+		{368, 156, m = {271}}, {368, 189, m = {271}}, {393, 183, m = {271}},
+		{380, 172, m = {271}, res = true}, {402, 175, m = {271}, res = true}, {381, 160, m = {271}, res = true},
+		{412, 163, m = {271}, res = true},
+		{393, 149, m = {266}}, {npc = 262, m = {262}},
+		{454, 149, m = {276}}, {449, 130, m = {276}}, {460, 120, m = {276}},
+		{455, 102, m = {276}, res = true}, {459, 170, m = {276}, res = true},
+		{477, 109, m = {277}}, {498, 92, m = {277}}, {500, 128, m = {277}},
+		{516, 94, m = {277}, res = true}, {516, 129, m = {277}, res = true},
+		{npc = 264, m = {264}},
+	}}}
+WBOT_KILL_VAZIO = 1.5       -- s no ponto sem achar mob da lista = grupo limpo
+WBOT_KILL_ESPERA = 120      -- s no maximo esperando o time chegar em cada ponto
+-- v2.222 (Char30 na espiral, 22/12): distancia do jogo (20 a 25 por unidade). Os mobs de cada ponto nascem a ate 5,5 dele e
+-- os do outro lado da parede a partir de 15 (npclocation x .blb); com 330 (e com o TAB, sem limite) o bot mirava neles
+-- e ficava 8 s parado em cada um
+WBOT_KILL_DIST = 210
+WBOT_KILL_PRESO = 2.5       -- s parado, sem tirar vida do alvo, = nao da para chegar nele daqui
+WBOT_KILL_PRESO_D = 70      -- distancia do jogo (~3): mais perto que isso esta batendo, nao preso
+WBOT_KILL_FORA = 60         -- s sem mirar nele de novo (so ate mudar de ponto)
+WBOT_KILL_VALE = 10         -- s que o arquivo de um membro vale sem mudar
+
+function WBOT_KillDaCena(cena)
+	for _, k in pairs(WBOT_KILL) do if k.cena == cena then return k end end
+	return nil
+end
+
+-- rota do modo: os pontos da tabela + os pontos de acao da rota desenhada
+WBOT_KILL_CACHE = {}
+function WBOT_CaveRotaKill(chave, rota, acao)
+	local K = WBOT_KILL[chave]
+	if K == nil or rota == nil or acao == nil then return rota end
+	if WBOT_KILL_CACHE[rota] then return WBOT_KILL_CACHE[rota] end
+	local function acha(npc)
+		for i, p in ipairs(rota) do
+			local ac = p[3] == 2 and acao[p[6]]
+			if ac and ac.npc == npc then return i end
+		end
+		return nil
+	end
+	local nova = {direto = true, kill = K}
+	for _, t in ipairs(K.pontos) do
+		local q
+		if t.npc then
+			local o = rota[acha(t.npc) or 0]
+			if o then q = {o[1], o[2], o[3], o[4], o[5], o[6]} end
+			if o == nil and WBOT_Log then pcall(WBOT_Log, "CAVE quest: no action point for NPC " .. t.npc) end
+		elseif t.depois then
+			local o = rota[(acha(t.depois) or -1) + 1]
+			if o then q = {o[1], o[2], 0, o[4], o[5]} end
+		else
+			q = {t[1], t[2], 1}
+		end
+		if q then
+			q.k, q.m, q.res, q.apos, q.fim, q.npc = true, t.m, t.res, t.apos, t.fim, t.npc
+			if t.m then
+				for _, a in ipairs(K.alvos) do if a[1] == t.m[1] then q.nome = a[2] end end
+			end
+			table.insert(nova, q)
+		end
+	end
+	WBOT_KILL_CACHE[rota] = nova
+	return nova
+end
+
+-- meus contadores: id da quest, {[tipo] = {feitos, pedidos}} (tipo sem contador no texto = nao aparece)
+function WBOT_KillMeus(K)
+	local tem = {}
+	for _, v in ipairs(WBOT_QLista()) do tem[v[1]] = true end
+	local primeira, soma, falta = 0, {}, {}   -- v2.224: varias quests ao mesmo tempo (K.lista): o que falta mais em cada mob
+	for _, q in ipairs(K.quests) do
+		if tem[q] then
+			local r = {}
+			local info = uiTaskGetTaskInfo(q)
+			local d = info and info.Detail
+			local linhas = d and WBOT_QLinhas((d["target"] or "") .. (d["request"] or "")) or {}
+			for _, a in ipairs(K.alvos) do
+				for k, l in ipairs(linhas) do
+					if r[a[1]] == nil and string.find(l[1], a[2], 1, true) then
+						local _, _, n, m = string.find(l[1], "(%d+)%s*/%s*(%d+)")
+						local pr = linhas[k + 1]
+						if n == nil and pr and not string.find(pr[1], "%a%a%a") then
+							_, _, n, m = string.find(pr[1], "(%d+)%s*/%s*(%d+)")
+						end
+						if n then r[a[1]] = {tonumber(n), tonumber(m)} end
+					end
+				end
+			end
+			if uiTaskCanFinishTask(q) == true then
+				for _, a in ipairs(K.alvos) do r[a[1]] = {a[3], a[3]} end
+			end
+			if K.lista == nil then return q, r end
+			if primeira == 0 then primeira = q end
+			for _, a in ipairs(K.alvos) do
+				if K.lista[q][a[1]] then
+					local c, s = r[a[1]], soma[a[1]]
+					if c == nil then falta[a[1]] = true
+					elseif s == nil or c[2] - c[1] > s[2] - s[1] then soma[a[1]] = c end
+				end
+			end
+		end
+	end
+	if primeira == 0 then return 0, {} end
+	for _, a in ipairs(K.alvos) do
+		if falta[a[1]] then soma[a[1]] = nil                      -- pedido, sem contador no texto
+		elseif soma[a[1]] == nil then soma[a[1]] = {0, 0} end     -- nenhuma quest minha pede
+	end
+	return primeira, soma
+end
+
+function WBOT_KillArq(nome)
+	return WBOT_CFG_DIR .. "wbot_kill_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+end
+
+-- todo WBOT carregado dentro da cave grava (bot ligado, seguindo ou parado): "seq quest tipo:n/m,..."
+function WBOT_KillGravar(agora, me, cc)
+	local K = cc and WBOT_KillDaCena(cc)
+	if K == nil or me == nil or agora < (WBOT.killGravaProx or 0) then return end
+	WBOT.killGravaProx = agora + 1
+	local q, r = WBOT_KillMeus(K)
+	local t = {}
+	for _, a in ipairs(K.alvos) do
+		if r[a[1]] then table.insert(t, a[1] .. ":" .. r[a[1]][1] .. "/" .. r[a[1]][2]) end
+	end
+	WBOT.killSeq = (WBOT.killSeq or 0) + 1
+	local txt = table.concat(t, ",")
+	if WBOT.killLog ~= q .. txt then
+		WBOT.killLog = q .. txt
+		WBOT_Log("CAVE quest " .. q .. " " .. (txt ~= "" and txt or "(no counters in the quest text)"))
+	end
+	local ok, f = pcall(io.open, WBOT_KillArq(me), "w")
+	if ok and f then
+		f:write(WBOT.killSeq .. " " .. q .. " " .. txt .. "\n")
+		f:close()
+	end
+end
+
+function WBOT_KillLer(agora, nome)
+	local ls = WBOT_LerLinhas(WBOT_KillArq(nome), 1)
+	if ls == nil or ls[1] == nil then return nil end
+	local _, _, seq, q, resto = string.find(ls[1], "^(%d+) (%d+) ?(.*)$")
+	if seq == nil then return nil end
+	WBOT.killVisto = WBOT.killVisto or {}
+	local v = WBOT.killVisto[nome]
+	if v == nil or v[1] ~= seq then v = {seq, agora}; WBOT.killVisto[nome] = v end
+	if agora - v[2] > WBOT_KILL_VALE then return nil end
+	local r = {}
+	for t, n, m in WBOT_Itera(resto or "", "(%d+):(%d+)/(%d+)") do r[tonumber(t)] = {tonumber(n), tonumber(m)} end
+	return tonumber(q), r
+end
+
+-- membros do time com o WBOT vivo dentro da cave (rodando a rota ou seguindo)
+function WBOT_KillTime(agora, cena)
+	local r = {caveTime = true, espera = WBOT_KILL_ESPERA}
+	if uiTeamGetMemberInfo == nil then return r end
+	for n = 1, 4 do
+		local ok, _, _, capitao, _, online, _, nome = pcall(uiTeamGetMemberInfo, n)
+		if ok and nome ~= nil and tostring(nome) ~= "" and online then
+			nome = tostring(nome)
+			local idl, pos, _, _, rota, apanhando = WBOT_FollowLerLuta(agora, nome)
+			if idl ~= nil and pos and pos[1] == cena then
+				table.insert(r, {nome = nome, pos = pos, rota = rota, alvo = idl, apanhando = apanhando,
+					capitao = (capitao == true or capitao == 1)})
+			end
+		end
+	end
+	return r
+end
+
+-- o que o time ainda precisa: {[tipo] = {menor contador, pedido, quem}}, lido = todos com contador lido
+function WBOT_KillFalta(agora, K)
+	local F = WBOT.killFalta
+	if F and F.K == K and agora < F.ate then return F end
+	F = {K = K, ate = agora + 0.5, falta = {}, lido = true, sem = {}, com = 0}
+	local function soma(nome, q, r)
+		if q == nil then return end
+		if q == 0 then table.insert(F.sem, nome); return end
+		F.com = F.com + 1
+		for _, a in ipairs(K.alvos) do
+			local c = r[a[1]]
+			if c == nil then
+				F.lido = false
+				if F.falta[a[1]] == nil then F.falta[a[1]] = {0, a[3], nome} end
+			elseif c[1] < c[2] then
+				local v = F.falta[a[1]]
+				if v == nil or c[2] - c[1] > v[2] - v[1] then F.falta[a[1]] = {c[1], c[2], nome} end
+			end
+		end
+	end
+	local q, r = WBOT_KillMeus(K)
+	soma(WBOT_CfgNome() or "me", q, r)
+	for _, m in ipairs(WBOT_KillTime(agora, K.cena)) do soma(m.nome, WBOT_KillLer(agora, m.nome)) end
+	if F.com == 0 then   -- ninguem tem a quest: faz a lista uma vez, sem conferir contador
+		F.lido = false
+		for _, a in ipairs(K.alvos) do F.falta[a[1]] = {0, a[3], "team"} end
+	end
+	WBOT.killFalta = F
+	return F
+end
+
+-- este ponto ainda precisa ser feito?
+function WBOT_KillPrecisa(agora, R, rota, i, cy)
+	local p = rota[i]
+	if not p.k then return true end
+	if R.feito[i] then return false end
+	if p.apos then return R.feito[i - 1] == true end
+	-- v2.223 (log do Char30: 10 s em "Boss: looking for Soul of Snake Demon" com ele ja morto): a saida 178 nasce quando ele morre
+	if p.fim then return cy ~= nil and cy > 166 and table.getn(WBOT_RotaObjs(178)) == 0 end
+	local F = WBOT_KillFalta(agora, rota.kill)
+	if p.res and not F.lido then return false end
+	for _, t in ipairs(p.m or {}) do if F.falta[t] then return true end end
+	return false
+end
+
+-- indice do ponto a fazer agora; nil = acabou a lista
+function WBOT_KillAvancar(agora, R, rota, cy)
+	local n = table.getn(rota)
+	if R.killIni == nil then
+		-- recomecou (Start) ja depois de uma porta: nao volta ao Avatar / Ghost Wind Tao
+		R.killIni = true
+		for i, p in ipairs(rota) do
+			if p.npc == 157 and cy and cy > -5 then R.i = (cy > 170) and i + 1 or i end
+		end
+		local F = WBOT_KillFalta(agora, rota.kill)
+		if F.com == 0 then
+			uiClientMsg("WBOT: nobody in the team has the guild quest; killing the list once.", true)
+		elseif table.getn(F.sem) > 0 then
+			uiClientMsg("WBOT: without the guild quest: " .. table.concat(F.sem, ", "), true)
+		end
+	end
+	local i = R.i
+	if not WBOT_KillPrecisa(agora, R, rota, i, cy) then
+		-- ultimo mob do ponto acabou de morrer: abre o corpo antes de seguir
+		if R.chegou and WBOT_FollowLootPendente() then
+			R.lootDesde = R.lootDesde or agora
+			if agora - R.lootDesde < 8 then return i end
+		end
+		if rota[i][3] == 2 and R.acao then R.feito[i] = true end   -- boss morto: o transporte logo depois vale
+	end
+	R.lootDesde = nil
+	while i <= n and not WBOT_KillPrecisa(agora, R, rota, i, cy) do i = i + 1 end
+	if i > n then return nil end
+	return i
+end
+
+-- lista de quem/o que falta, para o aviso do fim
+function WBOT_KillResumo(agora, K)
+	local F = WBOT_KillFalta(agora, K)
+	local t = {}
+	for _, a in ipairs(K.alvos) do
+		local v = F.falta[a[1]]
+		if v then table.insert(t, a[2] .. " " .. v[1] .. "/" .. v[2] .. " (" .. v[3] .. ")") end
+	end
+	return table.concat(t, ", ")
+end
+
+function WBOT_KillFim(agora, cena, K)
+	WBOT.killFalta = nil
+	local F = WBOT_KillFalta(agora, K)
+	local txt
+	if F.com == 0 or not F.lido then
+		txt = "list done (no counters read)"
+	else
+		txt = WBOT_KillResumo(agora, K)
+		if txt == "" then txt = "everyone finished the quest" else txt = "route done, still missing: " .. txt end
+	end
+	uiClientMsg("WBOT: " .. K.nome .. ": " .. txt, true)
+	WBOT_Log("CAVE quest: " .. txt)
+	WBOT.caveFim = WBOT.caveFim or {}
+	WBOT.caveFim[cena] = agora + WBOT_Q_DEPOIS
+	WBOT.qRota = nil
+	WBOT_IrFim()
+end
+
+-- o mob com este nome ainda serve para alguem?
+function WBOT_KillNomeQuer(agora, K, nome)
+	if nome == nil then return false end
+	local F = WBOT_KillFalta(agora, K)
+	for _, a in ipairs(K.alvos) do
+		if F.falta[a[1]] and string.find(tostring(nome), a[2], 1, true) then return true end
+	end
+	return false
+end
+
+-- seleciona o mob mais perto do ponto que alguem ainda precisa; true = selecionou
+function WBOT_KillAlvo(agora, K, p)
+	if agora < (WBOT.killAlvoProx or 0) then return false end
+	WBOT.killAlvoProx = agora + 0.4
+	local F = WBOT_KillFalta(agora, K)
+	local melhor, md, longe
+	for _, t in ipairs(p.m or {}) do
+		if F.falta[t] then
+			for _, oid in ipairs(WBOT_RotaObjs(t)) do
+				if ((WBOT.ignorados and WBOT.ignorados[oid]) or 0) <= agora and not (WBOT.rotaLonge and WBOT.rotaLonge[oid]) then
+					pcall(uiUserSetTarget, oid)
+					local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+					if tid == oid and thp and thp > 0 then
+						local d = WBOT_AlvoDist() or 0
+						if d <= WBOT_KILL_DIST and (md == nil or d < md) then melhor, md = oid, d end
+						if d > WBOT_KILL_DIST and (longe == nil or d < longe) then longe = d end
+					end
+				end
+			end
+		end
+	end
+	if melhor == nil and longe and WBOT.killLongeP ~= p and WBOT_Log then   -- para conferir o limite no jogo
+		WBOT.killLongeP = p
+		pcall(WBOT_Log, string.format("ROUTE point %d,%d: nearest list mob at game distance %d (limit %d), not from here", p[1], p[2], longe, WBOT_KILL_DIST))
+	end
+	pcall(uiUserSetTarget, melhor or 0)
+	return melhor ~= nil
+end
+
+-- alvo selecionado que nao serve na rota direta: longe demais para este ponto (lista da quest, sem estar batendo em mim)
+-- ou inalcancavel (WBOT_KILL_PRESO s sem eu sair do lugar nem a vida dele cair; vale tambem apanhando de outro e para o
+-- alvo do time). true = larga
+function WBOT_DiretaLarga(agora, R, rota, id, nome, hp, cx, cy, atacado, noPonto)
+	if R.foraPonto ~= R.i then      -- outro ponto: dali o mob pode ser alcancavel
+		for oid in pairs(R.fora or {}) do WBOT.ignorados[oid] = nil end
+		R.fora, R.foraPonto, R.preso = {}, R.i, nil
+	end
+	if R.fora[id] and (WBOT.ignorados[id] or 0) > agora then return true end
+	local d = WBOT_AlvoDist()
+	if rota.kill and noPonto and d and d > WBOT_KILL_DIST and not atacado and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME) then
+		return true
+	end
+	local P = R.preso
+	if P == nil or P.id ~= id or P.hp ~= hp or cx == nil or math.abs(cx - P.x) + math.abs(cy - P.y) > 1.5 then
+		R.preso = cx and {id = id, hp = hp, x = cx, y = cy, t = agora} or nil
+		return false
+	end
+	if d == nil or d <= WBOT_KILL_PRESO_D or agora - P.t < WBOT_KILL_PRESO then return false end
+	R.fora[id], R.preso = true, nil
+	WBOT.ignorados[id] = agora + WBOT_KILL_FORA
+	if WBOT_Log then
+		pcall(WBOT_Log, string.format("ROUTE cannot reach %s from %d,%d (game distance %d): next one", tostring(nome), cx, cy, d))
+	end
+	return true
+end
+
+-- no ponto de caca: true = parado aqui; false = a caca ataca; nil = grupo limpo, pode seguir
+function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
+	local K = rota.kill
+	if WBOT_FollowLootPendente() then R.alvo = agora; return false end
+	if lider and R.killEsperou ~= R.i then
+		if WBOT_SyncEspera(agora, R, membros, cena, p) then   -- todos perto antes de atacar (a morte conta para o time)
+			R.chegou = agora
+			return true
+		end
+		R.killEsperou = R.i
+	end
+	local F = WBOT_KillFalta(agora, K)
+	if WBOT_KillAlvo(agora, K, p) then
+		R.alvo = agora
+		return false
+	end
+	if agora - math.max(R.chegou or agora, R.alvo or 0) < WBOT_KILL_VAZIO then
+		local v
+		for _, t in ipairs(p.m or {}) do v = v or F.falta[t] end
+		WBOT_Estado("Guild quest: " .. tostring(p.nome) .. (v and (" " .. v[1] .. "/" .. v[2] .. " " .. v[3]) or ""))
+		return true
+	end
+	return nil
+end
+end -- ===== fim 46_cavequest.lua =====
+do -- ===== modulo 47_guilda.lua =====
+-- WBOT modulo 47_guilda: quest de guilda da Snake Cave do comeco ao fim (v2.223).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- Pedido do usuario: rota ate o Stone of Sword (Guild Demesne) para pegar e entregar a quest 476 do modo "Guild quest
+-- (kill list)"; quem segue pega e entrega junto e o seguido espera todos; saiu da cave = Guild Token e entrega; repetir
+-- ate o limite do dia. Dados oficiais: task.dat 476 = 3 por dia por personagem (t_23c) e 100 de contribuicao da guilda
+-- por entrega (TodayGuildContributeLeft >= 100, GuildBuildingLevel(3) >= 1); guild_building.csv: Stone of Sword 4561 em
+-- 384,77 da cena 9 (sbp002); Janitor 4566 (Stone City) entra e 4567 sai. O limite nao e contado aqui: o NPC deixa de
+-- oferecer a quest (dialogo sem o link TryAccept) = acabou por hoje (ou a guilda nao tem mais contribuicao no dia).
+-- Caixas da aba Caves (Snake Cave): WBotGqPega (pegar/entregar) e WBotGqRep (repetir).
+-- Quem roda o modo (o seguido) grava ui/wbot_gq_<nome>.txt; quem segue le o dele e grava o seu:
+--   "seq fase id tem pronta naoId rep modo segue" (tem: 0 nenhuma, 1 alguma, 2 todas; modo = chave de WBOT_KILL): fase 1 pegar, 2 cave, 3 entregar, 4 reset da cave,
+--   5 pegar / 6 entregar a de reputacao (v2.229), 0 = so seguindo; depois de rep: tem e pronta da de reputacao (2 digitos);
+--   id = rodada do seguido; naoId = rodada em que ja tentei tudo (pegar / entregar); segue = nome de quem eu sigo ("-" = ninguem).
+WBOT_GQ_CENA = 9
+WBOT_GQ_TOKEN = 4034
+WBOT_GQ_LOCAIS = {
+	pedra = {9, 384, 77, "Stone of Sword", 4561},
+	entra = {1, 244, -477, "Janitor of Guild Demesne", 4566},
+	sai = {9, 336, 101, "Janitor of Guild Demesne", 4567},
+}
+WBOT_GQ_ESPERA_VELHO = 60   -- v2.224: idem, membro com um WBOT de versao antiga (nao da para saber se ele me segue)
+WBOT_GQ_ESPERA = 180        -- s no maximo esperando quem segue pegar / entregar
+WBOT_GQ_MAX = 600           -- s no total tentando pegar / entregar (com a viagem)
+WBOT_GQ_NPC_MAX = 90        -- s do lado de um NPC sem conseguir
+WBOT_GQ_SEM = 3             -- dialogos sem a quest = nao oferece
+WBOT_GQ_VALE = 6            -- s que o arquivo vale sem mudar
+WBOT_GQ_VER = 3             -- s lendo os arquivos do time antes de decidir
+
+function WBOT_GqLog(s)
+	if WBOT_Log then pcall(WBOT_Log, "CAVE guild quest: " .. s) end
+end
+
+function WBOT_GqLigado(run)
+	return run ~= nil and run.kill ~= nil and (WBOT_GqGuilda() or WBOT_GqRepu())
+end
+
+-- v2.229 (pedido do usuario): "Reputation quest too": a quest de reputacao da mesma cave (WBOT_KILL.rep: 459 na HH, 456 na
+-- SC; Reputation Merchant, repetivel sem limite) e pega antes da cave e entregue na saida, a criterio do jogador
+-- v2.230 (log do Char30 23/12): a caixa foi desmarcada com o bot rodando e o lider largou o time na Guild Demesne: vale o que
+-- estava marcado no Start (caveRun.gqOp); a mudanca entra no proximo Start
+function WBOT_GqGuilda()
+	local r = WBOT.caveRun
+	if r and r.gqOp then return r.gqOp[1] end
+	return WBOT_GetCfg("WBotGqPega") == "1"
+end
+function WBOT_GqRepu()
+	local r = WBOT.caveRun
+	if r and r.gqOp then return r.gqOp[2] end
+	return WBOT_GetCfg("WBotGqRepu") == "1"
+end
+
+function WBOT_GqClique(self, chave)
+	local sim = self:getChecked() == true
+	WBOT_SetCfg(chave, sim and "1" or "0")
+	local re = WBOT_GetCfg("WBotGqRepu") == "1"
+	if chave == "WBotGqRep" and sim and not re then WBOT_SetCfg("WBotGqPega", "1") end
+	if WBOT_GetCfg("WBotGqPega") ~= "1" and not re then WBOT_SetCfg("WBotGqRep", "0") end
+	if chave ~= "WBotGqRep" and WBOT.ligado and WBOT.caveRun and WBOT.caveRun.kill then
+		uiClientMsg("WBOT: the new quest choice starts on the next Start.", true)
+	end
+	if chave == "WBotGqPega" and sim and WBOT_GetCfg("WBotCavePonto") == "1" then WBOT_SetCfg("WBotGqRep", "1") end   -- v2.229
+	local k = WBOT_GqModo(WBOT.cvSel)
+	if sim and k then WBOT_SetCfg("WBotCaveRun", k) end   -- as duas sao do modo Guild quest da cave aberta
+	WBOT_CRDesenhar()
+end
+
+-- modo "Guild quest" da cave (chave de WBOT_KILL) ou nil
+function WBOT_GqModo(cena)
+	for k, v in pairs(WBOT_KILL) do if v.cena == cena then return k end end
+	return nil
+end
+
+function WBOT_GqDesenhar(cena)
+	local tem = cena ~= nil and WBOT_GqModo(cena) ~= nil
+	for _, p in ipairs({{"GqPega", "WBotGqPega"}, {"GqRepu", "WBotGqRepu"}, {"GqRep", "WBotGqRep"}}) do
+		local cb, lb = WBOT_CRFilho("cb" .. p[1]), WBOT_CRFilho("lb" .. p[1])
+		if cb then
+			cb:SetChecked(WBOT_GetCfg(p[2]) == "1")
+			if tem then cb:Show() else cb:Hide() end
+		end
+		if lb then if tem then lb:Show() else lb:Hide() end end
+	end
+end
+
+-- ===== arquivo =====
+function WBOT_GqArq(nome)
+	return WBOT_CFG_DIR .. "wbot_gq_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+end
+
+-- quests que o modo pega no Stone of Sword: as minhas (rodando) ou as do seguido (WBOT.gqKill)
+-- rep: a de reputacao (nil = a da fase atual, WBOT.gqRepu)
+function WBOT_GqK()
+	return WBOT_KILL[(WBOT.caveRun and WBOT.caveRun.kill) or WBOT.gqKill or "2G"]
+end
+
+function WBOT_GqLista(rep)
+	local K = WBOT_GqK()
+	if rep == nil then rep = WBOT.gqRepu end
+	if rep then return K and K.rep and {K.rep} or {} end
+	return (K and K.pega) or {}
+end
+
+function WBOT_GqEhMinha(q)
+	for _, v in ipairs(WBOT_GqLista()) do if v == q then return true end end
+	return false
+end
+
+-- tenho alguma?, alguma pronta?, tenho todas?, quantas prontas, quantas aceitas
+function WBOT_GqEu(rep)
+	local n, np, total = 0, 0, 0
+	for _, q in ipairs(WBOT_GqLista(rep)) do
+		total = total + 1
+		if WBOT_QEstaAceita(q) then
+			n = n + 1
+			if uiTaskCanFinishTask(q) == true then np = np + 1 end
+		end
+	end
+	return n > 0, np > 0, n == total, np, n
+end
+
+-- chamado no WBOT_FollowGravar (bot ligado ou nao): so quem roda o modo ou segue alguem grava
+function WBOT_GqGravar(agora, me)
+	if agora < (WBOT.gqGravaProx or 0) then return end
+	local run = WBOT.caveRun
+	local g = run and WBOT_GqLigado(run) and run.gq or nil
+	local segue = WBOT.ligado and run == nil and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome or nil
+	if not WBOT.ligado then g = nil end                 -- v2.224: grava sempre (segue "-"): sem arquivo vivo = versao antiga
+	WBOT.gqGravaProx = agora + 0.5
+	WBOT.gqSeq = (WBOT.gqSeq or 0) + 1
+	local tem, pronta, todas = WBOT_GqEu(false)
+	local temR, prontaR = WBOT_GqEu(true)
+	local ok, f = pcall(io.open, WBOT_GqArq(me), "w")
+	if ok and f then
+		f:write(string.format("%d %d %d %d %d %d %d %d%d %s %s\n", WBOT.gqSeq, g and g.fase or 0, g and g.id or 0, todas and 2 or (tem and 1 or 0),
+			pronta and 1 or 0, WBOT.gqNaoId or 0, (g and WBOT_GetCfg("WBotGqRep") == "1") and 1 or 0, temR and 1 or 0, prontaR and 1 or 0, g and run.kill or "-", segue or "-"))
+		f:close()
+	end
+end
+
+function WBOT_GqLer(agora, nome)
+	if nome == nil then return nil end
+	local ls = WBOT_LerLinhas(WBOT_GqArq(nome), 1)
+	if ls == nil then return nil end
+	local _, _, seq, fase, id, tem, pronta, nao, rep, temR, prontaR, kill, segue = string.find(ls[1] or "", "^(%d+) (%d) (%d+) (%d) (%d) (%d+) (%d) (%d)(%d) (%S+) (.+)$")
+	if seq == nil then return nil end
+	WBOT.gqVisto = WBOT.gqVisto or {}
+	local v = WBOT.gqVisto[nome]
+	if v == nil then
+		WBOT.gqVisto[nome] = {seq, -999}      -- a 1a leitura so registra (arquivo velho nao vale)
+		return nil
+	end
+	if v[1] ~= seq then v[1], v[2] = seq, agora end
+	if agora - v[2] > WBOT_GQ_VALE then return nil end
+	return {fase = tonumber(fase), id = tonumber(id), tem = tem ~= "0", todas = tem == "2", kill = kill, pronta = pronta == "1", nao = tonumber(nao),
+		rep = rep == "1", temR = temR == "1", prontaR = prontaR == "1", segue = segue}
+end
+
+-- v2.224 (log do Char30 22/12, "o lider nao esperou os demais pegarem a quest"): so o lider tinha recarregado o bot; os
+-- outros, com a versao antiga, nao gravam o wbot_gq_ e ele achou que estava sozinho. Membro do time com o WBOT vivo e sem
+-- esse arquivo: leio as quests dele no wbot_qtem_ (existe desde a v2.70) e aviso para recarregar.
+function WBOT_GqVelho(agora, nome)
+	if WBOT_FollowLerLuta(agora, nome) == nil then return nil end
+	local Q = WBOT_QTemLer(nome)
+	if Q == nil then return nil end
+	local a = {nome = nome, velho = true, fase = 0, id = 0, nao = 0, tem = false, pronta = false, todas = true}
+	for _, q in ipairs(WBOT_GqLista(false)) do
+		if Q.tem[q] then
+			a.tem = true
+			if Q.pronta[q] then a.pronta = true end
+		elseif WBOT_QEstaAceita(q) then a.todas = false end    -- eu peguei e ele ainda nao
+	end
+	if not a.tem then a.todas = false end
+	for _, q in ipairs(WBOT_GqLista(true)) do a.temR, a.prontaR = Q.tem[q] and true, Q.pronta[q] and true end
+	WBOT.gqAvisou = WBOT.gqAvisou or {}
+	if not WBOT.gqAvisou[nome] then
+		WBOT.gqAvisou[nome] = true
+		WBOT_GqLog(nome .. " runs an older WBOT")
+		uiClientMsg("WBOT: " .. nome .. " runs an older WBOT version: type -wbotr on that character.", true)
+	end
+	return a
+end
+
+-- quem me segue (nome, arquivo)
+function WBOT_GqSeguidores(agora)
+	local r = {}
+	local me = WBOT_CfgNome()
+	for i = 1, 4 do
+		local ok, _, _, _, _, online, _, nome = pcall(uiTeamGetMemberInfo, i)
+		if ok and nome ~= nil and tostring(nome) ~= "" and online then
+			nome = tostring(nome)
+			local a = WBOT_GqLer(agora, nome)
+			WBOT.gqSemArq = WBOT.gqSemArq or {}
+			if a then WBOT.gqSemArq[nome] = nil
+			else
+				WBOT.gqSemArq[nome] = WBOT.gqSemArq[nome] or agora
+				if agora - WBOT.gqSemArq[nome] >= WBOT_GQ_VER - 0.5 then
+					local v = WBOT_GqVelho(agora, nome)
+					if v then table.insert(r, v) end
+				end
+			end
+			if a and a.segue == me then a.nome = tostring(nome); table.insert(r, a) end
+		end
+	end
+	return r
+end
+
+-- quem me segue e ainda falta nesta fase (nomes)
+function WBOT_GqFalta(agora, g)
+	local t = {}
+	for _, a in ipairs(WBOT_GqSeguidores(agora)) do
+		local falta
+		if g.fase == 1 then falta = not a.todas or a.pronta
+		elseif g.fase == 5 then falta = not a.temR or a.prontaR
+		elseif g.fase == 6 then falta = a.prontaR
+		else falta = a.pronta end
+		if falta and a.velho and agora - (g.desde or agora) > WBOT_GQ_ESPERA_VELHO then falta = false end
+		if falta and a.nao ~= g.id then table.insert(t, a.nome) end
+	end
+	return t
+end
+
+-- o seguido repete a quest = a cave precisa do reset (vale sem a caixa "Reset cave", so enquanto ele esta nisso)
+function WBOT_GqReset()
+	local run = WBOT.caveRun
+	if run then return WBOT_GqLigado(run) and run.gq ~= nil and run.gq.fase == 4 end
+	if not (WBOT.ligado and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome) then return false end
+	local a = WBOT_GqLer(WBOT_Agora(), WBOT.follow.nome)
+	return a ~= nil and a.fase == 4
+end
+
+-- ===== ir ate um NPC e falar =====
+function WBOT_GqLocal(qual)
+	if qual ~= "rep" then return WBOT_GQ_LOCAIS[qual] end
+	local K = WBOT_GqK()
+	local d = K and K.rep and WBOT_QDADOR[K.rep]        -- {tipo, nome, cena, x, y}
+	return d and {d[3], d[4], d[5], d[2], d[1]} or WBOT_GQ_LOCAIS.entra
+end
+
+function WBOT_GqNpc(agora, G, qual)
+	local c = WBOT_Posicao()
+	if c == nil then return 99999 end
+	G.locais = G.locais or {}
+	if G.locais[qual] == nil then
+		local o = WBOT_GqLocal(qual)
+		G.locais[qual] = {o[1], o[2], o[3], o[4], o[5]}
+	end
+	local loc = G.locais[qual]
+	if c == loc[1] then WBOT_QNpcAjustar(loc) end      -- posicao real do NPC, se ele estiver a vista
+	local d = c == loc[1] and WBOT_QDist(loc) or 99999
+	if d <= WBOT_Q_PERTO_NPC then
+		WBOT_IrFim()
+		if G.dlg ~= qual then G.dlg, G.npcE, G.pertoDesde = qual, nil, agora end
+		G.pertoDesde = G.pertoDesde or agora
+		local dlg = uiGetglobal("layWorld.frmDialogerEx")
+		if dlg and dlg:getVisible() then
+			G.dlgDesde = G.dlgDesde or agora
+			if agora - G.dlgDesde > 4 then          -- dialogo parado: fecha e fala de novo
+				WBOT_QEsconde("layWorld.frmDialogerEx")
+				G.dlgDesde = nil
+			end
+		else
+			G.dlgDesde = nil
+			G.npcE = G.npcE or {n = 0, prox = 0}
+			WBOT_NpcAbrirDialogo(agora, G.npcE, "guild " .. qual, loc[1], loc[2], loc[3], loc[4], loc[5])
+		end
+		return d
+	end
+	G.dlg, G.npcE, G.pertoDesde, G.dlgDesde = nil, nil, nil, nil
+	local id = uiUserGetTargetInfo()
+	if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+	if c == WBOT_GQ_CENA and WBOT_AstarIr(agora, "gq", c, loc[2], loc[3], true) ~= "sem" then return d end
+	if qual == "rep" then                               -- v2.229: perto da cave: viagem comum (teleporte se compensar)
+		if WBOT_FollowEhCave(c) then
+			WBOT.followViagem = agora + 2
+			if WBOT_QSairCave(agora, loc[1], loc[2], loc[3]) then return d end
+		end
+		WBOT_QIr(agora, loc)
+		return d
+	end
+	-- Guild Token (da tecla ou direto da bolsa): deixa do lado do Janitor; vale tambem dentro da cave
+	WBOT.gqToken = agora + 1
+	WBOT.follow = WBOT.follow or {}
+	WBOT.follow.montarAte = nil                         -- nao monta para andar 5 passos
+	if WBOT_FollowEhCave(c) and (WBOT_FollowScItens(c)[1] == nil or agora < (WBOT.follow.voltaFalhou or 0)) then
+		WBOT.followViagem = agora + 2                   -- sem token: sai pelo NPC da cave
+		if WBOT_QSairCave(agora, loc[1], loc[2], loc[3]) then return d end
+	end
+	WBOT_QIr(agora, loc)
+	return d
+end
+
+-- dialogos (WBOT_QEvento); true = era meu
+function WBOT_GqEvento(event, arg)
+	local G = WBOT.gqG
+	if G == nil or G.dlg == nil or arg == nil or not WBOT.ligado then return false end
+	local agora = WBOT_Agora()
+	if agora - (G.visto or -99) > 3 then return false end
+	if event == "event_interactive_with_npc" then
+		local texto = arg[2]
+		if type(texto) ~= "string" then return false end
+		texto = string.gsub(texto, "&amp;", "&")
+		if G.dlg == "entra" or G.dlg == "sai" then
+			local cmd = G.dlg == "entra" and "guildterrenter" or "guildterrleave"
+			local _, _, l = string.find(texto, 'hlink="String:(' .. cmd .. '[^"]*)"')
+			WBOT_GqLog("Janitor: " .. (l and ("clicking " .. l) or "dialog without the link"))
+			if l then G.clicar = {l, agora + 0.3} end
+			return true
+		end
+		local lf, la
+		for l in WBOT_Itera(texto, 'hlink="String:(task:Try[^"]*)"') do
+			local _, _, cmd, id = string.find(l, "^task:Try(%a+)%?id=(%d+)")
+			id = tonumber(id)
+			if id and WBOT_GqEhMinha(id) then
+				if cmd == "Finish" and lf == nil and uiTaskCanFinishTask(id) == true then lf = l
+				elseif cmd == "Accept" and la == nil and not WBOT_QEstaAceita(id) then la = l end
+			end
+		end
+		if G.quero == "entregar" and lf then
+			WBOT_Fila(function() uiPost(lf) end, WBOT_ESPERA_DIALOGO)
+			G.esconder = agora + 0.4                    -- com o dialogo aberto a janela de concluir nao vem (v2.104)
+			G.pausa = agora + 4
+		elseif G.quero == "pegar" and la then
+			G.clicar = {la, agora + 0.3}                -- o tratador do clique (uiPost de TryAccept derrubava o oficial)
+			G.pausa = agora + 4
+		else
+			G.semLink = (G.semLink or 0) + 1
+			G.pausa, G.esconder = agora + 1.5, agora + 0.4
+			WBOT_GqLog(string.format("%s does not offer to %s more (%d)", G.dlg == "rep" and "Reputation Merchant" or "Stone of Sword", G.quero == "pegar" and "take" or "deliver", G.semLink))
+		end
+		return true
+	elseif event == "event_show_task_dialog" and WBOT_GqEhMinha(tonumber(arg[2])) and (G.dlg == "pedra" or G.dlg == "rep") then
+		if arg[1] == EV_TASK_DLG_TRYACCEPT then G.aceitarT = agora + 0.3
+		elseif arg[1] == EV_TASK_DLG_TRYFINISH then G.concluirT, G.concluirQ = agora + 0.2, tonumber(arg[2]) end
+		return true
+	end
+	return false
+end
+
+function WBOT_GqFechar()
+	WBOT_QEsconde("layWorld.frmTaskEx")
+	WBOT_QEsconde("layWorld.frmDialogerEx")
+	WBOT.gqG = nil
+end
+
+-- cliques marcados pelos dialogos; true = esperando
+function WBOT_GqCliques(agora, G)
+	if G.clicar and agora >= G.clicar[2] then
+		local l = G.clicar[1]
+		G.clicar = nil
+		WBOT_HellCliqueLink(l)
+		G.esconder = agora + 0.4
+		return true
+	end
+	if G.esconder and agora >= G.esconder then
+		G.esconder = nil
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+	end
+	if G.aceitarT and agora >= G.aceitarT then
+		G.aceitarT = nil
+		local f = uiGetglobal("layWorld.frmTaskEx")
+		local bt = f and f:getVisible() and SAPI.GetChild(f, "btAction")
+		if bt then
+			local x, y, w, h = uiGetWidgetRect(bt)
+			if x and w then WBOT_ClicarUI(x + w / 2, y + h / 2) end
+		end
+		G.pausa = agora + 3
+		return true
+	end
+	if G.concluirT and agora >= G.concluirT then
+		G.concluirT = nil
+		local q = G.concluirQ
+		WBOT_Fila(function() uiTaskFinishTask(q) end, WBOT_ESPERA_ENTREGA)
+		G.pausa = agora + 3
+		return true
+	end
+	return G.clicar ~= nil or G.aceitarT ~= nil or G.concluirT ~= nil or agora < (G.pausa or 0)
+end
+
+-- pegar / entregar / sair da Guild Demesne: "ok", "nao" ou nil (cuidando)
+function WBOT_GqPasso(agora, quero)
+	local G = WBOT.gqG
+	if G == nil or G.quero ~= quero or G.rep ~= WBOT.gqRepu or agora - (G.visto or agora) > 10 then
+		if G then WBOT_GqFechar() end
+		G = {quero = quero, rep = WBOT.gqRepu, ini = agora}
+		WBOT.gqG = G
+	end
+	G.visto = agora
+	local c = WBOT_Posicao()
+	if c == nil then return nil end                     -- carregando
+	local tem, pronta, todas, np, na = WBOT_GqEu()
+	local fim
+	if G.conta ~= np * 100 + na then                    -- entregou ou pegou uma: segue para a proxima
+		if G.conta then
+			G.pausa = agora + 0.8
+			WBOT_QEsconde("layWorld.frmTaskEx")
+			WBOT_QEsconde("layWorld.frmDialogerEx")
+			if G.pertoDesde then G.pertoDesde = agora end
+		end
+		G.conta, G.semLink = np * 100 + na, 0
+	end
+	if quero == "pegar" and todas then fim = "ok"
+	elseif quero == "pegar" and tem and (G.semLink or 0) >= WBOT_GQ_SEM - 1 then fim = "ok"   -- as outras nao sao oferecidas
+	elseif quero == "entregar" and not pronta then fim = "ok"
+	elseif quero == "sair" and c ~= WBOT_GQ_CENA then fim = "ok"
+	elseif (G.semLink or 0) >= WBOT_GQ_SEM then fim = "nao"
+	elseif agora - G.ini > WBOT_GQ_MAX or (G.pertoDesde and agora - G.pertoDesde > WBOT_GQ_NPC_MAX) then
+		fim = "nao"
+		WBOT_GqLog("gave up (" .. quero .. ") at " .. tostring(G.dlg or "the way"))
+	end
+	if fim then
+		WBOT_GqLog(quero .. ": " .. fim)
+		WBOT_GqFechar()
+		WBOT_IrFim()
+		return fim
+	end
+	if WBOT_GqCliques(agora, G) then return nil end
+	local qual = quero == "sair" and "sai" or (c == WBOT_GQ_CENA and "pedra" or "entra")
+	if WBOT.gqRepu and quero ~= "sair" then qual = (c == WBOT_GQ_CENA) and "sai" or "rep" end
+	local d = WBOT_GqNpc(agora, G, qual)
+	WBOT_Estado(string.format((WBOT.gqRepu and "Reputation" or "Guild") .. " quest (%s): %s%s", quero == "pegar" and "take" or (quero == "entregar" and "deliver" or "leave"),
+		WBOT_GqLocal(qual)[4], d >= 99999 and " (other map)" or string.format(" (%d)", math.floor(d))))
+	return nil
+end
+
+-- ===== quem roda o modo (cave run) =====
+function WBOT_GqFase(agora, g, f)
+	g.fase, g.desde, g.eu = f, agora, nil
+	WBOT.gqRepu = f >= 5                                -- v2.229
+	if f == 1 or f == 3 or f >= 5 then g.id = math.max((g.id or 0) + 1, math.floor(agora * 10)) end
+	WBOT_GqLog("phase " .. ({"take", "cave", "deliver", "reset", "take reputation", "deliver reputation"})[f])
+end
+
+-- saiu da cave (WBOT_CaveRun). fim = a rota terminou
+function WBOT_GqSaiu(agora, run, fim)
+	run.gq = run.gq or {feitas = 0}
+	local g = run.gq
+	g.saiuT = agora
+	local _, pronta = WBOT_GqEu(false)
+	local _, prontaR = WBOT_GqEu(true)
+	for _, a in ipairs(WBOT_GqSeguidores(agora)) do pronta, prontaR = pronta or a.pronta, prontaR or a.prontaR end
+	if prontaR and WBOT_GqRepu() then
+		WBOT_GqFase(agora, g, 6)                        -- o Reputation Merchant fica perto da cave: primeiro ele
+	elseif pronta and WBOT_GqGuilda() then
+		WBOT_GqFase(agora, g, 3)
+	elseif fim then
+		WBOT_GqParar(g, "route done, quest not finished")
+	else
+		WBOT_GqFase(agora, g, 2)                        -- saiu sem terminar (morte, teleporte): entra de novo
+	end
+end
+
+function WBOT_GqParar(g, motivo)
+	local txt = string.format("Guild quest: %s (delivered %d%s)", motivo, g.feitas or 0,
+		(g.feitasR or 0) > 0 and (", reputation " .. g.feitasR) or "")
+	WBOT.gqRepu = nil
+	uiClientMsg("WBOT: " .. txt, true)
+	WBOT_GqLog(motivo)
+	if WBOT_HuntDepois(txt) then return end             -- v2.229
+	WBOT_Desligar(txt)
+end
+
+-- fora da cave: true = cuidando; nil = segue para a cave
+function WBOT_GqCaveRun(agora, run)
+	if not WBOT_GqLigado(run) then return nil end
+	local g = run.gq
+	if g == nil then
+		g = {feitas = 0, fase = 2, verAte = agora + WBOT_GQ_VER}
+		run.gq = g
+	end
+	if g.verAte then                                    -- le os arquivos do time e decide por onde comecar
+		local s = WBOT_GqSeguidores(agora)
+		if agora < g.verAte then
+			WBOT_Estado("Guild quest: checking the team")
+			return true
+		end
+		g.verAte = nil
+		local gu, re = WBOT_GqGuilda(), WBOT_GqRepu()
+		local tem, pronta = WBOT_GqEu(false)
+		local temR, prontaR = WBOT_GqEu(true)
+		for _, a in ipairs(s) do
+			tem, pronta, temR, prontaR = tem and a.tem, pronta or a.pronta, temR and a.temR, prontaR or a.prontaR
+		end
+		local f = 2
+		if re and prontaR then f = 6
+		elseif gu and pronta then f = 3
+		elseif gu and not tem then f = 1
+		elseif re and not temR then f = 5 end
+		WBOT_GqFase(agora, g, f)
+	end
+	if g.fase == 2 then
+		if WBOT_Posicao() == WBOT_GQ_CENA then
+			if WBOT_GqPasso(agora, "sair") == "nao" then WBOT_GqParar(g, "could not leave the Guild Demesne") end
+			return true
+		end
+		return nil
+	end
+	if g.fase == 4 then
+		if WBOT.reset ~= nil then return true end       -- (o WBOT_ResetEspera cuida do tick)
+		WBOT_GqFase(agora, g, 2)
+		return true
+	end
+	local entrega = g.fase == 3 or g.fase == 6
+	if g.eu == nil then                                 -- a minha parte
+		local tem, pronta, _, np = WBOT_GqEu()
+		if entrega and not pronta then
+			local k = g.fase == 3 and "feitas" or "feitasR"
+			g[k] = (g[k] or 0) + (g.minha or 0)            -- estavam prontas e sairam da lista = entreguei
+			g.eu, g.minha, g.desde = "ok", nil, agora
+			WBOT_GqFechar()
+		else
+			if entrega then g.minha = math.max(g.minha or 0, np) end
+			local r = WBOT_GqPasso(agora, entrega and "entregar" or "pegar")
+			if r == nil then return true end
+			if entrega and r == "ok" then return true end   -- conta no proximo tick
+			g.eu, g.desde, g.minha = r, agora, nil
+			if r == "nao" and g.fase == 3 then WBOT_GqParar(g, "could not deliver it"); return true end
+		end
+	end
+	local falta = WBOT_GqFalta(agora, g)
+	if falta[1] and agora - g.desde < WBOT_GQ_ESPERA then
+		WBOT_IrFim()
+		WBOT_Estado("Guild quest: waiting " .. table.concat(falta, ", ") .. (entrega and " to deliver it" or " to take it"))
+		return true
+	end
+	if falta[1] then WBOT_GqLog("gave up waiting " .. table.concat(falta, ", ")) end
+	local tem, _ = WBOT_GqEu(false)
+	local temR = WBOT_GqEu(true)
+	local pronta
+	do local _, p = WBOT_GqEu(false); pronta = p end
+	for _, a in ipairs(WBOT_GqSeguidores(agora)) do tem, temR, pronta = tem or a.tem, temR or a.temR, pronta or a.pronta end
+	if g.fase == 6 and pronta and WBOT_GqGuilda() then
+		WBOT_GqFase(agora, g, 3)
+		return true
+	end
+	if entrega then
+		if run.voltas > 0 and WBOT_GetCfg("WBotGqRep") ~= "1" then WBOT_GqParar(g, "delivered") return true end
+		WBOT_GqFase(agora, g, WBOT_GqGuilda() and 1 or 5)
+		return true
+	end
+	if g.fase == 1 and not tem and (run.voltas > 0 or not WBOT_GqRepu()) then
+		WBOT_GqParar(g, "the Stone of Sword does not offer it: daily limit (3) or guild contribution used up")
+		return true
+	end
+	if g.fase == 1 and WBOT_GqRepu() then              -- (sem a de guilda na 1a volta: faz so a de reputacao)
+		WBOT_GqFase(agora, g, 5)
+		return true
+	end
+	if g.fase == 5 and not temR and not tem then
+		WBOT_GqParar(g, "the Reputation Merchant does not offer it")
+		return true
+	end
+	if run.voltas > 0 then                              -- repetindo: cave nova
+		local T = WBOT_ResetTime()
+		if T.tem and T.lider then
+			WBOT_GqParar(g, "to repeat with a team, run it on the team captain (the cave needs a reset)")
+			return true
+		end
+		if T.tem or agora - (g.saiuT or agora) < WBOT_RESET_SOLO then
+			WBOT_GqFase(agora, g, 4)
+			WBOT_ResetComecar(agora, T)
+			if not T.tem and WBOT.reset then WBOT.reset.ate = (g.saiuT or agora) + WBOT_RESET_SOLO end
+			return true
+		end
+	end
+	WBOT_GqFase(agora, g, 2)
+	return true
+end
+
+-- ===== quem segue (WBOT_Follow): true = cuidando =====
+function WBOT_GqSeguidor(agora, F, nome)
+	local a = WBOT_GqLer(agora, nome)
+	if a == nil or a.fase == 0 or a.fase == 4 then
+		if WBOT.gqG then WBOT_GqFechar() end
+		return false
+	end
+	WBOT.gqKill = WBOT_KILL[a.kill] and a.kill or nil
+	WBOT.gqRepu = a.fase >= 5
+	if WBOT_FollowApanhando(agora) then return false end
+	local c = WBOT_Posicao()
+	local tem, pronta, todas = WBOT_GqEu()
+	local quero
+	if a.fase == 2 then
+		local _, pos = WBOT_FollowLerLuta(agora, nome)
+		if c == WBOT_GQ_CENA and pos and pos[1] ~= WBOT_GQ_CENA then quero = "sair" end
+	elseif WBOT.gqNaoId ~= a.id then
+		if pronta then quero = "entregar" elseif (a.fase == 1 or a.fase == 5) and not todas then quero = "pegar" end
+	end
+	if quero == nil then
+		if WBOT.gqG then WBOT_GqFechar() end
+		local _, pos = WBOT_FollowLerLuta(agora, nome)
+		if (a.fase == 1 or a.fase == 3) and c == WBOT_GQ_CENA and pos and pos[1] ~= WBOT_GQ_CENA then   -- cheguei antes dele: espero aqui
+			WBOT_FollowSt("Guild quest: waiting for " .. nome .. " here")
+			return true
+		end
+		return false
+	end
+	F.npcV, F.linkPend, F.tele = nil, nil, F.qDest and F.tele or nil
+	local r = WBOT_GqPasso(agora, quero)
+	if r == "nao" or (r == "ok" and quero == "pegar") then WBOT.gqNaoId = a.id end   -- tentei tudo nesta rodada
+	return true
+end
+end -- ===== fim 47_guilda.lua =====
+do -- ===== modulo 48_volta.lua =====
+-- ===== v2.228: "Fight back" (dentro / fora de cave) e a volta ao time depois de morrer =====
+-- Pedido do usuario: "um dos jogadores do time morre, nasce longe e pra voltar passa por N mobs muito fortes; ele desce
+-- da montaria e luta; quando acontece com mais de um, todos descem e lutam e ficam por la, enquanto o tank morre".
+--   WBotFbFora / WBotFbCave (caixas "Fight back outside" / "in caves", marcadas se nunca mexidas; substituem o
+--     WBotCvAtac, que estava desmarcado em quase todo personagem): desmarcada, no CAMINHO nao para para lutar; no ponto
+--     de caca / da quest luta normalmente.
+--   WBotCorre ("Died: run back, no fight", marcada se nunca mexida) + WBotCorrePct (padrao 60): depois de morrer volta
+--     direto (WBOT.corre), sem lutar, sem descer da montaria e sem defender quem tambem esta voltando, ate chegar perto do
+--     lugar da morte, do seguido/capitao ou do ponto do Start. Time em luta = sai do descanso com essa % de vida e nao
+--     encanta; morreu de novo na volta = descanso completo ("Back to fight %").
+WBOT_CORRE_PERTO = 20     -- chegou: perto do lugar da morte ou de quem eu sigo / do capitao
+WBOT_CORRE_MAX = 600      -- s: depois disso volta ao normal
+
+function WBOT_CorreLigado() return WBOT_GetCfg("WBotCorre") ~= "0" end
+
+function WBOT_CorrePct()
+	local eb = WBOT_Filho("ebCorre")
+	local v = eb and tonumber(eb:getText() or "")
+	if v == nil then v = tonumber(WBOT_GetCfg("WBotCorrePct") or "") end
+	return v or 60
+end
+
+function WBOT_Correndo(agora)
+	return WBOT.corre ~= nil and WBOT.corre.fase == "volta" and WBOT.ligado == true
+end
+
+function WBOT_FbLigado(emCave)
+	if emCave == nil then
+		local c = WBOT_Posicao()
+		emCave = c ~= nil and WBOT_FollowEhCave(c)
+	end
+	if emCave then return WBOT_GetCfg("WBotFbCave") ~= "0" end
+	return WBOT_GetCfg("WBotFbFora") ~= "0"
+end
+
+-- apanhando no caminho: paro para lutar?
+function WBOT_FbRevida(agora, emCave)
+	if WBOT_Correndo(agora) then return false end
+	return WBOT_FbLigado(emCave)
+end
+
+-- chamada quando anda (WBOT_Ir): apanhando com a opcao desligada = o status diz por que nao luta
+function WBOT_FbAviso(agora)
+	if WBOT_Correndo(agora) or agora >= (WBOT.hpCaiuAte or 0) or WBOT_FbLigado() then return end
+	WBOT.fbAvisoTxt, WBOT.fbAvisoAte = "Under attack, moving on (Fight back is off)", agora + 0.3
+end
+
+-- alguem do time (com o WBOT) em luta?
+function WBOT_CorreTimeLuta(agora)
+	if uiTeamGetMemberInfo == nil then return false end
+	for n = 1, 4 do
+		local ok, _, _, _, _, _, _, nome = pcall(uiTeamGetMemberInfo, n)
+		if ok and nome ~= nil and tostring(nome) ~= "" then
+			local alvo, _, _, _, _, ap = WBOT_FollowLerLuta(agora, tostring(nome))
+			if (alvo and alvo ~= 0) or ap then return true end
+		end
+	end
+	return false
+end
+
+-- 1 vez por morte
+function WBOT_CorreMorreu(agora)
+	local C = WBOT.corre
+	local c, x, y = WBOT_Posicao()
+	local vezes = 0
+	if C and C.fase == "volta" then
+		vezes = (C.vezes or 0) + 1
+		c, x, y = C.c, C.x, C.y          -- morreu na volta: o destino continua o lugar da 1a morte
+	end
+	if c == nil or x == nil then WBOT.corre = nil; return end
+	WBOT.corre = {fase = "morto", c = c, x = x, y = y, vezes = vezes}
+end
+
+function WBOT_CorreFim(agora, motivo)
+	if WBOT.corre == nil then return end
+	if WBOT.corre.fase == "volta" and WBOT_Log then
+		pcall(WBOT_Log, string.format("RUN back: done after %d s (%s)", math.floor(agora - (WBOT.corre.ini or agora)), motivo))
+	end
+	WBOT.corre, WBOT.fbAvisoAte = nil, nil
+end
+
+-- quem e a referencia: o seguido (Follow) ou o capitao do time (quest / cave)
+function WBOT_CorreRef()
+	if WBOT_FollowLigado() and not WBOT.modoQuest and not WBOT.caveRun then
+		return WBOT.follow and WBOT.follow.nome
+	end
+	if not (WBOT.modoQuest or WBOT.caveRun) or uiTeamGetMemberInfo == nil then return nil end
+	for n = 1, 4 do
+		local ok, _, _, capitao, _, _, _, nome = pcall(uiTeamGetMemberInfo, n)
+		if ok and nome ~= nil and tostring(nome) ~= "" and (capitao == true or capitao == 1) then return tostring(nome) end
+	end
+	return nil
+end
+
+-- % de vida para sair do descanso depois de reviver (nil = a normal)
+function WBOT_CorreMeta(agora)
+	local C = WBOT.corre
+	if C == nil or (C.vezes or 0) > 0 or not WBOT_CorreTimeLuta(agora) then return nil end
+	return WBOT_CorrePct()
+end
+
+-- vivo, no tick (antes e depois do descanso de quem reviveu)
+function WBOT_CorreTick(agora)
+	local C = WBOT.corre
+	if C == nil then return end
+	if not WBOT_CorreLigado() or WBOT.soFay or WBOT.bolsa ~= nil or (WBOT_HellAtivo and WBOT_HellAtivo()) then
+		WBOT_CorreFim(agora, "not used now")
+		return
+	end
+	if C.fase == "morto" then
+		C.fase = "viva"
+		WBOT.ultimoAlvo, WBOT.loot = nil, nil     -- o corpo de antes ficou la
+	end
+	if C.fase == "viva" and WBOT.qReviveu then return end
+	local c, x, y = WBOT_Posicao()
+	if c == nil or x == nil then return end
+	local d = 99999
+	if c == C.c then d = math.sqrt((x - C.x) * (x - C.x) + (y - C.y) * (y - C.y)) end
+	if C.fase == "viva" then
+		C.fase, C.ini = "volta", agora
+		if d > WBOT_CORRE_PERTO and WBOT_Log then
+			pcall(WBOT_Log, string.format("RUN back: from %d %d,%d to %d %d,%d (death place), not fighting on the way%s", c, math.floor(x),
+				math.floor(y), C.c, math.floor(C.x), math.floor(C.y), C.vezes > 0 and ", again" or ""))
+		end
+	end
+	if d <= WBOT_CORRE_PERTO then return WBOT_CorreFim(agora, "back at the place") end
+	if agora - C.ini > WBOT_CORRE_MAX then return WBOT_CorreFim(agora, "time limit") end
+	local ref = WBOT_CorreRef()
+	if ref then
+		local idl, pos, _, _, _, _, _, _, _, _, _, corre = WBOT_FollowLerLuta(agora, ref)
+		if idl == nil then                       -- sem o WBOT dele: distancia do Follow (mapa do time)
+			if WBOT.followDist and WBOT.followDist <= WBOT_CORRE_PERTO and agora - (WBOT.followDistT or -99) < 3 then
+				return WBOT_CorreFim(agora, "with " .. ref)
+			end
+		elseif pos and pos[1] == c and not corre
+				and math.sqrt((x - pos[2]) * (x - pos[2]) + (y - pos[3]) * (y - pos[3])) <= WBOT_CORRE_PERTO then
+			return WBOT_CorreFim(agora, "with " .. ref)
+		end
+	elseif not WBOT.modoQuest and not WBOT.caveRun and not WBOT_FollowLigado() and WBOT_Distancia() <= WBOT_CHEGOU_VOLTA + 3 then
+		return WBOT_CorreFim(agora, "at the hunt point")
+	end
+	if WBOT.modoQuest and WBOT.qNoPonto and string.sub(tostring(WBOT.qNoPonto), 1, 5) ~= "cave:" then
+		return WBOT_CorreFim(agora, "at the quest place")
+	end
+	WBOT.fbAvisoTxt = d < 99999 and string.format("Running back, not fighting (%d)", math.floor(d)) or "Running back, not fighting (other map)"
+	WBOT.fbAvisoAte = agora + 0.3
+end
+
+function WBOT_FbCarregar()
+	for _, p in ipairs({{"cbFbFora", "WBotFbFora"}, {"cbFbCave", "WBotFbCave"}, {"cbCorre", "WBotCorre"}}) do
+		local cb = WBOT_Filho(p[1])
+		if cb then cb:SetChecked(WBOT_GetCfg(p[2]) ~= "0") end
+	end
+end
+end -- ===== fim 48_volta.lua =====
 do -- ===== modulo 50_ui.lua =====
 -- WBOT modulo 50_ui: Janela, campos, minimizar, arrastar.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -17395,10 +22240,11 @@ WBOT_PAGINAS = {
 	{"pocoes", "wbPot", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar(); WBOT_PotCarregar() end},   -- v2.142: Loot > Potions
 	{"fay", "wbFay", "btAbaFay", "Fay", function() WBOT_FayCarregar() end},
 	{"caves", "wbCaves", "btAbaCaves", "Caves", function() WBOT_CRDesenhar() end},
+	{"hell", "wbHell", "btAbaHell", "Hell Print", function() WBOT_HellDesenhar(true) end},   -- v2.205
 	{"trava", "wbTrava", "btAbaTrava", "Target", function() WBOT_TravaDesenha() end},
 	{"enc", "wbEnc", "btAbaEnc", "Enhance", function() WBOT_EncDesenha() end},
 	{"best", "wbBest", "btAbaBest", "Bestiary", function() WBOT_BestDesenhar() end},   -- v2.54
-	{"save", "wbSave", "btAbaSave", "Save", function() WBOT.saveTexto = nil; WBOT_SaveDesenhar() end},   -- v2.103
+	{"save", "wbSave", "btAbaSave", "Save", function() WBOT.saveTexto = nil; WBOT_SaveDesenhar(); WBOT_ReconDesenha() end},   -- v2.103
 	{"cyc", "wbCyc", "btAbaCyc", "Cyclopedia", function() WBOT_CycDesenhar() end},   -- v2.119
 }
 
@@ -17460,10 +22306,12 @@ WBOT_CAMPOS = {
 	{"ebVolta", "WBotVolta", "90"},
 	{"ebRaio", "WBotRaio", "40"},
 	{"ebMonta", "WBotMonta", ""},
+	{"ebCorre", "WBotCorrePct", "60"},          -- v2.228
 	{"ebTravaRange", "WBotTravaRange", "15"},   -- v1.103
 	{"ebEncPct", "WBotEncPct", "100"},           -- v2.139
 	{"ebPotQtd", "WBotPotQtd", "50"}, {"ebPetPct", "WBotPetPct", "95"},   -- v2.142: aba Loot > Potions
 	{"ebFollowWait", "WBotFollowWait", "2"},    -- v1.162
+	{"ebFollowDefHp", "WBotFollowDefHp", "60"},   -- v2.216
 	{"ebFollowCharm", "WBotFollowCharm", ""}, {"ebFollowToken", "WBotFollowToken", ""},   -- v2.33
 	-- painel Fay
 	{"ebFBuff", "WBotFBuff", ""}, {"ebFIni", "WBotFIni", "70"}, {"ebFKeys", "WBotFKeys", ""},
@@ -17592,12 +22440,12 @@ end
 -- "+"/X; o resto (filhos diretos de frmWBot, lista abaixo = a do frm_wbot.xml) e escondido e volta como estava.
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
-	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc",
-	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbCyc",
+	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaHell", "btAbaTrava", "btAbaEnc", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc",
+	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbCyc",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",
-	"cbVoltaMorte", "lbVoltaMorte", "cbEsperaTime", "lbEsperaTime", "cbCvAtac", "lbCvAtac", "cbCvHp", "lbCvHp", "ebCvHp", "cbEntra", "lbEntra", "cbEntraStart", "lbEntraStart", "btLigar", "btQPonto", "lbQPontoXY", "lbQPontoXY2",
+	"cbVoltaMorte", "lbVoltaMorte", "cbEsperaTime", "lbEsperaTime", "cbEco", "lbEco", "cbFbFora", "lbFbFora", "cbFbCave", "lbFbCave", "cbCorre", "lbCorre", "lbCorreHp", "ebCorre", "cbCvHp", "lbCvHp", "ebCvHp", "cbEntra", "lbEntra", "cbEntraStart", "lbEntraStart", "btLigar", "btQPonto", "lbQPontoXY", "lbQPontoXY2",
 }
 
 -- esconde o corpo (guarda o que estava visivel; chamado de novo so acrescenta)
@@ -18107,6 +22955,891 @@ function WBOT_MapaTextosM(M, a, m, x, y)
 	end
 end
 end -- ===== fim 52_mapa.lua =====
+do -- ===== modulo 53_menutime.lua =====
+-- WBOT modulo 53_menutime: menu ao lado do retrato de cada membro do time (v2.211).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- Cada membro do time com o WBOT carregado (arquivo wbot_luta_<nome>.txt vivo) ganha um botao "+" a direita do
+-- retrato; ele abre um menu com 10 botoes (2 linhas de 5), da altura do quadro do membro (nao entra no de baixo).
+-- Como na aba Act, o WBOT nao cria widget dentro da janela do jogo: frmWBotTm1..4 sao janelinhas proprias que o tick
+-- poe ao lado de layWorld.frmTeamEx.frmMember1..4.
+WBOT_TM_N = 4
+WBOT_TM_BOTOES = 15                    -- v2.237: 3 linhas de 5 (a 3a em branco); 74 de altura = passo entre os membros
+WBOT_TM_X, WBOT_TM_Y = 206, 8         -- a partir do canto do quadro do membro (v2.215: fora da frmTeamEx, 204 de largura)
+WBOT_TM_TODOS_Y = 78                  -- v2.236: painel "All" acima do 1o membro com o menu
+WBOT_TM_FOCO = 0.5                    -- com o mouse em cima: traz para a frente
+WBOT_TM_FUNCAO = "frmTeamEx_TemplateFrmTeamMember_Reresh"
+WBOT_TM_ULT = WBOT_TM_ULT or {}             -- janelinhas da carga anterior (-wbotr)
+WBOT_TM_QUADROS = WBOT_TM_QUADROS or {}     -- [n] = quadro do jogo, guardado quando o jogo o redesenha
+
+function WBOT_TmForm(i)
+	local f = WBOT_Form()
+	local p = f and SAPI.GetParent(f)
+	local a = p and SAPI.GetChild(p, "frmWBotTm" .. i)
+	if a == nil then a = uiGetglobal("layWorld.frmWBotTm" .. i) end
+	return a
+end
+
+-- o jogo chama esta funcao para redesenhar o membro self.ID: guarda o quadro (reserva para o caso de o client oficial
+-- ter outro nome nos quadros; o XML dele e criptografado)
+function WBOT_TmRedesenha(self)
+	if self ~= nil then pcall(function() if self.ID then WBOT_TM_QUADROS[self.ID] = self end end) end
+	if WBOT_TM_ORIG then WBOT_TM_ORIG(self) end
+end
+WBOT_EMBRULHOS[WBOT_TmRedesenha] = true
+
+function WBOT_TmInstalar()
+	local atual = _G[WBOT_TM_FUNCAO]
+	if atual == nil or atual == WBOT_TmRedesenha then return end
+	if not WBOT_EhEmbrulho(atual) then WBOT_TM_ORIG = atual end
+	if WBOT_TM_ORIG == nil then return end
+	_G[WBOT_TM_FUNCAO] = WBOT_TmRedesenha
+end
+
+function WBOT_TmQuadro(i)
+	local ok, q = pcall(uiGetglobal, "layWorld.frmTeamEx.frmMember" .. i)
+	if ok and q ~= nil then return q end
+	return WBOT_TM_QUADROS[i]
+end
+
+-- aberto = mostra o fundo e os 10 botoes
+function WBOT_TmDesenhar(i, a, aberto)
+	local function ver(nome, sim)
+		local w = SAPI.GetChild(a, nome)
+		if w then if sim then w:Show() else w:Hide() end end
+	end
+	ver("btTm" .. i .. "Mais", not aberto)
+	ver("btTm" .. i .. "Menos", aberto)
+	ver("lbTm" .. i .. "Fundo", aberto)
+	for k = 1, WBOT_TM_BOTOES do ver("btTm" .. i .. "_" .. k, aberto) end
+	if aberto and WBOT.tmNome and WBOT.tmNome[i] then WBOT_TmTextos(i, a, WBOT.tmNome[i]) end   -- v2.234
+end
+
+function WBOT_TmAlternar(i)
+	local nome = WBOT.tmNome and WBOT.tmNome[i]
+	local a = WBOT_TmForm(i)
+	if nome == nil or a == nil then return end
+	WBOT.tmAberto = WBOT.tmAberto or {}
+	WBOT.tmAberto[nome] = not WBOT.tmAberto[nome]
+	WBOT_TmDesenhar(i, a, WBOT.tmAberto[nome])
+	WBOT_Log("LOAD team menu " .. i .. " (" .. nome .. "): " .. (WBOT.tmAberto[nome] and "open" or "closed"))
+end
+
+-- v2.215: a janela do WBOT minimizada continua com 990x480 (transparente) por cima dos "+"; clicada, vai para a frente
+-- e fica com os cliques. Com o mouse em cima do botao (ou do menu aberto) a janelinha volta para a frente (como a Act).
+function WBOT_TmFrente(agora, i, a, tx, ty, aberto)
+	local mx, my = uiGetMousePosition()
+	local larg, alt = 24, 26
+	if aberto then larg, alt = 344, 74 end
+	if mx == nil or mx < tx or mx > tx + larg or my < ty or my > ty + alt then
+		if WBOT.tmFocoI == i then WBOT.tmFocoI = nil end
+		return
+	end
+	if WBOT.tmFocoI == i and agora < (WBOT.tmFoco or 0) then return end
+	WBOT.tmFocoI = i
+	WBOT.tmFoco = agora + WBOT_TM_FOCO
+	pcall(a.ShowAndFocus, a)
+end
+
+function WBOT_TmTick(agora)
+	if agora < (WBOT.tmProx or 0) then return end
+	WBOT.tmProx = agora + 0.1
+	WBOT_TmInstalar()
+	WBOT.tmNome = WBOT.tmNome or {}
+	WBOT.tmAberto = WBOT.tmAberto or {}
+	WBOT.tmVivo = WBOT.tmVivo or {}
+	local ler = agora >= (WBOT.tmLer or 0)       -- arquivos do time: 1 vez por segundo
+	if ler then WBOT.tmLer = agora + 1 end
+	local topoX, topoY                     -- canto do menu do 1o membro (o painel "All" fica acima dele)
+	for i = 1, WBOT_TM_N do
+		local a = WBOT_TmForm(i)
+		if a ~= nil then
+			local velho = WBOT_TM_ULT[i]
+			if velho and SAPI.Equal and not SAPI.Equal(velho, a) then pcall(velho.Hide, velho) end
+			WBOT_TM_ULT[i] = a
+			local evid, _, _, _, online, _, nome = uiTeamGetMemberInfo(i)
+			if evid == nil or not online then nome = nil end
+			if ler or nome ~= WBOT.tmNome[i] then
+				WBOT.tmVivo[i] = nome ~= nil and WBOT_FollowLerLuta(agora, nome) ~= nil
+			end
+			local q = nome and WBOT.tmVivo[i] and WBOT_TmQuadro(i)
+			if nome and WBOT.tmVivo[i] and not q and not WBOT.tmAvisou then
+				WBOT.tmAvisou = true
+				WBOT_Log("LOAD team menu: member frame " .. i .. " not found")
+			end
+			local qx, qy
+			if q and q:getVisible() then qx, qy = uiGetWidgetRect(q) end
+			if qx == nil then
+				if a:getVisible() then a:Hide() end
+				WBOT.tmNome[i] = nome
+			else
+				if nome ~= WBOT.tmNome[i] or not a:getVisible() then
+					WBOT.tmNome[i] = nome
+					a:Show()
+					WBOT_TmDesenhar(i, a, WBOT.tmAberto[nome] == true)
+				end
+				if ler and WBOT.tmAberto[nome] then WBOT_TmTextos(i, a, nome) end   -- v2.234: Hold/Free, Come/Coming
+				local x, y = uiGetWidgetRect(a)
+				local tx, ty = qx + WBOT_TM_X, qy + WBOT_TM_Y
+				if topoY == nil or ty < topoY then topoX, topoY = tx, ty end
+				if x and (x ~= tx or y ~= ty) and a.MoveTo_Offset then pcall(a.MoveTo_Offset, a, tx - x, ty - y) end
+				WBOT_TmFrente(agora, i, a, tx, ty, WBOT.tmAberto[nome] == true)
+			end
+		end
+	end
+	pcall(WBOT_TmTickTodos, agora, ler, topoX, topoY)
+end
+
+-- v2.236: janelinha 0 = painel "All"
+function WBOT_TmTickTodos(agora, ler, topoX, topoY)
+	local a = WBOT_TmForm(0)
+	if a == nil then return end
+	local velho = WBOT_TM_ULT[0]
+	if velho and SAPI.Equal and not SAPI.Equal(velho, a) then pcall(velho.Hide, velho) end
+	WBOT_TM_ULT[0] = a
+	if topoY == nil then
+		if a:getVisible() then a:Hide() end
+		return
+	end
+	local aberto = WBOT.tmAberto["*"] == true
+	WBOT.tmNome[0] = "*"
+	if not a:getVisible() then
+		a:Show()
+		WBOT_TmDesenhar(0, a, aberto)
+	elseif ler and aberto then WBOT_TmTextos(0, a, "*") end
+	local x, y = uiGetWidgetRect(a)
+	local tx, ty = topoX, math.max(0, topoY - WBOT_TM_TODOS_Y)
+	if x and (x ~= tx or y ~= ty) and a.MoveTo_Offset then pcall(a.MoveTo_Offset, a, tx - x, ty - y) end
+	WBOT_TmFrente(agora, 0, a, tx, ty, aberto)
+end
+end -- ===== fim 53_menutime.lua =====
+do -- ===== modulo 54_ordens.lua =====
+-- WBOT modulo 54_ordens: ordens do menu ao lado do retrato (53_menutime) para o WBOT de um membro do time (v2.234/235).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+-- Pedido do usuario (caves e boss elite): posicionar cada personagem sem trocar de janela.
+--   Come  = vem ate mim (qualquer distancia, sem lutar no caminho); chega e espera WBOT_VEM_ESPERA s ao meu lado;
+--   Hold  = marca a posicao onde ele esta e fica parado ali (nao segue, nao caca, nao faz quest, nao sai para vender);
+--           cura quem esta ao alcance, usa pocao e so se defende; Free = solta;
+--   Reset = recarrega o WBOT dele (igual ao -wbotr) e da Start de novo, estivesse ligado ou parado.
+-- v2.235: Attack = ataca o alvo que eu selecionei (tambem em Hold, depois volta ao ponto); Follow = liga/desliga o
+--   Follow em mim; Mount = monta/desce; Start/Stop; Back = para de atacar, se afasta de mim (o boss esta comigo) e fica
+--   ali em Hold; Mail / Sell = Go mail / Go sell e volta. Mail e Sell ficam desligados com o membro dentro de cave
+--   (menos na Guild Demesne, WBOT_GQ_CENA).
+-- O clique grava ui/wbot_ordem_<membro>.txt = "id TAB os.time TAB ordem TAB quem mandou TAB cena TAB x TAB y"; o WBOT do
+-- membro le, apaga e obedece uma vez, so se quem mandou esta no time dele. Mesmo PC / mesma pasta (como o Follow).
+WBOT_ORDEM_VALE = 15       -- s: ordem mais velha que isso nao vale
+WBOT_VEM_CHEGOU = 3
+WBOT_VEM_ESPERA = 15       -- s parado ao lado depois de chegar (tempo de clicar em Hold)
+WBOT_VEM_MAX = 300
+WBOT_SEGURA_PERTO = 1.5    -- mais longe que isso do ponto marcado = volta (fora de luta)
+WBOT_SEGURA_FOLGA = 5      -- lutando com quem bate nele: no maximo isso longe do ponto
+WBOT_ORDEM_NOMES = {vem = "come to me", segura = "hold position", solta = "free to move", reset = "reset and start",
+	ataca = "attack my target", segue = "follow me on/off", monta = "mount", desce = "dismount", liga = "start", desliga = "stop",
+	recua = "back away", vende = "go sell and come back", correio = "go mail and come back", cancela = "cancel the trip"}
+WBOT_ORDEM_PRIO = 95          -- acima de WBOT_PRIO_APANHANDO: o alvo mandado vale mesmo com outro mob batendo
+WBOT_ATACA_PROCURA = 30       -- s procurando o alvo mandado (vai ate quem mandou)
+WBOT_RECUA_MIN = 12
+WBOT_RECUA_MAX = 20
+WBOT_RECUA_QUIETO = 10        -- s sem revidar depois de recuar
+WBOT_VOLTA_MAX = 600
+
+function WBOT_OrdemArq(nome)
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	return WBOT_CFG_DIR .. "wbot_ordem_" .. limpo .. ".txt"
+end
+
+-- quem clica
+function WBOT_OrdemMandar(nome, ordem, extra, quieto)
+	local eu = WBOT_CfgNome()
+	local c, x, y = WBOT_Posicao()
+	if nome == nil or eu == nil or c == nil or io == nil or io.open == nil then return false end
+	WBOT_ORDEM_N = (WBOT_ORDEM_N or 0) + 1
+	local ok, f = pcall(io.open, WBOT_OrdemArq(nome), "w")
+	if not ok or f == nil then return false end
+	f:write(string.format("%s-%d-%d\t%d\t%s\t%s\t%d\t%d\t%d\t%s\n", eu, os.time(), WBOT_ORDEM_N, os.time(), ordem, eu, c,
+		math.floor(x + 0.5), math.floor(y + 0.5), tostring(extra or 0)))
+	f:close()
+	if WBOT_Log then pcall(WBOT_Log, "ORDER to " .. nome .. ": " .. WBOT_ORDEM_NOMES[ordem]) end
+	if not quieto then uiClientMsg("WBOT: " .. nome .. ": " .. WBOT_ORDEM_NOMES[ordem], true) end
+	return true
+end
+
+function WBOT_OrdemMembro(nome)
+	for n = 1, 4 do
+		local m = WBOT_FollowMembro(n)
+		if m and m.nome == nome then return m end
+	end
+	return nil
+end
+
+function WBOT_OrdemSoltar(aviso)
+	local S = WBOT.segura
+	if S == nil then return end
+	WBOT.segura = nil
+	WBOT_IrFim()
+	if S.ini then WBOT.ini = S.ini end        -- ponto de caca de antes
+	if aviso then
+		uiClientMsg("WBOT: " .. aviso, true)
+		if WBOT_Log then pcall(WBOT_Log, "ORDER " .. aviso) end
+	end
+end
+
+-- resposta curta para quem mandou (aparece no chat dele)
+function WBOT_OrdemRespArq(nome)
+	return (string.gsub(WBOT_OrdemArq(nome), "wbot_ordem_", "wbot_resp_"))
+end
+
+function WBOT_OrdemResponder(de, txt)
+	if WBOT_Log then pcall(WBOT_Log, "ORDER answer to " .. tostring(de) .. ": " .. txt) end
+	local ok, f = pcall(io.open, WBOT_OrdemRespArq(de), "a")
+	if ok and f then
+		f:write(string.format("%d\t%s: %s\n", os.time(), tostring(WBOT_CfgNome()), txt))
+		f:close()
+	end
+end
+
+function WBOT_OrdemRespLer(eu)
+	local ok, f = pcall(io.open, WBOT_OrdemRespArq(eu), "r")
+	if not ok or f == nil then return end
+	local ls = {}
+	local l = f:read("*l")
+	while l do table.insert(ls, l); l = f:read("*l") end
+	f:close()
+	if table.getn(ls) == 0 then return end
+	local ok2, g = pcall(io.open, WBOT_OrdemRespArq(eu), "w")
+	if ok2 and g then g:close() end
+	for _, v in ipairs(ls) do
+		local _, _, t, txt = string.find(v, "^(%d+)\t(.+)$")
+		if t and math.abs(os.time() - tonumber(t)) <= WBOT_ORDEM_VALE then uiClientMsg("WBOT: " .. txt, true) end
+	end
+end
+
+-- quem recebe (OnUpdate, bot ligado ou parado)
+function WBOT_OrdemTick(agora)
+	if agora < (WBOT.ordemProx or 0) then return end
+	WBOT.ordemProx = agora + 0.5
+	local eu = WBOT_CfgNome()
+	if eu == nil or io == nil or io.open == nil then return end
+	pcall(WBOT_OrdemRespLer, eu)
+	local ok, f = pcall(io.open, WBOT_OrdemArq(eu), "r")
+	if not ok or f == nil then return end
+	local l = f:read("*l") or ""
+	f:close()
+	local _, _, id, t, ordem, de, c, x, y = string.find(l, "^([^\t]+)\t(%d+)\t(%a+)\t([^\t]+)\t(%-?%d+)\t(%-?%d+)\t(%-?%d+)")
+	if id == nil or id == WBOT_ORDEM_ID then return end
+	WBOT_ORDEM_ID = id                          -- global: sobrevive ao Reset (nao repete a ordem)
+	local ok2, g = pcall(io.open, WBOT_OrdemArq(eu), "w")
+	if ok2 and g then g:close() end
+	if WBOT_ORDEM_NOMES[ordem] == nil or math.abs(os.time() - tonumber(t)) > WBOT_ORDEM_VALE then return end
+	if WBOT_OrdemMembro(de) == nil then
+		if WBOT_Log then pcall(WBOT_Log, "ORDER from " .. de .. " ignored: not in my team") end
+		return
+	end
+	if WBOT_Log then pcall(WBOT_Log, "ORDER from " .. de .. ": " .. WBOT_ORDEM_NOMES[ordem]) end
+	if ordem == "reset" then return WBOT_OrdemReset() end
+	local _, _, extra = string.find(l, "\t([^\t]*)$")
+	c, x, y = tonumber(c), tonumber(x), tonumber(y)
+	if ordem == "ataca" then return WBOT_OrdemAtacaComecar(agora, de, tonumber(extra), c, x, y) end
+	if ordem == "segue" then return WBOT_OrdemSegue(agora, de) end
+	if ordem == "monta" or ordem == "desce" then return WBOT_OrdemMontaComecar(agora, de, ordem == "monta") end
+	if ordem == "liga" then return WBOT_OrdemLiga() end
+	if ordem == "desliga" then return WBOT_OrdemDesliga(de) end
+	if ordem == "vende" or ordem == "correio" then return WBOT_OrdemIr(agora, de, ordem == "vende" and "vender" or "correio") end
+	if ordem == "cancela" then
+		if WBOT.bolsa then pcall(WBOT_BolsaCancelar, agora) end
+		return
+	end
+	WBOT_OrdemAtacaFim()
+	WBOT.vem, WBOT.recua, WBOT.ordemVolta, WBOT.montaJob = nil, nil, nil, nil
+	if ordem == "recua" then return WBOT_OrdemRecuaComecar(agora, de, c, x, y) end
+	if ordem == "solta" then return WBOT_OrdemSoltar("free to move (" .. de .. ")") end
+	WBOT_OrdemSoltar()
+	-- larga o que estava indo fazer
+	if WBOT.bolsa and WBOT_BolsaCancelar then pcall(WBOT_BolsaCancelar, agora) end
+	if WBOT.qProx and WBOT.qProx.follow then WBOT.qProx = nil end
+	WBOT.loot, WBOT.voltando, WBOT.voltaLuta = nil, false, false
+	WBOT_IrFim()
+	WBOT_PerseguirFim()
+	local mc, mx, my = WBOT_Posicao()
+	if mc == nil then return end
+	if ordem == "segura" then
+		WBOT.segura = {c = mc, x = mx, y = my, de = de, ini = WBOT.ini}
+		pcall(WBOT_Andar, "ordem:parar", mc, mx, my)
+		uiClientMsg(string.format("WBOT: holding at %d,%d (%s)", math.floor(mx), math.floor(my), de), true)
+		return
+	end
+	pcall(uiUserSetTarget, 0)
+	WBOT.follow = {nome = de}                   -- viagem propria (teleporte, passagem por NPC, trilha)
+	WBOT.vem = {nome = de, c = tonumber(c), x = tonumber(x), y = tonumber(y), ate = agora + WBOT_VEM_MAX}
+end
+
+-- recarrega e liga: 00_base le o WBOT_ORDEM_RELIGAR (bot parado) ou o proprio estado (bot ligado) e o tick da Start
+function WBOT_OrdemReset()
+	WBOT_ORDEM_RELIGAR = {t = os.time(), quest = WBOT.modoQuest, rota = WBOT.qPorRota}
+	WBOT_ActRecarregar()
+end
+
+function WBOT_OrdemVemFim(motivo)
+	WBOT.vem, WBOT.follow = nil, nil
+	WBOT_IrFim()
+	WBOT_PerseguirFim()
+	if WBOT_Log then pcall(WBOT_Log, "ORDER come: " .. motivo) end
+end
+
+-- "vem ate mim"; true = cuidou do tick
+function WBOT_OrdemVir(agora)
+	local V = WBOT.vem
+	if V == nil then return false end
+	if agora > V.ate then WBOT_OrdemVemFim("gave up") return false end
+	local _, pos = WBOT_FollowLerLuta(agora, V.nome)
+	if pos then V.c, V.x, V.y = pos[1], pos[2], pos[3] end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	if V.chegou then
+		if agora - V.chegou > WBOT_VEM_ESPERA or agora < (WBOT.hpCaiuAte or 0) then
+			WBOT_OrdemVemFim("done")
+			return false
+		end
+		WBOT_Estado(string.format("Next to %s: waiting %d s (Hold keeps me here)", V.nome, math.ceil(WBOT_VEM_ESPERA - (agora - V.chegou))))
+		return true
+	end
+	local d = 99999
+	if c == V.c then d = math.sqrt((x - V.x) * (x - V.x) + (y - V.y) * (y - V.y)) end
+	if d <= WBOT_VEM_CHEGOU then
+		V.chegou = agora
+		WBOT.hpCaiuAte = nil                    -- pancada do caminho nao conta
+		WBOT_IrFim()
+		WBOT_PerseguirFim()
+		pcall(WBOT_Andar, "ordem:parar", c, x, y)
+		if WBOT_Log then pcall(WBOT_Log, "ORDER come: next to " .. V.nome) end
+		return true
+	end
+	local m = WBOT_OrdemMembro(V.nome) or {nome = V.nome, online = true}
+	m.c, m.x, m.y = V.c, V.x, V.y
+	if WBOT.follow == nil or WBOT.follow.nome ~= V.nome then WBOT.follow = {nome = V.nome} end
+	local F = WBOT.follow
+	if pos then pcall(WBOT_FollowTrilhaAdd, agora, F, m) end
+	WBOT.followMontadoAte = agora + 1.5
+	WBOT_FollowIr(agora, m, F, c, x, y)
+	if not F.tele and not F.npcV then
+		WBOT_Estado(string.format("Coming to %s (%s)", V.nome, d >= 99999 and "other map" or tostring(math.floor(d))))
+	end
+	return true
+end
+
+-- "Hold"; true = cuidou do tick (parado), "luta" = esta se defendendo (a caca normal luta perto do ponto)
+function WBOT_OrdemSegurar(agora)
+	local S = WBOT.segura
+	if S == nil then return false end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	if c ~= S.c then
+		WBOT_OrdemSoltar("left the map: hold cancelled")
+		return false
+	end
+	WBOT.corre, WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = nil, false, false, false
+	WBOT.ini = {S.c, S.x, S.y}
+	local d = math.sqrt((x - S.x) * (x - S.x) + (y - S.y) * (y - S.y))
+	local pancada = WBOT_FollowApanhando(agora) and agora >= (S.semLutaAte or 0)   -- v2.235: recuou = nao revida logo
+	if d <= WBOT_SEGURA_FOLGA and (pancada or WBOT_FollowLootPendente()) then
+		WBOT.followAte = agora + 1              -- sem range nem trava de mira
+		WBOT.followMontadoAte = nil
+		if pancada then
+			WBOT.followSoAlvo = nil
+			WBOT.followSemPassivo = {ate = agora + 0.6}
+			WBOT.followSoLuta = {ate = agora + 0.6}      -- so quem ja esta em combate
+			WBOT_FollowDefesaInicio(agora)
+		else
+			WBOT.followSoAlvo = {ate = agora + 0.6}      -- so abre o corpo
+		end
+		return "luta"
+	end
+	pcall(WBOT_FollowSoltaParado, agora, "holding position")
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	if tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid) then pcall(uiUserSetTarget, 0) end
+	if d > WBOT_SEGURA_PERTO then
+		if WBOT_AstarIr(agora, "ordem:hold", c, S.x, S.y) == "sem" then WBOT_Perseguir(agora, "ordem:hold", c, S.x, S.y) end
+		WBOT_Estado(string.format("Hold: back to %d,%d (%d)", math.floor(S.x), math.floor(S.y), math.floor(d)))
+		return true
+	end
+	WBOT_IrFim()
+	if WBOT_Descanso(agora, false, 0) then return true end
+	WBOT_Estado(string.format("Holding at %d,%d", math.floor(S.x), math.floor(S.y)))
+	return true
+end
+
+-- campo 20 do wbot_luta_<nome>.txt: 1 = parado no ponto (Hold), 2 = vindo
+function WBOT_OrdemEstado()
+	if WBOT.segura then return 1 end
+	if WBOT.vem then return 2 end
+	return 0
+end
+
+-- campos 21-23 do wbot_luta_<nome>.txt (v2.235): bot ligado, quem eu sigo (WBOT_OrdemSoma do nome), ida da bolsa em
+-- andamento (1 vender, 2 armazem, 3 correio, 9 outra)
+function WBOT_OrdemSoma(nome)
+	local s = 0
+	for i = 1, string.len(nome or "") do s = math.mod(s * 31 + string.byte(nome, i), 1000003) end
+	return s + 1
+end
+
+function WBOT_OrdemCampos()
+	local seg = 0
+	if WBOT_FollowLigado() then
+		local n = WBOT_FollowAlvoN()
+		local m = n and WBOT_FollowMembro(n)
+		if m and m.nome then seg = WBOT_OrdemSoma(m.nome) end
+	end
+	local ida = 0
+	if WBOT.bolsa then ida = WBOT_BOLSA_COD[WBOT.bolsa.so or WBOT.bolsa.fase or ""] or 9 end
+	return WBOT.ligado and 1 or 0, seg, ida
+end
+
+function WBOT_OrdemCampo(nome, k)
+	local ls = WBOT_LerLinhas(WBOT_FollowArq(nome), 1)
+	local n = 0
+	for v in string.gfind((ls and ls[1]) or "", "%-?%d+") do
+		n = n + 1
+		if n == k then return tonumber(v) end
+	end
+	return nil
+end
+
+function WBOT_OrdemEstadoDe(nome)
+	return WBOT_OrdemCampo(nome, 20) or 0
+end
+
+-- Mail / Sell nao valem dentro de cave (Guild Demesne pode)
+function WBOT_OrdemCave(c)
+	if c == nil or c == WBOT_GQ_CENA then return false end
+	return WBOT_FollowEhCave(c) or WBOT_FollowNaCave(c)
+end
+
+-- ===== Attack =====
+function WBOT_OrdemAtacaComecar(agora, de, id, c, x, y)
+	if not WBOT.ligado then return WBOT_OrdemResponder(de, "the bot is stopped") end
+	if id == nil or id == 0 then return end
+	if WBOT.bolsa then pcall(WBOT_BolsaCancelar, agora) end
+	local ini = WBOT.ini
+	if WBOT.ataca then ini = WBOT.ataca.ini end
+	WBOT.vem, WBOT.recua, WBOT.ordemVolta, WBOT.montaJob = nil, nil, nil, nil
+	WBOT_IrFim()
+	WBOT.ataca = {id = id, de = de, c = c, x = x, y = y, ini = ini, desde = agora}
+end
+
+function WBOT_OrdemAtacaFim(motivo)
+	local A = WBOT.ataca
+	if A == nil then return end
+	WBOT.ataca = nil
+	WBOT_AlvoLargar("ordem:ataca")
+	WBOT_IrFim()
+	if A.ini and not WBOT.segura then WBOT.ini = A.ini end
+	if motivo and WBOT_Log then pcall(WBOT_Log, "ORDER attack: " .. motivo) end
+end
+
+-- true = cuidou do tick; "luta" = a caca normal ataca o alvo mandado
+function WBOT_OrdemAtacar(agora)
+	local A = WBOT.ataca
+	if A == nil then return false end
+	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	if A.visto and tid == A.id and thp and thp <= 0 then
+		WBOT_OrdemAtacaFim("target dead")
+		return false
+	end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	if WBOT_AlvoPedir(agora, "ordem:ataca", WBOT_ORDEM_PRIO, A.id, 2, "order of " .. A.de) then
+		if not A.visto then WBOT_IrFim() end
+		A.visto, A.vistoT = true, agora
+		WBOT.ini = {c, x, y}
+		WBOT.voltando, WBOT.voltaLuta, WBOT.voltaAposMorte = false, false, false
+		WBOT.followAte = agora + 1              -- sem range nem trava de mira
+		WBOT.followMontadoAte, WBOT.followSoAlvo, WBOT.followSoLuta, WBOT.followSemPassivo = nil, nil, nil, nil
+		return "luta"
+	end
+	if A.visto then
+		if agora - A.vistoT > 2 then WBOT_OrdemAtacaFim("target gone") return false end
+		return true
+	end
+	if agora - A.desde > WBOT_ATACA_PROCURA or c ~= A.c then
+		WBOT_OrdemResponder(A.de, "cannot find your target")
+		WBOT_OrdemAtacaFim("target not found")
+		return false
+	end
+	local _, pos = WBOT_FollowLerLuta(agora, A.de)      -- longe do alvo: chega perto de quem mandou
+	if pos and pos[1] == c then A.x, A.y = pos[2], pos[3] end
+	if (x - A.x) * (x - A.x) + (y - A.y) * (y - A.y) > 9 then
+		if WBOT_AstarIr(agora, "ordem:ataca", c, A.x, A.y) == "sem" then WBOT_Perseguir(agora, "ordem:ataca", c, A.x, A.y) end
+	end
+	WBOT_Estado("Going to " .. A.de .. "'s target")
+	return true
+end
+
+-- ===== Back =====
+function WBOT_OrdemRecuaComecar(agora, de, c, x, y)
+	if not WBOT.ligado then return WBOT_OrdemResponder(de, "the bot is stopped") end
+	local ini = (WBOT.segura and WBOT.segura.ini) or WBOT.ini
+	WBOT_OrdemSoltar()
+	if WBOT.bolsa then pcall(WBOT_BolsaCancelar, agora) end
+	WBOT.loot, WBOT.voltando, WBOT.voltaLuta, WBOT.alvoDono = nil, false, false, nil
+	WBOT_IrFim()
+	WBOT_PerseguirFim()
+	pcall(uiUserSetTarget, 0)
+	local mc, mx, my = WBOT_Posicao()
+	if mc == nil then return end
+	local _, _, _, _, _, _, _, _, _, _, area = WBOT_FollowLerLuta(agora, de)
+	local quer = math.min(WBOT_RECUA_MAX, math.max(WBOT_RECUA_MIN, (area or 0) + 3))
+	local dx, dy = mx - x, my - y
+	local d = math.sqrt(dx * dx + dy * dy)
+	if mc ~= c or d > quer then quer = 0 end            -- ja esta longe: so fica quieto ali
+	if d < 0.5 then dx, dy, d = 1, 0, 1 end
+	WBOT.recua = {de = de, ini = ini, x = x, y = y, ang = math.atan2(dy, dx), quer = quer, k = 0, ate = agora + 15}
+end
+
+-- lado livre: para tras; bateu na parede = vira 30, 60, 90... graus
+WBOT_RECUA_LADOS = {0, 30, -30, 60, -60, 90, -90, 120, -120, 150, -150}
+function WBOT_OrdemRecuar(agora)
+	local R = WBOT.recua
+	if R == nil then return false end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	local d = math.sqrt((x - R.x) * (x - R.x) + (y - R.y) * (y - R.y))
+	if d >= R.quer - 1 or agora > R.ate or R.k > table.getn(WBOT_RECUA_LADOS) then
+		WBOT.recua = nil
+		WBOT.segura = {c = c, x = x, y = y, de = R.de, ini = R.ini, semLutaAte = agora + WBOT_RECUA_QUIETO}
+		pcall(WBOT_Andar, "ordem:parar", c, x, y)
+		if WBOT_Log then pcall(WBOT_Log, string.format("ORDER back: holding at %d,%d (%d from %s)", math.floor(x), math.floor(y), math.floor(d), R.de)) end
+		return true
+	end
+	if R.k == 0 or agora - R.t > 1.5 then
+		local andou = R.k > 0 and math.sqrt((x - R.ux) * (x - R.ux) + (y - R.uy) * (y - R.uy)) or 0
+		if andou < 1.5 then                             -- parado: tenta outro lado
+			local G = WBOT_AstarGrade(c)
+			local gx, gy
+			repeat
+				R.k = R.k + 1
+				local g = WBOT_RECUA_LADOS[R.k]
+				if g == nil then return true end        -- sem saida: fica onde esta (acima, no proximo tick)
+				local a = R.ang + g * math.pi / 180
+				gx, gy = R.x + math.cos(a) * R.quer, R.y + math.sin(a) * R.quer
+			until G == nil or WBOT_AstarReta(G, x, y, gx, gy, 1.5)
+			WBOT_Andar("ordem:recua", c, gx, gy)
+		end
+		R.t, R.ux, R.uy = agora, x, y
+	end
+	WBOT_Estado(string.format("Backing away from the boss (%d)", math.floor(d)))
+	return true
+end
+
+-- ===== Follow / Start / Stop =====
+function WBOT_OrdemSegue(agora, de)
+	local n
+	for i = 1, 4 do
+		local m = WBOT_FollowMembro(i)
+		if m and m.nome == de then n = i end
+	end
+	if n == nil then return end
+	local liga = not (WBOT_FollowLigado() and WBOT_FollowAlvoN() == n)
+	WBOT.follow, WBOT.followPessoa, WBOT.followMontadoAte = nil, nil, nil
+	WBOT_SetCfg("WBotFollow", liga and "1" or "0")
+	if liga then WBOT_SetCfg("WBotFollowAlvo", tostring(n)) end
+	WBOT_FollowCarregar()
+	local c, x, y = WBOT_Posicao()
+	if not liga then
+		WBOT_IrFim()
+		WBOT_PerseguirFim()
+		if c and WBOT.segura == nil then WBOT.ini = {c, x, y} end     -- fica por aqui
+		return WBOT_OrdemResponder(de, "Follow off")
+	end
+	WBOT_OrdemAtacaFim()
+	WBOT.vem, WBOT.recua, WBOT.ordemVolta = nil, nil, nil
+	WBOT_OrdemSoltar()
+	if WBOT.ligado and (WBOT.modoQuest or WBOT.caveRun or WBOT.huntIr) then WBOT_Desligar("Follow " .. de) end
+	if not WBOT.ligado then WBOT_RELIGAR = {segue = true} end         -- o OnUpdate da o Start
+	WBOT_OrdemResponder(de, "following you")
+end
+
+function WBOT_OrdemLiga()
+	if WBOT.ligado then return end
+	local M = WBOT.modoAntes or {}
+	WBOT_RELIGAR = {quest = M.quest, rota = M.rota, soFay = M.soFay}
+end
+
+function WBOT_OrdemDesliga(de)
+	WBOT.ordemVolta, WBOT.montaJob, WBOT_RELIGAR = nil, nil, nil
+	if WBOT.bolsa then pcall(WBOT_BolsaCancelar, WBOT_Agora()) end
+	if WBOT.ligado then WBOT_Desligar("Stopped by " .. de) end
+	WBOT.vem = nil
+	local c, x, y = WBOT_Posicao()
+	if c then pcall(WBOT_Andar, "ordem:parar", c, x, y) end
+end
+
+-- ===== Mount =====
+function WBOT_OrdemMontaComecar(agora, de, quer)
+	if WBOT_Montado() == quer then return end
+	if WBOT_MontaTecla() == nil then return WBOT_OrdemResponder(de, "no 'Mount / key' set") end
+	if quer and not WBOT_MontaPode() then return WBOT_OrdemResponder(de, "this mount does not work in caves (+7 needed)") end
+	WBOT.montaJob = {quer = quer, de = de, n = 0, ate = agora + 30}
+end
+
+-- true = parado montando / descendo
+function WBOT_OrdemMontar(agora)
+	local J = WBOT.montaJob
+	if J == nil then return false end
+	if WBOT_Montado() == J.quer then
+		WBOT.montaJob = nil
+		WBOT.montaManual = {quer = J.quer}           -- o "Sync Mount" do Follow nao desfaz enquanto o seguido nao mudar
+		return false
+	end
+	if agora >= J.ate or (J.n >= 3 and agora >= J.prox) then
+		WBOT.montaJob = nil
+		WBOT_OrdemResponder(J.de, J.quer and "could not mount" or "could not dismount")
+		return false
+	end
+	if J.quer and WBOT_EmBatalha(agora) then return false end          -- monta quando a luta acabar
+	if J.prox == nil then
+		J.prox = agora + 0.6
+		local c, x, y = WBOT_Posicao()
+		if c then pcall(WBOT_Andar, "ordem:parar", c, x, y) end
+	elseif agora >= J.prox then
+		J.n = J.n + 1
+		J.prox = agora + (J.quer and WBOT_MontaEspera() or WBOT_DESMONTAR_ESPERA)
+		if not WBOT_ApertarMontaria(WBOT_MontaTecla()) then J.n = 3 end
+	end
+	WBOT_Estado(J.quer and "Mounting (order)" or "Dismounting (order)")
+	return true
+end
+
+-- ===== Sell / Mail =====
+function WBOT_OrdemIr(agora, de, fase)
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return end
+	if WBOT_OrdemCave(c) then return WBOT_OrdemResponder(de, "cannot go: I am in a cave") end
+	if WBOT.bolsa then pcall(WBOT_BolsaCancelar, agora) end
+	local S = WBOT.segura
+	WBOT.bolsaTxt = nil
+	local ini = WBOT.ini
+	if S and S.ini then WBOT.ini = S.ini end          -- a ida guarda o ponto de caca de antes do Hold
+	if not WBOT_BolsaIrAgora(fase) then
+		WBOT.ini = ini
+		return WBOT_OrdemResponder(de, WBOT.bolsaTxt or "nothing to do")
+	end
+	WBOT_OrdemAtacaFim()
+	WBOT.vem, WBOT.recua, WBOT.montaJob, WBOT.segura, WBOT.loot = nil, nil, nil, nil, nil
+	WBOT_IrFim()
+	WBOT_PerseguirFim()
+	WBOT.follow = nil
+	-- Hold, bot parado ou Guild Demesne: volta ao lugar exato; senao o bot volta sozinho (Follow, quest, ponto de caca)
+	local V0 = WBOT.ordemVolta                     -- ainda voltando da ida anterior: o lugar e o de antes
+	WBOT.ordemVolta = nil
+	if V0 then
+		V0.ate = nil
+		WBOT.ordemVolta = V0
+	elseif S or not WBOT.ligado or (c == WBOT_GQ_CENA and not WBOT_FollowLigado()) then
+		WBOT.ordemVolta = {c = S and S.c or c, x = S and S.x or x, y = S and S.y or y, hold = S}
+	end
+	WBOT_OrdemResponder(de, fase == "vender" and "going to sell" or "going to mail")
+end
+
+-- viagem ate um ponto pelo caminho do Follow (teleportes, Janitor da Guild Demesne, A*)
+function WBOT_OrdemViajar(agora, chave, c, x, y)
+	local mc, mx, my = WBOT_Posicao()
+	if mc == nil then return end
+	if WBOT.follow == nil or WBOT.follow.nome ~= chave then WBOT.follow = {nome = chave} end
+	WBOT.ordemViaja = agora + 3
+	WBOT.followMontadoAte = agora + 1.5
+	WBOT_FollowIr(agora, {nome = chave, online = true, c = c, x = x, y = y}, WBOT.follow, mc, mx, my)
+end
+
+-- true = voltando ao lugar de antes da venda / correio
+function WBOT_OrdemVoltar(agora)
+	local V = WBOT.ordemVolta
+	if V == nil or WBOT.bolsa ~= nil then return false end
+	if V.ate == nil then
+		V.ate = agora + WBOT_VOLTA_MAX
+		WBOT.follow = nil
+	end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	local d = 99999
+	if c == V.c then d = math.sqrt((x - V.x) * (x - V.x) + (y - V.y) * (y - V.y)) end
+	if d <= 2 or agora > V.ate then
+		WBOT.ordemVolta, WBOT.follow = nil, nil
+		WBOT_IrFim()
+		WBOT_PerseguirFim()
+		if V.hold and d <= 2 then WBOT.segura = V.hold end
+		if WBOT_Log then pcall(WBOT_Log, "ORDER trip: " .. (d <= 2 and "back at the place" or "could not get back")) end
+		return false
+	end
+	WBOT_OrdemViajar(agora, "my place", V.c, V.x, V.y)
+	WBOT_Estado("Coming back to my place (" .. (d >= 99999 and "other map" or tostring(math.floor(d))) .. ")")
+	return true
+end
+
+-- bot parado (OnUpdate): Come, Mount e a volta da venda / correio
+function WBOT_OrdemParado(agora)
+	if WBOT.vem == nil and WBOT.montaJob == nil and (WBOT.ordemVolta == nil or WBOT.bolsa ~= nil) then return end
+	WBOT_FilaTick()
+	if WBOT_FilaOcupada() or uiUserIsDead() == true then return end
+	if WBOT_OrdemMontar(agora) then return end
+	if WBOT.vem then return WBOT_OrdemVir(agora) end
+	WBOT_OrdemVoltar(agora)
+end
+
+-- v2.236: ordem de cada botao: {faz, desfaz}; desfaz = o que o botao manda quando ja esta feito (Free, Unfollow...)
+WBOT_TM_ORDENS = {{"vem"}, {"ataca"}, {"segue", "segue"}, {"monta", "desce"}, {"liga", "desliga"}, {"segura", "solta"},
+	{"recua"}, {"correio", "cancela"}, {"vende", "cancela"}, {"reset"}}
+
+function WBOT_TmFeito(nome, k)
+	if k == 3 then
+		local eu = WBOT_CfgNome()
+		return eu ~= nil and WBOT_OrdemCampo(nome, 22) == WBOT_OrdemSoma(eu)
+	elseif k == 4 then return WBOT_OrdemCampo(nome, 9) == 1
+	elseif k == 5 then return WBOT_OrdemCampo(nome, 21) == 1
+	elseif k == 6 then return WBOT_OrdemEstadoDe(nome) == 1
+	elseif k == 8 then return WBOT_OrdemCampo(nome, 23) == 3
+	elseif k == 9 then return WBOT_OrdemCampo(nome, 23) == 1 end
+	return false
+end
+
+-- id do alvo que eu selecionei (Attack); nil = avisa
+function WBOT_TmAlvo()
+	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	if id == nil or id == 0 or hp == nil or hp <= 0 or WBOT_IdAmigo(id) then
+		uiClientMsg("WBOT: select the target first, then click Attack", true)
+		return nil
+	end
+	return id
+end
+
+-- botao k do menu do membro i (0 = painel "All")
+function WBOT_TmClique(i, k)
+	if i == 0 then return WBOT_TmTodos(k) end
+	local nome = WBOT.tmNome and WBOT.tmNome[i]
+	if nome == nil then return end
+	local pode = WBOT_TmPode(nome)
+	if not pode[k] then
+		uiClientMsg("WBOT: " .. nome .. ": " .. (pode.motivo[k] or "not available"), true)
+		return
+	end
+	local id
+	if k == 2 then
+		id = WBOT_TmAlvo()
+		if id == nil then return end
+	end
+	local O = WBOT_TM_ORDENS[k]
+	WBOT_OrdemMandar(nome, (O[2] and WBOT_TmFeito(nome, k)) and O[2] or O[1], id)
+end
+
+-- ===== painel "All" (v2.236, pedido do usuario: "um painel master no topo"): os mesmos botoes para o time todo =====
+function WBOT_TmMembros()
+	local r = {}
+	for i = 1, WBOT_TM_N do
+		if WBOT.tmNome and WBOT.tmNome[i] and WBOT.tmVivo and WBOT.tmVivo[i] then table.insert(r, WBOT.tmNome[i]) end
+	end
+	return r
+end
+
+-- quem pode obedecer ao botao k, quem nao pode, e se o clique desfaz. Desfaz so com todos ja feitos (senao iguala os
+-- que faltam); Mail / Sell: Cancel enquanto alguem ainda estiver na ida
+function WBOT_TmTodosEstado(k)
+	local pode, fora, feitos = {}, {}, 0
+	for _, nome in ipairs(WBOT_TmMembros()) do
+		if WBOT_TmPode(nome)[k] then
+			table.insert(pode, nome)
+			if WBOT_TmFeito(nome, k) then feitos = feitos + 1 end
+		else
+			table.insert(fora, nome)
+		end
+	end
+	local n = table.getn(pode)
+	local desfaz = n > 0 and feitos == n
+	if k == 8 or k == 9 then desfaz = feitos > 0 end
+	return pode, fora, desfaz
+end
+
+function WBOT_TmTodos(k)
+	local pode, fora, desfaz = WBOT_TmTodosEstado(k)
+	if table.getn(pode) == 0 then
+		uiClientMsg("WBOT: nobody in the team can do that now", true)
+		return
+	end
+	local id
+	if k == 2 then
+		id = WBOT_TmAlvo()
+		if id == nil then return end
+	end
+	local O = WBOT_TM_ORDENS[k]
+	local ordem = desfaz and O[2] or O[1]
+	local n = 0
+	for _, nome in ipairs(pode) do
+		-- so quem ainda nao esta assim (Follow e um liga/desliga: mandar para quem ja segue desligaria)
+		if O[2] == nil or WBOT_TmFeito(nome, k) == desfaz then
+			if WBOT_OrdemMandar(nome, ordem, id, true) then n = n + 1 end
+		end
+	end
+	local txt = WBOT_ORDEM_NOMES[ordem]
+	if k == 3 then txt = desfaz and "stop following me" or "follow me" end
+	uiClientMsg("WBOT: All (" .. n .. "): " .. txt .. (table.getn(fora) > 0 and ("; not " .. table.concat(fora, ", ")) or ""), true)
+end
+
+function WBOT_TmTodosTextos(a)
+	local faz = {"Come", "Attack", "Follow", "Mount", "Start", "Hold", "Back", "Mail", "Sell", "Reset"}
+	local desf = {[3] = "Unfollow", [4] = "Dismount", [5] = "Stop", [6] = "Free", [8] = "Cancel", [9] = "Cancel"}
+	for k = 1, table.getn(faz) do
+		local b = SAPI.GetChild(a, "btTm0_" .. k)
+		if b then
+			local pode, _, desfaz = WBOT_TmTodosEstado(k)
+			b:SetText((desfaz and desf[k]) or faz[k])
+			if table.getn(pode) > 0 then b:Enable() else b:Disable() end
+		end
+	end
+end
+
+-- botoes que valem agora: {[k] = true, motivo = {[k] = texto}}
+function WBOT_TmPode(nome)
+	local r = {motivo = {}}
+	local ligado = WBOT_OrdemCampo(nome, 21)
+	local cave = WBOT_OrdemCave(WBOT_OrdemCampo(nome, 3))
+	for k = 2, 9 do
+		r[k] = true
+		if ligado == nil then r[k], r.motivo[k] = false, "old WBOT version there (-wbotr)" end
+	end
+	if ligado == 0 then
+		for _, k in ipairs({2, 7}) do r[k], r.motivo[k] = false, "the bot is stopped there" end
+	end
+	if cave and ligado ~= nil then
+		for _, k in ipairs({8, 9}) do r[k], r.motivo[k] = false, "not inside a cave" end
+	end
+	r[1], r[6], r[10] = true, true, true
+	return r
+end
+
+function WBOT_TmTextos(i, a, nome)
+	if i == 0 then return WBOT_TmTodosTextos(a) end
+	local st = WBOT_OrdemEstadoDe(nome)
+	local ida = WBOT_OrdemCampo(nome, 23)
+	local eu = WBOT_CfgNome()
+	local t = {
+		st == 2 and "Coming" or "Come", "Attack",
+		(eu and WBOT_OrdemCampo(nome, 22) == WBOT_OrdemSoma(eu)) and "Unfollow" or "Follow",
+		WBOT_OrdemCampo(nome, 9) == 1 and "Dismount" or "Mount",
+		WBOT_OrdemCampo(nome, 21) == 1 and "Stop" or "Start",
+		st == 1 and "Free" or "Hold", "Back",
+		ida == 3 and "Cancel" or "Mail", ida == 1 and "Cancel" or "Sell",
+	}
+	local pode = WBOT_TmPode(nome)
+	for k = 1, 9 do
+		local b = SAPI.GetChild(a, "btTm" .. i .. "_" .. k)
+		if b then
+			b:SetText(t[k])
+			if k > 1 then
+				if pode[k] then b:Enable() else b:Disable() end
+			end
+		end
+	end
+end
+end -- ===== fim 54_ordens.lua =====
 do -- ===== modulo 60_integra.lua =====
 -- WBOT modulo 60_integra: Chat (-wbot, -wbotr), -interface e embrulhos de funcoes do jogo.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -18280,6 +24013,7 @@ function WBOT_Comando(msg)
 	if msg == "-wbotlog" then WBOT_LogComando(); return true end   -- v1.58
 	if msg == "-wbotmail" then WBOT_BolsaTesteMail(); return true end   -- v2.110: abrir o correio longe do NPC (teste)
 	if msg == "-wbotmapa" or msg == "-wbotmap" then WBOT_MapaComando(); return true end   -- v1.134
+	if WBOT_AstarComando(msg) then return true end   -- v2.212: -wir x y / -wastar
 	if msg ~= "-wbot" and msg ~= "-bot" then return false end
 	if not WBOT_PodeUsar() then return false end   -- jogador comum: segue como texto normal
 	if WBOT_Form() == nil then return false end      -- oficial com o Lua carregado so pelo -interface: o patch carrega a janela
@@ -18355,10 +24089,38 @@ function WBOT_QuestOcupado(agora)
 	return WBOT.followQPend ~= nil and agora < WBOT.followQPend
 end
 
+-- v2.183 (log do Char3001: a ida ao Iron Arms Lee para pegar "The Test of Green Scarp" expirou enquanto encantava, e a
+-- rota foi para Sky Village): enquanto algo segura o bot (encantar, guarda), os prazos de pegar/entregar quest param
+function WBOT_QPausarPrazos(agora)
+	local d = agora - (WBOT.qPausaT or agora)
+	WBOT.qPausaT = agora
+	if d <= 0 or d > 2 then return end
+	if WBOT.qProx then
+		WBOT.qProx.ate = WBOT.qProx.ate + d
+		if WBOT.qProx.idAte then WBOT.qProx.idAte = WBOT.qProx.idAte + d end
+	end
+	if WBOT.qClicarLink then WBOT.qClicarLink.quando = WBOT.qClicarLink.quando + d end
+end
+
+-- v2.228 (usuario: "o lider estava matando sozinho praticamente a cave toda, os players demoram para atacar"; nos logs
+-- de 19 personagens o tick nunca era menor que 1,00 s): sem Timer no <OnUpdate> do XML o jogo chama 1 vez por segundo.
+-- Com Timer="200" so a luta, o Follow, a cave e a Fay andam rapido; o resto (dialogos, quest, loja, correio, encantar,
+-- fila de acoes) continua 1 vez por segundo, como sempre foi no jogo (v1.24: acoes seguidas derrubavam a conexao)
+WBOT_TICK_RAPIDO = 0.2
+WBOT_TICK_LENTO = 1.0
+function WBOT_TickRapido(agora)
+	if WBOT.vem or WBOT.segura or WBOT.ataca or WBOT.recua then return true end   -- v2.234
+	if WBOT_QuestOcupado(agora) or WBOT.bolsa ~= nil or WBOT.mailJob or WBOT.qMorto or WBOT.qReviveu then return false end
+	if WBOT.enc and (WBOT.enc.rodando or WBOT.enc.forcar) then return false end
+	if WBOT_EmBatalha(agora) or WBOT.loot or agora < (WBOT.rotaCaveAte or 0) + 1 then return true end
+	if WBOT.lutaTime and agora < WBOT.lutaTime.ate + 1 then return true end
+	return (WBOT_FollowLigado() and not WBOT.modoQuest and not WBOT.caveRun) or WBOT_FayLigada() == true
+end
+
 function WBOT_Tick()
 	local agora = WBOT_Agora()
 	if agora < WBOT.proxTick then return end
-	WBOT.proxTick = agora + 0.25
+	WBOT.proxTick = agora + (WBOT_TickRapido(agora) and WBOT_TICK_RAPIDO or WBOT_TICK_LENTO) - 0.05
 	-- v1.58: as pocoes de batalha valem tambem enquanto a fila de acoes (falar, links, quest) trabalha; antes o tick
 	-- parava aqui e, na cave com quest de falar, o personagem ficava sem pocao
 	local morto = uiUserIsDead() == true
@@ -18374,6 +24136,7 @@ function WBOT_Tick()
 			tostring(tnome), tostring(thp), morto and " DEAD" or "", WBOT.descansando and " RESTING" or ""))
 	end
 	if WBOT_FilaOcupada() then return end
+	if WBOT.wir then WBOT_Estado(string.format("Walking to %d,%d (-wir stops)", WBOT.wir.x, WBOT.wir.y)) return end   -- v2.212
 	if WBOT.enc and WBOT.enc.rodando then  -- v1.43: encantando (Away 5 min): o bot espera terminar
 		WBOT_Estado("Enhancing talisman (bot paused)")
 		return
@@ -18398,8 +24161,10 @@ function WBOT_Tick()
 	-- v2.139: depois de parado (E.pronto) a tarefa segura o bot ate a arma voltar (antes soltava ao tirar a arma, o bot
 	-- andava e o Enhance devolvia a arma sem encantar); quest ocupada so adia o comeco
 	local encPronto = WBOT.enc and WBOT.enc.forcar and WBOT.enc.pronto
-	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true
-		and (encPronto or (not WBOT_QuestOcupado(agora) and not WBOT_EncLutando(agora))) then   -- v2.128 / v2.138: termina a luta antes
+	-- v2.200: seguindo alguem e longe dele (mais de 10) = nao segura: o Follow anda ate ele e o encantamento comeca la
+	local encLonge = WBOT.enc and WBOT.enc.forcar and not encPronto and WBOT_EncLongeSeguido(agora)
+	if WBOT.enc and WBOT.enc.forcar and WBOT.enc.forcarIni and (encPronto or not WBOT_Correndo(agora)) and agora >= (WBOT.atacadoAte or 0) and uiUserIsDead() ~= true
+		and not encLonge and (encPronto or (not WBOT_QuestOcupado(agora) and not WBOT_EncLutando(agora))) then   -- v2.128 / v2.138: termina a luta antes
 		WBOT_IrFim()
 		-- v2.91: um pedido de parar onde estou (o caminho pedido antes continuava e o encantamento nao saia)
 		if WBOT.enc.parouIni ~= WBOT.enc.forcarIni then
@@ -18408,6 +24173,7 @@ function WBOT_Tick()
 			if x0 then pcall(WBOT_Andar, "enc:parar", c0, x0, y0) end
 		end
 		if not encPronto then WBOT_Estado("Waiting to enhance (" .. tostring(WBOT.enc.motivo or "") .. ")") end
+		WBOT_QPausarPrazos(agora)   -- v2.183
 		return
 	end
 
@@ -18419,6 +24185,7 @@ function WBOT_Tick()
 		if not WBOT.qMorto and not WBOT.morreuVisto then   -- v2.140: conta a morte na quest atual
 			WBOT.morreuVisto = true
 			pcall(WBOT_QMorreu, agora)
+			pcall(WBOT_CorreMorreu, agora)   -- v2.228
 		end
 		-- v2.156 cave mode: ninguem revive sozinho (nem com "Revive and keep trying"); espera o Revive da Fay
 		if WBOT_CaveModeAtivo and WBOT_CaveModeAtivo(agora) then
@@ -18455,6 +24222,7 @@ function WBOT_Tick()
 		WBOT.alvoId, WBOT.voltando = nil, false
 		WBOT_Fila(function() uiUserSetTarget(0) end)
 	end
+	WBOT_CorreTick(agora)          -- v2.228: morreu: volta ao time sem lutar
 	if WBOT.qReviveu and WBOT.bolsa ~= nil then
 		-- v2.166: morreu indo ao NPC (compra/venda/armazem/correio/leilao): nada de descansar no ponto de renascer (sem
 		-- pocao ficava ali parada); retoma a ida ja, com o prazo de novo, e no fim volta ao ponto de caca (B.ini)
@@ -18476,7 +24244,10 @@ function WBOT_Tick()
 			WBOT.qDescReviver = true
 		end
 		WBOT_Pocoes(agora)
-		if WBOT_Descanso(agora, false, 0) then return end
+		WBOT.descansoMeta = WBOT_CorreMeta(agora)   -- v2.228
+		local descansa = WBOT_Descanso(agora, false, 0)
+		WBOT.descansoMeta = nil
+		if descansa then return end
 		WBOT.qReviveu, WBOT.qDescReviver = nil, nil
 		-- caca normal: volta ao ponto do Start (fora do raio = "Going back" pelo uiWorldMap_AutoWalk)
 		if not WBOT.modoQuest and WBOT.iniCaca then
@@ -18484,6 +24255,7 @@ function WBOT_Tick()
 			WBOT.voltando, WBOT.proxAndar = false, 0
 			WBOT_IrFim()
 		end
+		WBOT_CorreTick(agora)      -- v2.228
 	end
 
 	if agora >= (WBOT.conhecidosProx or 0) then   -- v1.106: itens que ja estao na bolsa/equipados
@@ -18495,8 +24267,27 @@ function WBOT_Tick()
 	-- bolsa em andamento (vender / armazem / correio / leilao) o personagem termina o que foi fazer: nada de Fay do
 	-- time, Defend, Gather, guarda do encantamento, Follow nem modo Quest. Apanhando, luta ali mesmo e segue.
 	local bolsaOcup = WBOT.bolsa ~= nil
-	if not bolsaOcup and WBOT_Fay(agora) then return end
-	if WBOT.soFay then              -- "Start Fay only": sem caca, sem voltar ao ponto, sem loot
+	if WBOT.montaJob then                  -- v2.236: Mount antes do Come (esperando do lado, a montaria so saia 15 s depois)
+		local ok, r = pcall(WBOT_OrdemMontar, agora)
+		if not ok then WBOT.montaJob = nil end
+		if ok and r then return end
+	end
+	-- v2.234: "Come" do menu do time: vem sem lutar nem curar no caminho
+	if WBOT.vem then
+		local ok, r = pcall(WBOT_OrdemVir, agora)
+		if not ok then WBOT.vem = nil; if WBOT_Log then pcall(WBOT_Log, "ORDER error: " .. tostring(r)) end end
+		if ok and r then return end
+	end
+	-- v2.235: Back e a volta da venda / correio (ordens do menu do time)
+	for _, nf in ipairs({"WBOT_OrdemRecuar", "WBOT_OrdemVoltar"}) do
+		local ok, r = pcall(_G[nf], agora)
+		if not ok then
+			WBOT.recua, WBOT.montaJob, WBOT.ordemVolta = nil, nil, nil
+			if WBOT_Log then pcall(WBOT_Log, "ORDER error: " .. tostring(r)) end
+		elseif r then return end
+	end
+	if not bolsaOcup and not WBOT_Correndo(agora) and WBOT_Fay(agora) then return end
+	if WBOT.soFay and not WBOT.segura and not WBOT.ataca then              -- "Start Fay only": sem caca, sem voltar ao ponto, sem loot
 		WBOT_Estado("Fay only: watching team")
 		return
 	end
@@ -18509,14 +24300,28 @@ function WBOT_Tick()
 		WBOT.hpCaiuT = agora                -- v2.139: quando apanhou por ultimo
 	end
 	WBOT.hpAntes = hpAgora
-	if not bolsaOcup then pcall(WBOT_Defender, agora) end   -- v1.107: Defend team
+	local segura = false                   -- v2.234: "Hold" do menu do time
+	if WBOT.ataca then                     -- v2.235: "Attack": vale tambem em Hold (depois volta ao ponto)
+		local ok, r = pcall(WBOT_OrdemAtacar, agora)
+		if not ok then WBOT.ataca = nil; if WBOT_Log then pcall(WBOT_Log, "ORDER error: " .. tostring(r)) end end
+		if ok and r == true then return end
+		segura = ok and r == "luta"
+	end
+	if WBOT.segura and not segura then
+		local ok, r = pcall(WBOT_OrdemSegurar, agora)
+		if not ok then WBOT.segura = nil; if WBOT_Log then pcall(WBOT_Log, "ORDER error: " .. tostring(r)) end end
+		if ok and r == true then return end
+		segura = ok and r == "luta"
+	end
+	if not bolsaOcup and not segura then pcall(WBOT_Defender, agora) end   -- v1.107: Defend team
 	if not bolsaOcup then   -- v1.121: "Gather team here"
 		local ok, r = pcall(WBOT_Reunir, agora)
 		if ok and r then return end
 	end
 	if WBOT_ResetEspera(agora) then return end   -- v2.49: Reset cave
 	local guarda = false                   -- v2.107: membro do time encantando = vou proteger (fora de cave)
-	if not bolsaOcup then
+	if segura then guarda = true
+	elseif not bolsaOcup then
 		local ok, r = pcall(WBOT_Guarda, agora)
 		if not ok and WBOT_Log then pcall(WBOT_Log, "GUARD error: " .. tostring(r)) end
 		if ok and r == true then return end
@@ -18538,7 +24343,19 @@ function WBOT_Tick()
 		WBOT.followAte, WBOT.followSoAlvo, WBOT.followMontadoAte = nil, nil, nil
 		return
 	end
-	if not guarda and not WBOT.modoQuest and not WBOT.caveRun then   -- v1.162: Follow (painel Team)
+	-- v2.205: aba Hell Print (Damage com a caixa marcada, ou app/coleta aberta pelo "+ Open" do Damage)
+	local hellCaca = false
+	if not guarda and WBOT_HellAtivo() then
+		local ok, r = pcall(WBOT_HellTick, agora)
+		if not ok then
+			WBOT_Estado("Hell Print error: " .. tostring(r))
+			if WBOT_Log then pcall(WBOT_Log, "HELL error: " .. tostring(r)) end
+			return
+		end
+		if r then return end
+		hellCaca = true
+	end
+	if not guarda and not hellCaca and not WBOT.modoQuest and not WBOT.caveRun and not WBOT.huntIr then   -- v1.162: Follow (painel Team)
 		local ok, r = pcall(WBOT_Follow, agora)
 		if not ok then
 			WBOT_Estado("Error: " .. tostring(r))
@@ -18550,7 +24367,7 @@ function WBOT_Tick()
 	-- v1.59: modo Quest sem alvo vivo e com HP/MP abaixo da % de descanso: descansa ALI antes de qualquer passo da
 	-- quest (andar pela rota da cave, ir falar com NPC, ir ao alvo). Antes, depois de cada briga o modo Quest ja pedia
 	-- o proximo caminho e o descanso nunca entrava (o personagem ia de mob em mob ate morrer).
-	if not guarda and (WBOT.modoQuest or WBOT.caveRun) then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
+	if not guarda and (WBOT.modoQuest or WBOT.caveRun or WBOT.huntIr) then   -- v1.149: cave run (janela Caves) tambem descansa antes de cada passo
 		local qid, _, _, _, _, _, _, _, qhp = uiUserGetTargetInfo()
 		local qvivo = qid ~= nil and qid ~= 0 and qhp ~= nil and qhp > 0
 		if not qvivo and WBOT_PrecisaDescanso(agora) then
@@ -18560,6 +24377,13 @@ function WBOT_Tick()
 			WBOT.semCaca = false
 		elseif WBOT.caveRun then
 			local ok, r = pcall(WBOT_CaveRun, agora)
+			if not ok then
+				WBOT_Estado("Error: " .. tostring(r))
+				return
+			end
+			if r then return end
+		elseif WBOT.huntIr then                         -- v2.229
+			local ok, r = pcall(WBOT_HuntIr, agora)
 			if not ok then
 				WBOT_Estado("Error: " .. tostring(r))
 				return
@@ -18583,6 +24407,39 @@ function WBOT_Tick()
 	local dist = WBOT_Distancia()
 	local id, nomeAlvo, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
 	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0
+	-- v2.202: mob que o bot nunca ataca (WBOT_MOB_NUNCA, ex. Santa Mushroom): solta e ignora, em qualquer modo
+	if vivo and WBOT_MobNunca(nomeAlvo) then
+		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados[id] = agora + WBOT_MOB_NUNCA_IGNORA
+		WBOT.alvoId, WBOT.alvoHp = nil, nil
+		if WBOT.alvoLuta == id then WBOT.alvoLuta = nil end
+		if WBOT_Log and agora >= (WBOT.nuncaLog or 0) then
+			WBOT.nuncaLog = agora + 10
+			pcall(WBOT_Log, "TARGET skip " .. tostring(nomeAlvo) .. " (never attacked)")
+		end
+		-- o TAB com ele selecionado passa ao proximo (soltar antes fazia o TAB pegar ele de novo)
+		WBOT.proxAlvo = agora + 0.4
+		uiSendTestEvent("TargetNearestEnemy")
+		WBOT_Estado("Skipping " .. tostring(nomeAlvo) .. " (never attacked)")
+		return
+	end
+	-- v2.202: Follow (defesa do time e "in battle (nearest enemy)"): mob passivo (WBOT_PASSIVOS, so ataca se for
+	-- atacado) nao e puxado pelo TAB; so o alvo do seguido ou um que ja bate em mim (eu lutava com ele)
+	local FP = WBOT.followSemPassivo
+	if vivo and FP and agora < FP.ate and id ~= FP.id and WBOT_MobPassivo(nomeAlvo)
+			and not (id == WBOT.alvoLuta and WBOT_FollowApanhando(agora)) then
+		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados[id] = agora + WBOT_FOLLOW_SO_LUTA_IGNORA
+		WBOT.alvoId, WBOT.alvoHp = nil, nil
+		if WBOT_Log and agora >= (WBOT.passivoLog or 0) then
+			WBOT.passivoLog = agora + 10
+			pcall(WBOT_Log, "FOLLOW skip " .. tostring(nomeAlvo) .. ": passive mob (attacks only if attacked)")
+		end
+		WBOT.proxAlvo = agora + 0.4
+		uiSendTestEvent("TargetNearestEnemy")
+		WBOT_Estado("Follow: skipping " .. tostring(nomeAlvo) .. " (passive)")
+		return
+	end
 
 	-- longe do ponto: larga o alvo e volta; v1.35: so caca de novo quando CHEGA ao ponto inicial (antes bastava a
 	-- metade do raio e ele voltava a atacar no meio do caminho)
@@ -18611,7 +24468,9 @@ function WBOT_Tick()
 			WBOT.voltando = true
 			if vivo then pcall(uiUserSetTarget, 0) end
 		end
-		if agora < (WBOT.atacadoAte or 0) or (WBOT.voltaLuta and vivo and not WBOT_AlvoIgnorado(agora, id)) or (vivo and WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO)) then
+		local revida = WBOT_FbRevida(agora)   -- v2.228
+		if not revida and vivo then pcall(uiUserSetTarget, 0); vivo = false end
+		if revida and (agora < (WBOT.atacadoAte or 0) or (WBOT.voltaLuta and vivo and not WBOT_AlvoIgnorado(agora, id))) or (vivo and WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO)) then
 			lutaNaVolta = true
 			WBOT.voltaLuta = true
 			if WBOT_Desmontar(agora) then return end   -- v1.39: luta a pe
@@ -18619,6 +24478,12 @@ function WBOT_Tick()
 			if WBOT.voltaLuta then         -- acabou a briga: caminho novo
 				WBOT.voltaLuta = false
 				WBOT_IrFim()
+			end
+			-- v2.231 (Char30 23/12: 1940 a pe ate o hunt point): longe do ponto = viaja como na ida a cave (teleporte / Token)
+			if dist > WBOT_FOLLOW_TELE_MIN and not WBOT.modoQuest and not WBOT.caveRun and not centroR and WBOT.bolsa == nil
+					and not WBOT_FollowLigado() and WBOT.ini and WBOT.ini[1] and agora >= (WBOT.huntSemAte or 0) then
+				WBOT_HuntComecar(WBOT.ini)
+				return
 			end
 			-- v2.74: sem caminho de volta depois de WBOT_VOLTA_FALHAS pedidos seguidos sem andar (inteiro, metade, um
 			-- quarto...) = caca onde esta (so na caca normal; quest, cave run e range tem o ponto deles)
@@ -18679,7 +24544,7 @@ function WBOT_Tick()
 	-- (apanhando = HP caiu no ultimo 1,5 s depois da ultima morte; a pancada do mob que acabou de morrer nao conta,
 	-- senao o bot puxava outro mob a cada morte e nunca parava para encantar)
 	local encApanha = WBOT.hpCaiuT and agora - WBOT.hpCaiuT < 1.5 and WBOT.hpCaiuT > (WBOT.ultMorte or -999) + 0.3
-	if WBOT.enc and WBOT.enc.forcar and not encApanha then
+	if WBOT.enc and WBOT.enc.forcar and not WBOT_Correndo(agora) and not encApanha and not WBOT_EncLongeSeguido(agora) then
 		if vivo and id ~= WBOT.alvoLuta then
 			pcall(uiUserSetTarget, 0)
 			WBOT.alvoId, WBOT.alvoHp = nil, nil
@@ -18693,7 +24558,7 @@ function WBOT_Tick()
 	-- v2.157: defesa do Follow pelo TAB: so mob ja em combate (vida abaixo do maximo) ou pancada fresca em mim
 	if vivo and WBOT.followSoLuta and agora < WBOT.followSoLuta.ate then
 		local _, nmF, _, _, _, _, _, _, hpF, maxF = uiUserGetTargetInfo()
-		if not WBOT_FollowSoLutaOk(agora, id, tonumber(hpF), tonumber(maxF)) and not WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO) then
+		if not WBOT_FollowSoLutaOk(agora, id, tonumber(hpF), tonumber(maxF), nmF) and not WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO) then
 			WBOT.ignorados = WBOT.ignorados or {}
 			WBOT.ignorados[id] = agora + WBOT_FOLLOW_SO_LUTA_IGNORA
 			pcall(uiUserSetTarget, 0)
@@ -18713,9 +24578,9 @@ function WBOT_Tick()
 	-- v2.157: "apanhando" = pancada fresca depois da ultima morte (a janela de 4 s seguia depois do loot e o TAB puxava
 	-- mob parado); mob com a vida cheia (nao esta em combate) e solto mesmo logo depois de uma luta
 	if FS and agora < FS.ate and not WBOT_FollowApanhando(agora) then
-		local _, _, _, _, _, _, _, _, hpS, maxS = uiUserGetTargetInfo()
+		local _, nmS, _, _, _, _, _, _, hpS, maxS = uiUserGetTargetInfo()
 		local cheio = tonumber(hpS) and tonumber(maxS) and tonumber(maxS) > 0 and tonumber(hpS) >= tonumber(maxS)
-		if vivo and id ~= FS.id and not WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO) and (cheio or not WBOT_EmBatalha(agora)) then
+		if vivo and id ~= FS.id and not WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO) and (cheio or not WBOT_EmBatalha(agora) or WBOT_MobPassivo(nmS)) then   -- v2.202: passivo que ele nao ataca
 			pcall(uiUserSetTarget, 0)
 			WBOT.alvoId, WBOT.alvoHp = nil, nil
 			vivo = false
@@ -18728,10 +24593,10 @@ function WBOT_Tick()
 	-- v2.167 (pedido do usuario: "Attack target if attacked" / "Attack target if HP % >=" no bot geral, coluna
 	-- principal "Fight back" / "Pull at HP%"): no Start normal, com a vida abaixo da % nao puxa mob novo e solta o alvo
 	-- que nao esta batendo; apanhando so revida com "Fight back" marcado. Modo Quest e cave seguem as regras deles.
-	if not WBOT.modoQuest and not WBOT.caveRun then
+	if not WBOT.modoQuest and not WBOT.caveRun and not WBOT.ataca then
 		local abaixo, php, lim = WBOT_QHpAbaixo()
 		if abaixo then
-			local revida = agora < (WBOT.hpCaiuAte or 0) and WBOT_GetCfg("WBotCvAtac") ~= "0"
+			local revida = agora < (WBOT.hpCaiuAte or 0)    -- v2.228: apanhando revida sempre (parado apanhando nunca ajuda)
 			if vivo and not revida then
 				pcall(uiUserSetTarget, 0)
 				WBOT.alvoId, WBOT.alvoHp = nil, nil
@@ -18902,11 +24767,23 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		WBOT.versaoLogada = true
 		WBOT_Log("LOAD WBOT v" .. tostring(WBOT_VERSAO) .. " loaded")
 	end
+	if not uiUserHelpInteractiveByClassId then pcall(WBOT_NpcNativo) end   -- v2.214 (client Nimbus)
 	if WBOT_RELIGAR and WBOT.versaoLogada and not WBOT.ligado then   -- v2.177: estava ligado antes do -wbotr
 		local R = WBOT_RELIGAR
 		WBOT_RELIGAR = nil
-		WBOT_Log("STATE Reloaded: starting again" .. (R.quest and " (quests)" or ""))
-		if R.quest and WBOT_QLigarDesligar then pcall(WBOT_QLigarDesligar, R.rota) else pcall(WBOT_LigarDesligar) end
+		WBOT_Log("STATE " .. (R.recon and "Reconnected after the drop" or "Reloaded") .. ": starting again" .. (R.quest and " (quests)" or ""))
+		if R.quest and WBOT_QLigarDesligar then pcall(WBOT_QLigarDesligar, R.rota) else
+			WBOT.religando = true
+			pcall(WBOT_LigarDesligar)
+			if R.segue and WBOT.ligado then      -- v2.235: "Follow" do menu do time: nem cave run nem hunt point
+				local c0, x0, y0 = WBOT_Posicao()
+				WBOT.caveRun, WBOT.huntIr, WBOT.voltando, WBOT.ini = nil, nil, false, {c0, x0, y0}
+				pcall(WBOT_CRDesenhar)
+			end
+			if R.soFay and WBOT.ligado then WBOT.soFay = true end   -- v2.234: "Start Fay only" continua so Fay
+			WBOT.religando = nil
+		end
+		if R.recon then pcall(WBOT_ReconVoltou, WBOT.relogio) end   -- v2.225: sem time = aceita o convite do time antigo
 	end
 	if not self.WBotEventos then        -- eventos da bolsa para a extensao "Ext."
 		self.WBotEventos = true
@@ -18939,49 +24816,60 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	-- relogio de tempo real somado pelo delta, em ms (os.clock e tempo de CPU)
 	if delta ~= nil then WBOT.relogio = WBOT.relogio + delta / 1000 end
 	WBOT_Arrastar_Tick()
-	WBOT_AutoSalvar()
+	local lento = WBOT.relogio >= (WBOT.proxLento or 0)   -- v2.228: o que rodava 1 vez por segundo continua assim
+	if lento then WBOT.proxLento = WBOT.relogio + WBOT_TICK_LENTO - 0.05 end
+	if lento then WBOT_AutoSalvar() end
 	if not self.WBotEventosEnc then         -- v1.42: eventos do encantamento
 		self.WBotEventosEnc = true
 		self:RegisterScriptEventNotify("CEV_ITEM_UPTATE_WEAPON_BEGIN")
 		self:RegisterScriptEventNotify("CEV_ITEM_UPTATE_WEAPON_END")
 	end
-	pcall(WBOT_EncTick)
 	pcall(WBOT_ActTick)   -- v1.130: botoes na aba Act (janela C)
-	pcall(WBOT_MapaInstalar)   -- v1.135: tecla M na cave
-	pcall(WBOT_DialogoInstalar)   -- v1.171: teleporte clicado vai para o arquivo do Follow
+	pcall(WBOT_AstarTeste, WBOT.relogio)   -- v2.212: -wir x y
+	pcall(WBOT_AstarTick)   -- v2.212: busca do A* em fatias
+	pcall(WBOT_OrdemTick, WBOT.relogio)   -- v2.234: ordens do menu do time (Come, Hold, Reset)
+	pcall(WBOT_TmTick, WBOT.relogio)   -- v2.211: menu ao lado de cada membro do time
 	pcall(WBOT_MapaTick)  -- v1.134: mapa da cave
-	pcall(WBOT_SyncTick, WBOT.relogio)   -- v1.97: Sync characters (estado para o time)
-	pcall(WBOT_TimeTick, WBOT.relogio)   -- v1.157: papel no time e vocacao (WBOT.time)
-	pcall(WBOT_ResetTick, WBOT.relogio)   -- v2.49
-	pcall(WBOT_BestTick, WBOT.relogio)   -- v2.54 Bestiary
-	pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
-	pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
-	-- v2.55: oficial: avisa o WBOT.bat (contador P do patch) que o Lua esta carregado; ele tira o desvio nativo do
-	-- chat (o client 6403 derrubava a conexao a cada mensagem com o chat desviado)
-	if WBOT_FORM_OBJ ~= nil and WBOT.relogio >= (WBOT.proxSinal or 0) then
-		WBOT.proxSinal = WBOT.relogio + 5
-		pcall(uiSendTestEvent, "WBOTP")
-	end
-	pcall(WBOT_BolsaTimeTick, WBOT.relogio)   -- v2.138: bolsa cheia de quem me segue = o time vai junto
 	pcall(WBOT_FollowGravar, WBOT.relogio)
-	pcall(WBOT_CaveModeOnUpdate, WBOT.relogio)   -- v2.156   -- v1.162: meu alvo de luta (arquivo), para quem me segue
-	if WBOT.mailTeste then pcall(WBOT_BolsaTesteTick, WBOT.relogio) end   -- v2.111: -wbotmail (bot ligado ou parado)
-	if WBOT.mailDireto then pcall(WBOT_MailDiretoTick, WBOT.relogio) end   -- v2.112: caixa de correio do WBOT
-	if WBOT.mailJob then   -- v2.113: caixa do WBOT indo ao Post Officer (bot ligado ou parado)
-		local ok, r = pcall(WBOT_MailJobTick, WBOT.relogio)
-		if not ok then WBOT.mailJob = nil; if WBOT_Log then pcall(WBOT_Log, "BAG mail box error: " .. tostring(r)) end end
+	if lento then
+		pcall(WBOT_EncTick)
+		pcall(WBOT_MapaInstalar)   -- v1.135: tecla M na cave
+		pcall(WBOT_DialogoInstalar)   -- v1.171: teleporte clicado vai para o arquivo do Follow
+		pcall(WBOT_SyncTick, WBOT.relogio)   -- v1.97: Sync characters (estado para o time)
+		pcall(WBOT_TimeTick, WBOT.relogio)   -- v1.157: papel no time e vocacao (WBOT.time)
+		pcall(WBOT_ResetTick, WBOT.relogio)   -- v2.49
+		pcall(WBOT_BestTick, WBOT.relogio)   -- v2.54 Bestiary
+		pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
+		pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
+		pcall(WBOT_ReconTick, WBOT.relogio)   -- v2.225: estado para a volta depois da queda e lider que caiu
+		pcall(WBOT_HellOnUpdate, WBOT.relogio)   -- v2.205: aba Hell Print (app liga sozinha; Coletar com o bot parado)
+		-- v2.55: oficial: avisa o WBOT.bat (contador P do patch) que o Lua esta carregado; ele tira o desvio nativo do
+		-- chat (o client 6403 derrubava a conexao a cada mensagem com o chat desviado)
+		if WBOT_FORM_OBJ ~= nil and WBOT.relogio >= (WBOT.proxSinal or 0) then
+			WBOT.proxSinal = WBOT.relogio + 5
+			pcall(uiSendTestEvent, "WBOTP")
+		end
+		pcall(WBOT_BolsaTimeTick, WBOT.relogio)   -- v2.138: bolsa cheia de quem me segue = o time vai junto
+		pcall(WBOT_CaveModeOnUpdate, WBOT.relogio)   -- v2.156   -- v1.162: meu alvo de luta (arquivo), para quem me segue
+		if WBOT.mailTeste then pcall(WBOT_BolsaTesteTick, WBOT.relogio) end   -- v2.111: -wbotmail (bot ligado ou parado)
+		if WBOT.mailDireto then pcall(WBOT_MailDiretoTick, WBOT.relogio) end   -- v2.112: caixa de correio do WBOT
+		if WBOT.mailJob then   -- v2.113: caixa do WBOT indo ao Post Officer (bot ligado ou parado)
+			local ok, r = pcall(WBOT_MailJobTick, WBOT.relogio)
+			if not ok then WBOT.mailJob = nil; if WBOT_Log then pcall(WBOT_Log, "BAG mail box error: " .. tostring(r)) end end
+		end
+		local ocup = (WBOT.bolsa ~= nil) and 1 or 0   -- v2.126: textos Cancel dos botoes da bolsa
+		if WBOT.mailJob then ocup = ocup + 2 end
+		if ocup ~= WBOT.bolsaBotEst then WBOT.bolsaBotEst = ocup; pcall(WBOT_BolsaBotoes) end
 	end
-	local ocup = (WBOT.bolsa ~= nil) and 1 or 0   -- v2.126: textos Cancel dos botoes da bolsa
-	if WBOT.mailJob then ocup = ocup + 2 end
-	if ocup ~= WBOT.bolsaBotEst then WBOT.bolsaBotEst = ocup; pcall(WBOT_BolsaBotoes) end
 	if WBOT.ligado then
-		WBOT_FilaTick()
+		if lento then WBOT_FilaTick() end
 		WBOT_Tick()
-		pcall(WBOT_Vigia, WBOT.relogio)   -- v2.0: vigia de loop (03_alvo)
+		if lento then pcall(WBOT_Vigia, WBOT.relogio) end   -- v2.0: vigia de loop (03_alvo)
 	else
+		if lento then pcall(WBOT_OrdemParado, WBOT.relogio) end   -- v2.234/235: ordens com o bot parado
 		pcall(WBOT_Reunir, WBOT.relogio)   -- v1.148: "Gather team here" tambem com o bot parado
 		pcall(WBOT_LootParado, WBOT.relogio)   -- v2.71: "No Auto Loot" tambem com o bot parado
-		pcall(WBOT_BolsaParadoTick, WBOT.relogio)   -- v2.117: Go sell / Go warehouse com o bot parado
+		if lento then pcall(WBOT_BolsaParadoTick, WBOT.relogio) end   -- v2.117: Go sell / Go warehouse com o bot parado
 		-- v2.72: itens que ja estao na bolsa/equipados tambem com o bot parado (a grade apaga com o bot parado)
 		if WBOT.relogio >= (WBOT.conhecidosProx or 0) then
 			WBOT.conhecidosProx = WBOT.relogio + WBOT_CONHECIDOS_INTERVALO
@@ -18990,6 +24878,854 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	end
 end
 end -- ===== fim 90_tick.lua =====
+do -- ===== modulo dados/WBOT_ASTAR_GRADE.lua =====
+-- ===== WBOT_ASTAR_GRADE (gerado por ferramentas/evtool/wbot_astar_grade.py; bloqueio das caves para o A*) =====
+-- [cena] = {x0, y0, largura, altura, {linhas y0..}, portas {{tipo, nome, x, y}}}
+WBOT_ASTAR_GRADE = {
+  [2] = {11, -232, 473, 465, {
+    "a371b2a100",
+    "a370b3a100",
+    "a367b4c1b8a93",
+    "a366b2c11b3a91",
+    "a363b4c2d9c3b4a88",
+    "a87b8a267b2c4d12c4b1a88",
+    "a85b3c6b5a16b10a164b5a68b1c2d18c1b3a86",
+    "a84b2c3d4c5b1a11b6c8b1a164b1c3b3a66b1c1d18c4b1a86",
+    "a82b3c2d10c1b13c6d6c1b2a158b6c1d1c3b6a61b1c1d18c1b6a84",
+    "a81b2c3d11c15d11c2b2a156b2c6d3c6b1a61b1c1d18c1b1a2b1c1b1a84",
+    "a58b20a3b1c2d40c2b3a154b2c1d13c1b7a55b1c1d18c1b1a2b1c1b3a69b7a6",
+    "a56b3c18b5c1d42c3b1a155b1c1d13c7b1a55b1c1d18c1b4c3b1a69b1c5b1a6",
+    "a53b4c3d16c7d44c1b15a1b11a1b10a118b1c1d19c1b3a53b1c1d18c7b3a67b2c1d2c2b1a6",
+    "a53b1c4d69c15b3c9b3c8b1a118b1c1d19c3b1a53b1c1d24c1b1a69b1c2d2c1b2a6",
+    "a52b2c1d86c5d7c5d6c1b1a118b1c1d21c1b3a50b2c1d24c1b1a68b2c1d2c2b1a7",
+    "a50b3c2d35c5d69c1b1a117b2c1d11c7d3c3b1a48b3c2d24c1b1a68b1c2d2c1b2a7",
+    "a49b2c3d25c12b3c23d47c1b2a115b2c2d5c7b5c2d4c1b1a48b1c3d25c1b5a63b2c1d3c1b1a8",
+    "a47b3c2d21c7b12a1b23c4d44c2b5a111b1c2d5c2b7a3b2c2d3c1b1a41b2a4b2c1d27c1b5a63b1c2d3c1b1a8",
+    "a42b6c3d11c12b3c2b2a34b4c5d41c5b2a108b3c1d4c3b2a10b2c1d3c1b2a39b8c2d27c1b1a67b1c1d4c1b1a8",
+    "a37b6c6d12c2b12a1b4a35b2a1b5c2d44c2b2a103b5c3d4c1b3a12b1c2d2c2b1a38b2c8d28c1b1a67b1c1d4c1b1a8",
+    "a35b3c6d14c4b2a58b2c3d43c2b2a101b2c5d6c1b1a14b2c1d3c1b1a37b2c2d35c1b1a67b1c1d3c2b1a8",
+    "a34b2c3d18c2b4a60b3c5d40c2b2a100b1c2d10c1b1a15b1c1d3c1b1a37b1c2d34c3b2a66b1c1d3c1b2a8",
+    "a33b2c2d19c2b2a65b5c5d37c2b1a99b2c1d11c1b2a14b1c1d3c1b2a36b1c1d34c2b4a66b1c1d3c1b1a9",
+    "a32b2c2d20c1b2a70b5c19d20c1b4a95b2c2d11c2b1a14b1c1d3c2b1a36b1c1d33c2b2a69b1c1d2c2b1a9",
+    "a32b1c2d21c1b1a75b6c2b11c1d20c4b1a95b1c2d13c1b1a14b1c1d4c1b3a34b1c1d33c1b2a70b1c1d2c1b2a9",
+    "a31b2c1d21c2b1a80b4a1b2a6b1c1d23c1b1a95b1c1d14c1b1a14b1c1d4c3b1a34b1c1d32c2b1a70b2c1d2c1b1a10",
+    "a31b1c2d21c1b2a37b7a49b1c5d19c1b1a95b1c1d11c4b1a14b1c2d5c1b1a34b1c1d31c2b2a69b2c2d2c1b1a10",
+    "a30b2c1d22c1b1a31b1a7b1c1b4a8b1a40b5c1d19c1b2a94b1c1d10c2b4a14b2c2d4c1b1a34b1c1d31c1b2a70b1c2d3c1b1a10",
+    "a30b1c2d21c2b1a30b2a7b3a1b2a7b8a38b1c9d11c2b3a92b1c3d8c1b2a18b2c1d4c1b1a34b1c1d10c22b1a71b1c1d4c1b1a10",
+    "a30b1c1d21c2b2a29b3a8b5a7b1c6b1a38b9c2d11c3b1a92b3c1d8c1b1a20b1c1d4c1b1a34b1c1d9c2b3c2b17a71b1c1d4c1b1a10",
+    "a30b1c1d21c1b2a25b6c1b1a8b1c3b1a7b1c1d4c1b11a36b2c2d12c1b3a92b1c3d6c1b1a20b1c1d4c1b1a34b1c1d9c1b2a1b1c1b2a86b2c1d4c1b1a10",
+    "a30b1c1d21c1b1a25b2c6b2a7b1c1d1c1b1a7b1c1d4c11b1a37b2c1d2c8d2c3b1a92b3c1d6c1b1a20b1c1d4c1b1a33b2c1d9c1b1a2b3a87b1c2d4c1b1a10",
+    "a30b1c1d21c1b1a24b2c2d3c1b3a6b2c1d1c1b2a6b1c1d14c1b6a33b1c4b6c1d4c1b2a93b1c1d6c1b2a7b5a7b1c1d4c1b1a32b2c2d7c3b1a92b1c1d5c1b1a10",
+    "a28b3c1d21c1b1a23b2c2d4c1b1a7b2c2d1c2b2a4b2c1d14c6b2a32b6a4b1c1d4c2b3a91b1c1d6c2b2a2b5c3b1a6b2c1d4c1b1a31b2c2d7c2b3a91b2c1d5c1b1a10",
+    "a27b2c3d21c1b1a18b3a1b2c2d5c1b9c2d3c2b5a1b1c1d19c2b3a40b1c1d5c3b1a91b1c3d5c2b4c5d1c1b8c2d4c1b1a30b2c2d8c1b2a92b2c2d5c1b1a10",
+    "a27b1c2d23c1b1a17b2c1b3c2d6c11d5c5b3c1d20c3b1a40b1c2d6c1b1a91b3c1d6c6d5c10d5c1b1a30b1c2d9c1b1a93b1c2d6c1b1a10",
+    "a27b1c1d23c2b1a16b2c6d27c5d22c1b17a24b2c1d6c1b6a88b1c5d28c1b1a30b1c1d7c4b1a92b2c1d6c2b1a10",
+    "a27b1c1d17c7b2a15b2c2d59c16b2a25b1c1d6c6b1a88b5c1d27c2b1a30b1c1d6c2b4a92b1c2d5c2b2a10",
+    "a27b1c1d16c2b7a15b2c2d75c1b1a25b2c1d11c1b3a90b1c8d20c1b2a30b1c1d6c1b2a95b1c1d6c1b2a11",
+    "a27b1c1d15c2b2a2b2a16b2c2d76c1b2a24b2c2d10c3b1a90b8c2d18c2b1a30b2c1d5c2b1a96b1c1d5c2b1a12",
+    "a27b1c1d14c2b2a18b4c2d77c2b3a23b2c2d11c1b1a97b2c1d18c1b2a29b2c2d5c1b2a95b2c1d5c1b2a12",
+    "a26b2c1d14c1b2a18b2c4d30c5d44c2b1a25b2c1d11c1b1a98b1c2d17c1b1a30b1c2d5c2b1a96b1c2d5c1b1a13",
+    "a25b2c2d13c2b1a18b2c2d22c12b3c23d23c1b1a7b4a15b1c1d11c1b1a98b2c4d13c2b1a30b1c1d5c2b2a95b2c1d6c1b1a13",
+    "a24b2c2d14c1b2a17b2c2d19c5b12a1b23c2d22c1b1a7b1c2b1a15b1c1d11c1b1a99b4c1d13c1b2a30b1c1d5c1b2a95b2c2d5c2b1a13",
+    "a24b1c2d15c1b1a18b1c2d19c2b5a34b2c4d19c1b1a7b1c2b5a10b2c1d11c1b3a100b1c3d11c1b1a31b1c1d5c1b1a94b3c2d5c2b2a13",
+    "a23b2c1d16c1b2a15b3c1d19c2b2a39b4c1d19c1b1a7b1c6b1a10b1c4d9c3b1a100b3c1d11c1b1a31b1c1d5c1b1a93b2c3d5c2b2a14",
+    "a23b1c2d16c2b3a12b2c3d18c2b2a43b1c3d17c1b2a5b2c1d4c1b1a10b4c1d11c1b1a102b1c3d9c1b1a31b1c1d5c1b1a92b2c2d6c2b2a15",
+    "a23b1c1d18c3b3a10b1c2d18c3b2a44b3c1d17c2b2a3b2c2d4c1b1a10b2a1b1c1d11c1b1a102b3c1d9c1b1a31b1c1d5c1b1a92b1c2d7c1b2a16",
+    "a23b1c1d20c3b1a10b1c1d17c3b3a23b4a1b9a10b1c7d12c2b3a1b1c2d5c1b2a11b2c1d10c2b1a104b1c1d9c1b1a31b1c1d5c1b1a92b1c1d7c2b1a17",
+    "a23b1c1d21c2b1a10b1c1d15c3b3a20b2a3b1c2b3c7b1a10b7c1d13c3b3c1d6c2b2a10b1c2d10c1b2a104b1c1d9c1b1a31b1c1d4c2b1a90b3c1d7c1b2a17",
+    "a23b1c1d21c1b2a10b1c1d15c1b3a17b8a1b2c6d5c1b3a14b1c3d13c5d7c2b1a10b1c1d11c1b1a105b1c1d9c1b1a31b1c1d4c1b2a90b1c3d6c2b1a18",
+    "a23b1c1d20c2b1a11b1c1d14c2b1a18b2c6b3c2d10c3b1a14b3c1d26c1b1a10b1c1d11c1b2a104b1c1d9c1b1a30b2c1d4c1b1a91b1c1d7c2b2a18",
+    "a23b1c1d20c1b2a11b1c1d12c3b2a11b5a1b2c2d4c5d13c1b7a10b1c5d22c1b1a10b1c3d9c2b1a104b1c1d9c1b1a29b2c2d4c1b1a91b1c1d6c2b2a19",
+    "a22b2c1d20c1b1a11b2c1d11c2b3a11b2c3b3c2d23c7b1a10b5c1d22c1b1a10b3c1d10c1b1a104b1c1d9c1b1a29b1c2d5c1b1a90b2c1d5c2b2a20",
+    "a22b1c2d19c2b1a8b4c2d10c2b2a12b2c2d1c5d30c1b5a10b1c3d20c1b1a12b1c1d10c1b1a104b1c2d8c1b1a29b1c1d6c1b1a16b4a70b1c2d5c1b2a21",
+    "a22b1c1d19c2b2a8b1c4d10c2b2a12b2c2d37c5b1a10b3c1d20c1b1a12b1c1d10c1b1a104b2c1d8c1b3a27b1c1d6c1b1a15b2c2b1a70b1c1d4c3b1a22",
+    "a22b1c1d19c1b2a9b2c1d11c2b2a12b2c2d10c10d22c1b3a10b1c3d18c1b3a10b1c3d8c1b1a105b1c2d7c3b1a27b1c1d6c1b2a14b1c3b1a70b1c3d2c1b3a22",
+    "a21b2c1d17c3b1a9b1a1b1c1d10c2b2a12b2c2d10c2b8c1d22c3b1a10b3c1d18c3b1a10b3c1d8c1b1a105b2c3d7c1b2a25b2c1d6c2b2a13b1c1d1c1b1a70b3c1d2c1b1a24",
+    "a21b2c1d16c2b3a8b4c1d10c1b2a12b2c2d10c2b2a6b1c11d14c1b5a8b1c1d20c1b3a10b1c1d8c1b1a106b3c1d7c2b1a22b4c2d7c2b2a11b2c3b1a72b1c1d1c2b1a24",
+    "a22b1c1d16c1b2a10b1c4d9c2b1a12b2c2d8c4b2a7b11c1d14c5b1a8b1c1d20c3b1a10b1c1d8c1b1a108b1c1d8c1b1a22b1c4d9c2b2a10b1c3b2a72b1c1d1c1b2a24",
+    "a22b1c1d16c1b1a11b1c1d11c2b2a10b3c2d1c9b4a18b1c4d15c1b1a8b1c3d20c1b1a10b1c1d8c1b1a108b1c1d8c1b1a22b1c1d13c2b2a9b1c2b2a73b1c1d1c1b1a25",
+    "a22b1c1d16c1b1a11b1c2d9c2b2a9b3c3d1c2b9a21b4c2d14c1b1a8b3c1d20c1b1a10b1c1d8c1b1a106b3c1d8c1b1a21b2c1d14c2b1a8b2c1b2a74b1c1d1c1b1a25",
+    "a22b1c1d15c2b1a11b2c1d9c1b2a9b2c3d2c2b2a32b2c5d10c1b3a8b1c5d16c1b1a10b1c1d8c1b1a106b1c3d8c1b1a20b2c2d15c1b1a7b2c1b2a75b1c1d1c1b1a25",
+    "a22b1c6d10c1b2a12b1c1d9c1b1a9b2c2d3c2b2a34b5c2d9c3b1a8b5c2d15c1b1a10b1c2d7c1b1a106b3c1d8c1b1a20b1c2d16c1b1a7b1c2b1a76b1c1d1c1b1a25",
+    "a22b1c2b3c1d10c1b1a12b2c1d9c1b1a8b2c2d3c2b2a20b2a4b1a12b2c2d10c1b3a10b2c2d14c1b3a8b2c1d7c1b1a108b1c1d8c1b1a20b1c1d17c1b2a6b1c2b1a76b1c1d1c1b1a25",
+    "a22b4a1b1c1d10c1b1a11b2c2d8c2b1a7b2c2d3c2b2a19b11a11b2c1d10c3b1a11b2c1d14c3b1a9b1c1d7c1b1a108b1c1d8c1b1a19b2c1d17c2b1a5b2c2b1a76b1c1d1c1b1a25",
+    "a26b2c1d9c2b1a10b2c2d9c1b2a6b2c2d4c1b2a11b10c9b3a10b1c3d10c1b3a10b1c1d16c1b1a8b2c1d7c1b1a108b1c1d8c1b3a16b2c2d18c1b7c3b1a76b1c1d1c1b1a25",
+    "a26b1c2d8c2b2a9b2c2d9c2b1a7b1c2d4c2b1a11b2c10d7c3b1a10b3c1d10c3b1a10b1c1d16c1b1a8b1c2d7c1b1a108b1c2d7c3b1a15b2c2d19c9d1c1b1a76b1c1d1c1b1a25",
+    "a26b1c1d9c1b2a9b2c2d10c1b2a7b1c1d5c1b2a7b5c2d18c1b1a12b1c3d10c1b3a8b1c3d14c1b2a7b1c1d8c1b2a107b2c2d8c1b3a12b2c2d30c1b1a76b1c1d1c1b1a25",
+    "a26b1c1d9c1b1a10b1c2d11c1b1a7b2c1d4c2b1a8b1c5d19c1b5a8b3c1d10c3b1a8b3c1d14c2b1a7b1c1d8c2b2a107b2c1d8c3b1a12b1c2d31c1b1a74b3c1d1c1b2a24",
+    "a26b1c2d8c1b1a10b1c1d12c1b1a6b2c2d3c2b2a8b1c1d4c17d2c5b5a6b1c3d10c1b5a6b1c3d13c1b2a6b1c1d9c2b1a108b1c1d10c1b1a11b2c1d32c1b1a71b4c3d1c2b1a24",
+    "a26b2c1d8c1b1a10b1c1d12c1b1a6b1c2d2c3b2a9b1c1d3c2b15c1d6c5b1a6b3c1d10c5b1a6b3c1d13c2b1a6b1c1d10c1b1a108b1c1d10c1b1a10b2c2d32c1b1a70b2c4d4c1b1a24",
+    "a27b1c1d8c1b1a10b1c1d11c2b1a6b1c1d3c1b3a7b4c1d2c2b2a13b1c5d6c1b1a8b1c3d12c1b1a8b1c1d14c1b1a6b1c1d10c1b1a108b1c1d10c1b2a5b5c2d33c1b1a69b2c2d7c1b3a22",
+    "a26b2c1d8c1b1a9b2c1d11c1b2a6b1c1d3c1b1a8b2c4d1c2b2a14b5c1d6c1b1a8b3c1d12c1b1a8b1c1d14c1b1a6b1c1d10c1b1a108b1c1d10c2b7c5d34c1b1a69b1c2d8c3b1a22",
+    "a22b5c2d8c1b1a8b2c2d11c1b1a7b1c1d3c1b2a6b2c2d4c1b2a19b1c3d4c1b3a8b1c3d10c1b2a7b1c1d14c1b1a6b1c1d10c1b3a106b1c1d11c9d37c2b1a69b1c1d11c1b1a22",
+    "a21b2c5d9c1b1a8b1c2d11c2b1a6b2c1d3c2b1a6b1c2d5c1b1a20b3c1d4c3b1a8b3c1d10c2b2a6b1c2d13c1b1a6b1c1d10c3b1a106b1c1d57c1b2a68b2c1d11c1b1a22",
+    "a21b2c1d13c1b1a8b1c1d12c1b2a5b2c2d3c2b1a6b1c1d6c1b5a1b8a9b1c5d2c1b3a8b1c3d9c2b1a6b2c1d13c1b1a6b1c1d12c1b2a105b1c1d57c1b1a69b1c2d11c1b1a22",
+    "a22b1c1d13c1b1a8b1c1d12c1b1a6b1c2d3c2b2a5b2c1d6c5b3c6b2a8b5c2d1c3b1a8b3c1d10c1b1a7b1c1d13c1b1a6b1c1d12c2b2a104b1c1d57c1b1a68b2c1d12c1b1a22",
+    "a21b2c1d13c1b1a8b1c1d12c1b1a6b1c1d4c1b2a5b2c2d10c5d4c2b3a10b2c2d2c1b3a8b1c1d10c1b2a6b1c2d12c1b1a6b1c1d13c2b7a98b1c1d18c15d24c1b1a68b1c2d12c1b1a22",
+    "a20b2c2d13c1b1a8b1c1d12c1b1a6b1c1d4c1b1a5b2c2d21c3b1a11b2c1d2c3b1a8b1c1d10c1b1a7b2c1d12c1b1a6b1c1d14c7b1a98b1c1d18c1b13c1d24c1b1a68b1c1d13c1b1a22",
+    "a20b1c2d14c1b1a8b1c1d12c1b1a6b1c2d3c1b1a4b2c2d24c1b5a8b1c3d2c1b3a6b1c1d10c1b3a6b1c2d11c1b1a6b1c3d18c1b8a91b1c1d18c1b1a5b2a4b1c1d24c1b1a65b4c1d11c3b1a22",
+    "a19b2c1d15c1b1a8b1c2d10c2b1a6b2c1d3c1b1a4b2c1d25c5b1a8b3c1d2c3b1a6b1c1d10c3b1a6b2c1d11c1b1a6b3c1d18c8b2a90b1c1d17c2b1a11b1c1d24c1b3a63b1c4d11c1b3a22",
+    "a19b1c2d15c1b1a8b2c1d10c1b2a4b2a1b1c1d3c1b1a5b1c1d29c1b2a9b1c3d2c1b2a5b1c2d11c1b1a7b1c2d10c1b1a8b1c1d25c2b10a81b1c1d16c2b2a11b1c10d15c2b1a63b2c1d14c1b1a24",
+    "a19b1c1d16c1b1a9b1c1d9c2b1a5b4c1d3c1b1a4b2c1d13c6d5c7b2a8b3c1d2c2b2a4b2c1d11c1b1a7b2c1d10c1b1a8b1c1d26c10b2a79b2c1d16c1b2a12b10c1d16c1b2a61b2c2d14c1b1a24",
+    "a19b1c1d16c1b1a8b2c1d9c1b2a5b1c4d3c1b1a4b1c4d11c1b4c1d5c1b4c3b3a8b1c1d3c2b1a5b1c1d11c1b1a8b1c1d10c1b3a6b1c1d35c2b7a14b2a56b2c2d16c1b1a22b1c1d16c2b1a60b2c2d15c1b3a22",
+    "a19b1c1d16c1b1a8b1c2d9c1b1a6b1c1d6c1b1a4b4c1d11c1b1a2b1c1d5c1b1a2b1c1d1c3b1a8b1c1d4c1b1a4b2c1d11c1b1a8b1c1d10c3b1a6b1c2d35c7b1a11b5a55b2c2d17c1b1a22b1c1d17c1b2a58b2c2d16c3b1a22",
+    "a19b1c1d16c1b1a8b1c1d10c1b1a6b1c1d6c1b1a7b1c1d11c1b1a2b1c1d5c1b1a2b1c1d3c1b3a6b1c1d4c1b1a4b1c2d9c3b1a8b1c1d12c1b1a6b2c1d41c1b13c3b7a48b2c2d3c8d7c1b1a22b1c5d13c2b2a56b2c2d19c1b3a20",
+    "a18b2c1d16c1b1a8b1c1d10c1b1a6b1c1d6c1b1a7b1c1d11c1b4c1d5c1b4c1d3c3b1a6b1c1d4c1b1a4b1c1d10c1b3a8b1c2d11c1b1a7b1c1d41c15d1c7b1a47b2c2d2c3b6c3d5c1b2a21b5c2d13c2b2a54b2c2d20c3b2a19",
+    "a18b1c2d16c1b1a8b1c1d10c1b1a6b1c1d6c1b1a7b1c1d11c6d5c6d5c1b3a4b1c1d4c1b1a4b1c1d10c1b1a10b2c1d11c1b1a6b2c1d63c1b5a42b2c2d3c1b3a4b3c8b2a24b2c5d10c2b3a51b2c2d23c2b3a17",
+    "a18b1c1d16c2b1a8b1c1d10c1b1a6b1c1d6c1b1a5b3c1d33c3b1a4b1c1d4c1b1a4b1c1d10c1b1a11b1c1d11c1b1a6b1c2d63c5b1a41b2c2d3c2b1a8b2c2b4c1b2a25b5c3d9c3b2a49b2c2d25c2b1a18",
+    "a18b1c1d16c1b2a8b1c1d10c1b1a6b1c1d6c1b1a5b2c3d34c1b1a4b1c1d4c1b1a4b1c1d10c1b3a8b2c1d11c1b1a6b1c1d14c18d36c1b3a37b3c2d2c3b2a9b4a2b3a30b3c2d10c2b2a44b5c2d26c1b2a18",
+    "a18b1c1d16c1b1a9b1c1d9c2b1a6b1c1d6c1b1a6b3c1d33c2b1a4b1c1d4c1b1a4b1c1d10c3b1a7b2c2d11c1b1a6b1c1d14c1b16c1d36c3b1a31b7c3d2c2b3a51b2c1d11c2b2a43b1c5d26c2b1a19",
+    "a18b1c1d16c1b2a8b1c1d9c1b2a6b1c1d6c1b1a8b1c3d31c1b2a4b1c1d4c1b1a4b1c1d12c1b1a6b2c2d12c1b1a6b1c1d13c2b1a14b1c3d36c1b9a20b4c7d4c1b2a54b1c1d12c2b3a41b2c1d23c7b2a19",
+    "a18b1c1d15c2b1a9b1c1d9c1b1a7b1c1d6c1b1a8b3c1d8c6d5c6d6c1b1a5b1c1d4c1b1a4b1c1d11c2b1a6b1c2d13c1b1a6b1c1d12c2b2a14b3c2d35c9b1a19b2c4d10c1b1a55b1c4d10c3b4a39b1c1d22c2b5c1b1a20",
+    "a18b1c1d15c1b2a9b1c2d8c1b2a6b1c1d6c1b1a10b1c1d8c1b4c1d5c1b4c1d6c1b2a4b1c1d4c1b1a4b1c1d11c1b2a6b1c1d14c1b1a6b1c1d11c2b2a17b2c18d26c1b9a8b4c2d13c1b1a55b4c1d12c4b3a37b1c1d21c2b2a3b3a20",
+    "a18b1c1d15c1b1a10b2c1d8c2b1a6b1c1d6c1b1a10b1c1d8c1b1a2b1c1d5c1b1a2b1c1d5c2b2a4b1c1d3c2b1a4b1c1d11c1b1a7b1c1d14c1b1a6b1c1d9c3b2a19b18c1d26c9b1a7b2c4d14c1b2a57b1c2d14c3b12a12b6a8b1c1d20c2b2a27",
+    "a18b1c1d15c1b1a11b1c1d8c2b1a6b1c1d6c1b2a9b1c3d6c1b1a2b1c1d5c1b1a2b1c1d5c1b2a5b1c1d3c1b2a4b1c1d11c1b2a6b1c1d14c1b2a5b1c1d9c1b3a37b1c9d26c1b9c2d17c2b2a43b2a10b3c3d14c12b14c4b5a4b1c1d20c1b2a28",
+    "a18b1c1d15c1b1a10b2c1d8c1b2a6b1c1d6c2b2a8b3c1d6c1b4c1d5c1b4c1d5c1b1a5b2c1d3c1b1a5b1c1d11c2b1a5b2c1d14c2b2a4b1c1d9c1b1a39b9c1d26c11d19c2b2a41b3a12b3c1d25c16d2c5b1a4b1c1d20c1b1a29",
+    "a18b1c2d14c1b1a10b1c2d8c1b1a7b1c1d7c2b3a8b1c5d2c6d5c6d4c2b1a4b2c2d3c1b2a4b1c1d12c1b1a4b2c2d15c2b1a4b1c1d9c1b2a46b1c7d51c2b3a35b5c1b3a12b1c1d47c1b6c1d20c1b1a29",
+    "a18b2c1d14c1b1a10b1c1d9c1b2a6b1c1d8c3b1a8b5c2d21c2b2a4b1c2d4c2b1a4b1c1d12c1b1a4b1c2d17c1b1a4b1c1d9c2b1a46b7c1d52c3b1a2b1a31b2c7b1a12b1c1d47c8d20c1b1a29",
+    "a19b1c1d14c1b1a10b1c1d9c2b1a6b1c3d8c1b3a10b2c4d3c7d7c2b2a5b1c1d6c1b1a4b1c1d11c2b1a4b1c1d18c1b1a4b1c1d10c1b1a52b1c3d52c1b5a30b1c2d5c1b5a8b1c1d74c2b1a29",
+    "a19b1c1d14c1b1a10b1c1d10c1b1a6b3c1d8c3b1a11b4c5b5c2d3c4b2a5b2c1d6c1b1a4b1c1d10c2b2a4b1c1d18c1b1a4b1c2d9c1b1a52b3c1d52c5b2a29b1c1d6c5b1a8b1c1d71c4b2a29",
+    "a19b1c1d14c1b1a10b1c1d10c1b1a8b1c1d10c1b5a10b7a3b2c5b4a5b2c2d6c1b1a4b1c1d9c2b2a5b1c1d18c1b1a4b2c2d8c1b1a54b1c17d40c2b9a19b3c1d10c1b10c1d68c4b4a30",
+    "a19b1c1d14c1b1a10b1c1d10c1b1a8b1c2d9c5b1a21b7a7b2c2d7c1b1a4b1c1d8c2b2a6b1c1d18c1b1a5b2c1d8c1b1a54b17c1d41c8b1a19b2c3d10c12d44c8d14c3b4a33",
+    "a19b1c1d14c1b1a10b1c1d10c1b1a8b2c2d12c1b6a29b2c2d8c1b1a4b1c1d8c1b2a7b1c1d18c1b1a6b1c3d6c1b1a70b1c5d44c1b1a18b2c2d68c1b6c1d9c6b3a36",
+    "a19b1c1d14c1b1a10b1c1d10c1b1a9b2c1d12c6b2a27b2c2d9c1b1a4b1c1d8c1b1a8b1c1d18c1b1a6b3c1d6c1b1a70b5c1d44c1b20c2d57c7d4c2b1a4b1c1d6c4b6a38",
+    "a19b1c1d14c1b1a10b1c1d10c1b2a9b1c5d13c2b3a24b2c2d10c1b1a4b1c1d7c2b1a8b1c1d18c1b1a8b1c1d6c1b1a74b1c7d38c22d58c1b5c6b2a4b1c1d4c3b4a2b1a40",
+    "a19b1c1d14c1b1a10b1c1d10c2b3a7b5c1d14c3b1a23b2c2d11c1b1a4b1c2d5c2b2a7b2c1d18c1b1a8b1c1d6c1b1a74b7c1d114c5b1a3b8a4b2c6b3a46",
+    "a19b1c1d14c1b1a10b1c1d11c3b2a10b1c5d12c1b14a7b4c2d11c2b1a4b2c1d5c1b2a7b2c2d18c1b1a8b1c1d6c1b1a80b1c5d100c11b5a15b9a48",
+    "a19b1c1d14c1b1a10b1c2d12c2b1a10b5c1d12c14b2a5b2c4d10c3b2a5b1c1d5c1b1a8b1c2d19c1b1a8b1c1d6c1b1a80b5c1d99c2b11a76",
+    "a19b1c1d14c1b1a10b2c2d12c1b1a14b1c3d23c2b7c2d13c1b3a4b3c1d5c1b1a8b1c1d20c1b1a8b1c1d6c1b2a83b1c5d30c22d42c2b2a86",
+    "a19b1c1d14c1b1a11b2c1d12c1b1a14b3c1d24c9d12c3b1a6b1c3d5c1b1a8b1c1d20c1b1a8b1c1d6c2b2a82b5c1d30c1b20c5d18c10d9c2b2a87",
+    "a19b1c2d13c1b1a12b1c2d11c1b3a14b1c3d41c3b3a5b2c1d7c1b1a8b1c1d20c1b3a6b1c1d7c2b1a86b1c9d22c1b1a18b5c1d17c2b8c1d8c2b2a88",
+    "a19b2c1d13c1b1a12b2c1d11c3b1a14b3c1d41c1b3a7b1c2d7c1b1a8b1c1d20c3b1a6b1c2d7c1b1a86b9c1d22c1b1a18b2a2b1c1d16c2b2a6b1c1d7c2b2a89",
+    "a20b1c2d12c1b1a13b1c2d12c1b2a15b1c3d39c1b1a9b1c1d8c1b1a8b1c2d21c1b1a6b2c2d6c1b1a94b1c1d21c2b1a18b2a2b1c1d16c1b2a7b1c4d3c2b2a90",
+    "a20b2c2d11c1b1a13b2c1d12c2b2a14b3c4d15c5d14c3b1a8b2c1d8c1b1a8b2c1d21c1b1a7b2c1d6c1b1a94b1c1d19c3b2a18b5c1d16c1b1a8b4c1d3c1b2a91",
+    "a21b2c1d11c1b1a14b1c1d13c2b3a14b4c17b3c16b3a7b2c2d8c1b1a9b1c1d21c1b1a8b1c1d6c1b1a94b1c3d15c3b3a19b1c5d15c2b1a11b1c1d2c2b1a92",
+    "a22b1c1d11c1b1a14b1c1d14c3b1a14b2a1b19a1b18a8b2c2d9c1b1a8b2c1d20c2b1a8b1c1d6c1b1a94b3c2d14c1b3a21b1c1d18c2b2a11b1c1d2c1b2a92",
+    "a21b2c1d11c1b3a12b1c1d16c1b5a58b2c2d10c1b1a8b1c2d19c2b3a7b1c1d6c1b1a96b2c2d13c1b1a23b1c5d13c2b2a10b3c1d2c1b1a93",
+    "a21b1c2d11c3b1a12b1c1d16c5b3a55b2c2d11c1b1a8b1c1d19c2b2a9b1c1d6c1b1a97b2c1d13c1b1a23b5c1d12c2b2a10b2c3d2c1b1a93",
+    "a21b1c1d14c1b1a12b1c1d20c3b7a48b2c2d12c1b1a8b1c1d19c1b2a10b1c1d6c1b1a98b1c1d13c1b1a27b1c1d11c2b2a11b1c2d4c1b1a93",
+    "a21b1c1d14c1b1a12b1c1d22c7b2a46b2c2d13c1b1a8b1c1d15c5b1a11b1c1d6c1b1a98b1c1d12c2b1a27b1c2d8c3b2a11b2c1d5c1b1a93",
+    "a21b1c1d14c1b1a12b1c1d1c5d22c2b23a14b11c2d13c2b1a8b1c1d15c1b5a11b1c1d6c1b1a98b1c1d11c2b2a27b2c4d5c1b3a12b1c2d5c1b1a93",
+    "a21b1c1d14c1b1a12b1c1d1c1b3c3d21c23b2a12b2c11d14c1b2a8b1c1d15c1b1a15b1c1d6c1b1a96b3c3d9c1b2a20b1a8b4c1d5c1b1a14b1c1d6c1b1a93",
+    "a21b1c1d14c1b1a12b1c3b1a1b3c1d43c2b12a1b1c2d10c11d2c2b1a9b1c1d15c1b2a14b1c1d5c2b1a96b5c1d8c2b1a21b2a10b1c7b1a14b1c1d6c1b1a93",
+    "a21b1c1d14c1b1a12b1c2b2a3b1c2d43c12b3c1d11c1b9c1d1c2b2a8b2c1d15c2b1a13b2c1d5c1b2a96b2a2b1c1d5c4b2a17b6a10b9a14b1c1d6c1b1a93",
+    "a21b1c1d14c1b1a12b1c1b2a4b2c2d53c5d10c2b1a7b1c3b2a8b2c2d16c1b1a12b2c2d5c1b1a101b1c1d5c1b4a18b1c4b3a30b2c1d6c1b1a93",
+    "a21b1c1d14c1b1a12b3a6b2c2d65c3b2a7b1c1b3a9b1c2d17c1b1a12b1c2d6c1b2a98b3c1d5c1b1a21b1c1d2c3b1a29b2c2d6c1b1a93",
+    "a21b1c1d14c1b1a13b2a7b2c1d65c1b3a8b3a10b2c1d18c1b1a12b1c1d7c2b1a98b1c3d5c1b1a20b2c1d4c1b1a28b2c2d7c1b1a93",
+    "a21b1c1d14c1b1a23b1c2d64c1b1a10b2a10b2c2d12c7b1a11b2c1d8c1b1a98b1c1d6c2b2a19b1c2d4c1b2a26b2c2d8c1b1a93",
+    "a21b1c1d14c1b1a23b2c1d64c1b3a8b1a11b1c2d13c1b7a10b2c2d8c1b1a98b1c1d5c2b2a19b2c1d5c2b2a24b2c2d9c1b1a93",
+    "a21b1c1d14c1b1a24b1c1d64c3b2a18b2c1d14c1b1a15b2c2d9c1b1a98b1c1d4c2b2a20b1c2d6c2b9a15b2c2d10c1b2a92",
+    "a21b1c1d14c1b1a21b4c1d11c9d35c13b1a17b2c2d14c1b1a14b2c2d10c1b1a98b1c1d3c2b2a21b1c1d8c9b1a14b2c2d11c2b1a92",
+    "a21b1c1d14c1b1a19b3c4d10c2b7c3d33c1b13a17b1c2d15c1b1a14b1c2d11c1b1a98b1c1d3c1b2a22b1c1d16c1b3a6b7c2d13c1b2a91",
+    "a21b1c1d14c1b1a19b1c17b2a5b3c3d25c7b1a27b3c1d16c1b1a14b1c1d12c1b1a98b1c1d3c1b1a23b1c1d16c3b8c7d14c2b2a90",
+    "a21b1c1d14c1b1a19b19a8b3c1d24c2b7a26b2c3d16c1b1a13b2c1d12c1b1a98b1c2d2c1b1a6b4a13b1c1d18c10d21c2b2a89",
+    "a21b1c1d14c1b1a48b1c9d3c14b2a31b2c2d18c1b2a11b2c2d12c1b1a98b2c1d2c1b1a5b2c2b1a12b2c1d50c2b2a88",
+    "a21b1c1d14c1b1a48b9c5b7c1b6a31b2c2d19c2b1a11b1c2d13c1b1a99b1c2d1c1b1a4b2c3b2a10b2c2d31c8d12c2b2a87",
+    "a21b1c1d14c1b1a56b4c2b1a5b3a19b10a1b7c2d21c1b2a10b1c1d14c1b3a97b2c1d1c1b1a3b2c2d1c2b1a10b1c2d32c1b6c3d11c2b2a86",
+    "a21b1c2d13c1b1a56b1a2b4a5b2a20b1c8b3c7d22c2b3a7b2c1d14c3b1a98b1c1d1c1b1a3b1c2d3c1b2a7b3c1d33c1b1a4b3c1d12c2b2a85",
+    "a21b2c2d12c1b1a32b13a32b1a4b2a6b1c1d6c5d29c3b1a7b1c2d13c3b2a98b1c1d1c1b5c1d4c2b9c3d13c10d10c1b1a6b1c1d13c2b2a84",
+    "a22b2c1d12c1b1a31b2c11b1a30b4a2b6a3b1c1d42c1b1a6b2c1d13c2b3a99b1c1d1c7d5c11d15c1b8c3d8c1b1a6b1c1d14c2b3a82",
+    "a23b1c1d12c1b1a26b6c2d9c1b2a3b11a1b15c2b4c4b5c1d42c1b3a4b1c2d12c2b2a101b1c1d39c1b1a6b3c1d8c1b1a6b1c1d15c3b7a76",
+    "a23b1c1d12c1b1a25b2c6d10c2b1a3b1c9b3c21d2c7d42c2b2a4b1c1d12c2b2a102b1c1d39c1b1a8b1c2d7c1b4a2b2c1d17c7b1a76",
+    "a23b1c1d12c1b3a22b2c2d16c1b5c1d7c5d71c1b2a5b1c1d11c2b2a103b1c1d39c1b1a8b2c1d7c4b4c2d23c1b3a74",
+    "a23b1c1d12c3b1a21b2c2d17c7d83c1b1a5b2c1d10c2b2a104b1c1d39c1b1a9b1c1d10c6d24c3b1a74",
+    "a23b1c3d12c1b10a1b10a1b1c2d108c1b1a4b2c2d10c1b2a105b1c1d39c1b2a8b1c1d42c1b3a72",
+    "a23b3c1d12c10b3c8b3c1d108c2b1a4b1c2d11c1b1a106b1c1d39c2b1a8b1c1d42c3b1a72",
+    "a25b1c3d19c5d6c5d101c8b2a4b1c1d12c1b1a106b1c1d40c1b2a6b2c1d44c1b5a68",
+    "a25b3c2d128c8b8a5b1c1d12c1b1a106b1c3d38c2b2a4b2c2d44c5b1a68",
+    "a27b2c2d126c2b8a12b1c3d10c1b1a106b3c1d27c7d5c2b6c2d49c1b6a63",
+    "a28b2c1d123c4b2a19b3c1d10c1b1a108b1c1d24c4b5c1d6c8d50c6b2a62",
+    "a29b1c3d120c2b4a22b1c1d10c1b1a108b1c1d22c3b4a3b1c1d69c2b4a59",
+    "a29b3c1d120c1b2a25b1c1d10c1b1a106b3c1d20c3b3a6b1c1d36c6d28c4b2a58",
+    "a31b1c3d88c9d20c2b1a26b1c1d10c1b1a106b1c3d18c3b3a8b1c3d16c19b4c7d25c2b1a58",
+    "a31b3c2d71c17b7c2d2c8d5c5b2a26b1c1d10c1b1a106b1c1d19c2b3a10b3c1d14c3b19a2b7c1d26c1b2a57",
+    "a33b2c12d51c10b7c2b3c1b4a5b2c4b6c7b5a27b1c1d10c1b1a106b1c1d18c2b2a14b1c6d8c2b3a26b1c9d18c2b3a55",
+    "a34b12c2d49c2b10a5b4a1b3a9b6a4b9a31b1c1d10c1b1a106b1c1d17c2b2a15b6c2d6c2b2a28b9c1d19c3b1a55",
+    "a45b2c12d36c3b2a81b1c1d10c1b1a106b1c1d17c1b2a21b2c1d3c4b2a37b1c3d19c1b2a19b25a10",
+    "a46b12c1d15c6d15c1b3a82b1c1d10c1b1a106b1c1d17c1b1a23b1c5b4a38b3c1d19c2b3a14b4c20b4a10",
+    "a57b1c11d4c2b4c2d13c2b1a84b1c1d10c1b2a105b1c1d17c1b1a23b4c1b2a43b1c5d16c3b6a6b4c4d18c1b1a1b2a10",
+    "a57b11c6b2a2b2c15b2a84b1c1d10c2b2a104b1c1d17c1b1a26b3a44b5c2d17c5b2a6b2c3d21c1b2a1b1a10",
+    "a67b8a4b3c2b12a85b1c1d11c2b3a102b1c1d17c1b1a77b2c2d20c1b1a8b1c2d22c2b2a11",
+    "a81b4a2b2a4b2a86b1c1d12c3b1a102b1c1d17c1b2a77b2c1d20c1b1a8b2c1d23c2b2a10",
+    "a181b1c1d14c1b4a99b1c1d17c2b2a77b1c3d18c1b1a9b1c1d24c2b2a9",
+    "a181b1c1d14c4b1a98b2c1d18c2b1a77b3c1d18c1b1a9b1c1d25c2b1a9",
+    "a181b1c1d17c1b2a96b2c2d18c2b1a79b1c7d12c1b2a7b2c1d21c5b2a9",
+    "a181b1c1d17c2b1a96b1c2d19c1b2a79b7c2d11c2b1a7b1c2d21c1b5a10",
+    "a181b1c1d18c1b1a96b1c1d20c1b1a86b2c2d11c1b2a5b2c1d22c1b1a14",
+    "a181b1c1d18c1b1a95b2c1d20c1b1a87b2c1d11c2b7c2d10c6d6c1b4a11",
+    "a181b1c1d18c1b1a94b2c2d20c1b3a86b1c3d10c9d10c2b4c2d5c4b4a8",
+    "a181b1c2d17c1b1a93b2c2d21c3b1a86b3c1d29c1b2a2b2c1d8c4b1a8",
+    "a181b2c2d16c1b2a91b2c2d24c1b3a86b1c3d20c8b1a4b1c1d11c1b1a8",
+    "a182b2c1d16c2b2a89b2c2d25c3b1a86b3c1d19c2b5c2b1a4b1c1d11c1b1a1b1a6",
+    "a183b1c1d17c2b1a86b4c2d25c4b1a88b1c3d17c1b2a3b1c2b2a3b1c1d5c7b3a6",
+    "a183b1c1d18c1b1a85b2c4d25c2b4a88b3c1d13c5b1a4b1c3b5c1d5c1b4c4b1a6",
+    "a183b1c1d18c1b3a82b2c2d27c2b2a93b1c3d11c1b5a4b1c1d1c7d5c1b1a2b1c1d2c1b3a4",
+    "a183b1c1d18c3b1a81b2c2d27c2b2a94b3c1d11c1b1a3b6c1d13c1b1a2b1c1d2c3b1a4",
+    "a183b1c1d20c1b1a80b2c2d28c1b2a97b1c2d10c1b1a3b1c6d13c1b4c1d4c1b1a4",
+    "a183b1c1d20c1b1a79b2c2d2c5d22c1b1a98b2c1d10c1b1a3b5c2d13c6d4c1b1a4",
+    "a183b1c1d20c1b1a78b2c2d2c2b3c7d15c2b1a99b1c2d9c1b5a3b2c1d23c1b1a4",
+    "a183b1c1d20c1b1a77b2c2d3c1b2a1b7c1d14c2b2a99b2c1d9c4b1a5b1c1d23c1b1a4",
+    "a183b1c1d20c1b1a74b4c2d4c1b1a8b1c3d12c1b2a101b1c1d12c1b1a5b1c1d23c1b1a4",
+    "a183b1c1d20c1b1a74b1c4d5c1b1a8b3c1d12c1b1a102b1c1d12c1b1a5b1c1d23c1b2a3",
+    "a183b1c1d20c1b1a74b1c1d8c1b1a10b1c1d11c2b1a102b1c1d12c1b1a5b1c6d18c2b4",
+    "a183b1c1d20c1b1a74b1c1d8c1b1a10b1c4d7c2b2a102b1c1d12c1b2a4b6c1d19c4b1",
+    "a183b1c1d20c1b1a72b3c1d8c1b1a10b4c1d7c1b2a103b1c1d12c2b6a4b1c1d18c5b1",
+    "a182b2c1d20c1b1a72b1c3d8c1b1a13b1c1d5c3b1a104b1c1d13c6b1a4b1c1d18c1b5",
+    "a181b2c2d20c1b1a71b2c1d10c1b1a13b1c1d4c2b3a104b1c1d18c1b1a2b3c1d18c1b1a4",
+    "a181b1c2d21c1b1a70b2c2d10c1b1a12b2c1d4c1b2a106b1c1d18c1b4c3d18c1b1a4",
+    "a181b1c1d22c1b1a70b1c2d11c1b3a10b1c2d3c2b1a107b1c1d18c6d18c3b1a4",
+    "a180b2c1d22c1b1a70b1c1d12c3b1a10b1c1d3c2b2a107b1c1d41c2b3a4",
+    "a180b1c2d22c1b1a70b1c1d14c1b6a5b1c1d3c1b2a108b1c3d39c1b2a6",
+    "a179b2c1d22c2b1a70b1c1d14c6b1a5b1c1d2c2b1a109b3c1d39c1b1a7",
+    "a179b1c2d22c1b2a70b1c1d19c1b7c1d2c1b2a111b1c2d38c1b1a7",
+    "a179b1c1d22c2b1a71b1c1d19c9d2c1b1a112b2c1d38c1b2a6",
+    "a179b1c1d22c1b2a71b1c3d27c2b1a113b1c2d36c2b2a6",
+    "a179b1c1d22c1b1a72b3c1d26c2b2a113b2c1d35c2b2a7",
+    "a179b1c1d22c1b1a74b1c5d21c2b2a115b1c1d33c3b2a8",
+    "a179b1c1d22c1b1a74b5c1d20c2b2a116b1c3d30c2b3a9",
+    "a179b1c1d22c1b1a78b1c3d2c6d9c2b2a117b3c2d27c3b2a11",
+    "a179b1c1d22c1b1a78b3c1d2c1b4c1d8c2b2a120b2c4d23c2b3a12",
+    "a179b1c1d22c1b1a80b1c4b1a2b1c10b2a122b4c1d20c4b2a14",
+    "a179b1c1d21c2b1a80b6a2b12a126b1c3d17c2b4a15",
+    "a179b1c1d15c7b2a226b3c3d14c2b2a18",
+    "a179b1c1d14c2b7a229b3c3d11c2b2a19",
+    "a179b1c1d13c2b2a237b3c4d7c2b2a20",
+    "a179b1c1d12c2b2a240b4c1d2c6b2a21",
+    "a179b1c1d10c3b2a244b1c4b3c1b2a22",
+    "a179b1c1d10c1b3a245b6a1b3a23",
+    "a179b1c1d9c2b1a280",
+    "a179b1c1d8c2b2a280",
+    "a179b1c1d8c1b2a281",
+    "a179b1c1d8c1b1a282",
+    "a179b1c1d8c1b1a282",
+    "a179b1c1d8c1b1a282",
+    "a179b1c1d7c2b1a282",
+    "a179b1c3d2c4b2a282",
+    "a178b4c1d2c1b4a283",
+    "a181b1c1d2c1b1a286",
+    "a181b1c1d2c1b1a286",
+    "a181b1c1d2c1b1a286",
+    "a181b1c1d2c1b1a286",
+    "a179b3c1d2c1b3a284",
+    "a179b1c3d2c3b1a284",
+    "a179b1c1d4c2b2a284",
+    "a179b1c1d4c1b2a285",
+    "a179b1c1d4c1b1a286",
+    "a179b1c1d4c1b1a286",
+    "a179b1c1d4c1b1a286",
+    "a179b1c1d3c2b1a286",
+    "a178b2c1d2c2b2a286",
+    "a177b2c2d2c1b2a287",
+    "a177b1c2d3c1b1a288",
+    "a177b1c1d3c2b1a288",
+    "a176b2c1d3c1b2a288",
+    "a177b1c1d3c1b1a289",
+    "a177b1c1d3c1b1a289",
+    "a177b1c1d3c1b1a289",
+    "a177b1c1d3c1b1a289",
+    "a176b2c1d3c1b2a288",
+    "a176b1c2d3c2b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c1d5c1b1a288",
+    "a176b1c2d4c1b1a288",
+    "a176b2c1d4c1b1a288",
+    "a177b1c1d4c1b1a288",
+    "a177b1c1d4c1b1a288",
+    "a177b1c1d4c1b1a288",
+    "a177b1c1d4c1b1a288",
+    "a174b4c1d4c1b3a286",
+    "a174b1c4d4c3b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c1d9c1b1a286",
+    "a174b1c2d7c2b1a286",
+    "a174b2c1d7c1b2a286",
+    "a175b1c1d7c1b1a287",
+    "a175b1c1d7c1b1a287",
+    "a175b1c1d7c1b1a287",
+    "a6b13a6b11a5b9a6b13a5b14a6b14a5b14a7b10a24b3a4b1c1d7c1b1a4b3a5b1a274",
+    "a6b1c11b1a6b1c9b1a5b1c7b1a6b1c11b1a5b1c12b1a6b1c12b1a5b1c12b1a7b1c8b1a24b1c1b6c1d7c1b6c1b1a5b2a273",
+    "a4b3c1d9c1b8c1d7c1b7c1d5c1b8c1d9c1b7c1d10c1b8c1d10c1b7c1d10c1b9c1d6c1b26c8d7c8b8a273",
+    "a4b3c1d9c10d7c9d5c10d9c9d10c10d10c9d10c11d6c28d21c8b1a273",
+    "a6b1c1d189c2b1a273",
+    "a6b1c1d6c8d17c8d3c8d12c8d24c8d22c8d23c8d15c8d3c1b2a273",
+    "a6b1c1d6c1b6c1d17c1b6c1d3c1b6c1d12c1b6c1d24c1b6c1d22c1b6c1d23c1b6c1d15c1b6c1d3c1b1a274",
+    "a6b1c1d6c1b1a4b1c1d17c1b1a4b1c1d3c1b1a4b1c1d12c1b1a4b1c1d24c1b1a4b1c1d22c1b1a4b1c1d23c1b1a4b1c1d15c1b1a4b1c1d3c1b1a274",
+    "a6b1c1d6c1b1a4b1c1d17c1b1a4b1c1d3c1b1a4b1c1d12c1b1a4b1c1d24c1b1a4b1c1d22c1b1a4b1c1d23c1b1a4b1c1d15c1b1a4b1c1d3c1b1a274",
+    "a6b1c1d6c1b1a4b1c1d17c1b1a4b1c1d3c1b1a4b1c1d11c2b1a4b1c3d22c1b1a4b1c1d22c1b1a4b1c1d6c13d4c1b1a4b1c1d15c1b1a4b1c1d3c1b6a269",
+    "a4b3c1d6c1b1a4b1c1d17c1b1a4b1c1d3c1b1a4b1c1d11c1b2a4b3c1d22c1b1a4b1c1d22c1b1a4b1c1d5c2b11c1d4c1b1a4b1c1d15c1b1a4b1c1d3c6b1a269",
+    "a4b1c3d6c1b6c1d17c1b6c1d3c1b6c1d11c1b1a7b1c1d22c1b6c1d22c1b6c1d5c1b2a9b1c1d4c1b6c1d15c1b6c1d8c1b1a269",
+    "a4b1c1d8c8d17c8d3c8d11c1b1a7b1c1d22c8d22c8d5c1b1a10b1c1d4c8d15c8d8c1b1a269",
+    "a4b1c1d63c1b9c1d65c1b1a10b1c1d43c1b1a269",
+    "a4b1c1d63c11d65c1b1a10b1c1d38c6b1a269",
+    "a4b1c3d137c1b1a10b1c1d38c1b6a269",
+    "a4b3c1d137c1b1a10b1c1d38c1b1a274",
+    "a6b1c1d137c1b1a10b1c1d38c1b1a274",
+    "a6b1c1d137c1b1a10b1c1d38c1b6a269",
+    "a6b1c1d106c17d14c1b1a10b1c1d38c6b1a269",
+    "a6b1c1d105c2b15c1d14c1b1a9b2c1d43c1b1a269",
+    "a6b1c1d105c1b2a13b1c1d14c1b11c2d43c1b1a269",
+    "a6b1c1d6c8d10c8d18c8d4c8d24c8d3c1b1a14b1c1d1c8d5c13d5c8d15c8d8c1b1a269",
+    "a4b3c1d6c1b6c1d10c1b6c1d18c1b6c1d4c1b6c1d24c1b6c1d3c1b1a14b1c1d1c1b6c1d23c1b6c1d15c1b6c1d8c1b1a269",
+    "a4b1c3d6c1b1a4b1c1d10c1b1a4b1c1d18c1b1a4b1c1d4c1b1a4b1c1d24c1b1a4b1c1d3c1b1a14b1c1d1c1b1a4b1c1d23c1b1a4b1c1d15c1b1a4b1c1d8c1b1a269",
+    "a4b1c1d8c1b1a4b1c1d10c1b1a4b1c1d18c1b1a4b1c1d4c1b1a4b1c1d24c1b1a4b1c1d3c1b1a14b1c1d1c1b1a4b1c1d23c1b1a4b1c1d15c1b1a4b1c1d3c6b1a269",
+    "a4b1c3d6c1b1a4b1c1d10c1b1a4b1c1d18c1b1a4b1c1d4c1b1a4b1c1d24c1b1a4b1c1d3c1b1a14b1c1d1c1b1a4b1c1d23c1b1a4b1c1d15c1b1a4b1c1d3c1b6a269",
+    "a4b3c1d6c1b1a4b1c1d10c1b1a4b1c1d18c1b1a4b1c1d4c1b1a4b1c1d24c1b1a4b1c1d3c1b1a14b1c1d1c1b1a4b1c1d23c1b1a4b1c1d15c1b1a4b1c1d3c1b1a274",
+    "a6b1c1d6c1b6c1d10c1b6c1d18c1b6c1d4c1b6c1d24c1b6c1d3c1b1a14b1c1d1c1b6c1d23c1b6c1d15c1b6c1d3c1b1a274",
+    "a6b1c1d6c8d10c8d18c8d4c8d24c8d3c1b1a14b1c1d1c8d23c8d15c8d3c1b6a269",
+    "a6b1c1d105c1b1a13b2c1d66c6b1a269",
+    "a6b1c1d105c1b15c2d71c1b1a269",
+    "a6b1c1d105c17d72c1b1a269",
+    "a6b1c1d194c1b1a269",
+    "a4b3c12d1c16d22c10d4c10d11c9d12c24d12c15d9c9d9c11b1a269",
+    "a4b4c1b9c1d1c1b14c6d15c3b8c1d4c1b8c1d11c1b7c1d12c1b7c1b14c1d12c1b13c1d9c1b7c1d9c1b7c1b3a269",
+    "a7b1c1b1a7b1c3b1a12b6c1d15c1b3a6b1c6b1a6b1c13b1a5b1c14b1a5b1c1b1a12b1c14b1a11b1c11b1a5b1c11b1a5b1c1b1a271",
+    "a7b3a7b5a17b1c1d15c1b1a8b8a6b15a5b16a5b3a12b16a11b13a5b13a5b3a271",
+    "a39b1c1d15c1b1a415",
+    "a39b1c1d15c1b1a415",
+    "a38b2c1d15c1b2a414",
+    "a38b1c2d15c2b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c1d17c1b1a414",
+    "a38b1c2d15c2b1a414",
+    "a38b2c1d15c1b2a414",
+    "a39b1c1d15c1b1a415",
+    "a39b1c1d15c1b1a415",
+    "a39b1c1d15c1b1a415",
+    "a26b9a4b1c1d15c1b1a4b9a402",
+    "a26b1c7b6c1d15c1b6c7b1a402",
+    "a26b1c1d5c8d15c8d5c1b1a402",
+    "a24b3c1d41c1b3a400",
+    "a24b1c3d15c10d16c3b1a400",
+    "a24b1c1d17c1b3c2b3c1d18c1b1a400",
+    "a24b1c1d17c1b1a1b1c2b1a1b1c1d18c1b1a400",
+    "a24b1c1d2c8d7c1b3c2b3c1d6c8d4c1b1a400",
+    "a24b1c1d2c1b6c1d7c10d6c1b6c1d4c1b1a400",
+    "a24b1c1d2c1b1a4b1c1d7c10d6c1b1a4b1c1d4c1b1a400",
+    "a24b1c1d2c1b1a4b1c1d7c1b3c2b3c1d6c1b1a4b1c1d4c1b1a400",
+    "a24b1c1d2c1b1a4b1c1d7c1b1a1b1c2b1a1b1c1d6c1b1a4b1c1d4c1b1a400",
+    "a24b1c1d2c1b1a4b1c1d7c1b3c2b3c1d6c1b1a4b1c1d4c1b1a400",
+    "a24b1c1d2c1b6c1d7c10d6c1b6c1d4c1b1a400",
+    "a24b1c1d2c8d23c8d4c1b1a400",
+    "a24b1c1d45c1b1a400",
+    "a24b1c2d44c1b1a400",
+    "a24b2c1d44c1b1a400",
+    "a25b1c3d40c3b1a400",
+    "a25b3c1d10c8d3c8d11c1b3a400",
+    "a27b1c12b6c1d3c1b6c13b1a402",
+    "a27b14a4b1c1d3c1b1a4b15a402",
+    "a45b1c1d3c1b1a421",
+    "a45b1c1d3c1b1a421",
+    "a44b2c1d3c1b2a420",
+    "a44b1c2d3c2b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c1d5c1b1a420",
+    "a44b1c2d3c2b1a420",
+    "a44b2c1d3c1b2a420",
+    "a45b1c1d3c1b1a421",
+    "a45b1c1d3c1b1a421",
+    "a45b1c1d3c1b1a421",
+    "a45b1c1d3c1b1a421",
+    "a43b3c1d3c1b3a419",
+    "a43b1c3d3c3b1a419",
+    "a40b4c1d7c1b3a417",
+    "a40b1c4d7c3b1a417",
+    "a40b1c1d12c1b1a417",
+    "a40b1c1d12c1b1a417",
+    "a40b1c1d12c1b1a417",
+    "a40b1c6d2c6b1a417",
+    "a40b6c1d2c1b6a417",
+    "a45b1c1d2c1b1a422",
+    "a45b1c1d2c1b1a422",
+    "a45b1c1d2c1b1a422",
+    "a45b1c1d2c1b1a422",
+    "a40b6c1d2c1b6a417",
+    "a40b2c5d2c5b2a417",
+    "a41b1c1d10c1b1a418",
+    "a41b1c1d10c1b1a418",
+    "a41b1c1d10c1b1a40b2a376",
+    "a6b31a4b1c1d10c1b1a4b57a357",
+    "a4b3c29b6c1d10c1b6c55b1a357",
+    "a4b1c3d27c8d10c8d53c1b3a355",
+    "b2a2b1c1d108c3b1a355",
+    "b5c1d110c1b1a355",
+    "b1c5d110c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d12c8d12c8d12c8d12c8d13c8d13c1b1a355",
+    "b1c1d12c1b6c1d12c1b6c1d12c1b6c1d12c1b6c1d13c1b6c1d13c1b1a355",
+    "b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d12c1b6c1d12c1b6c1d12c1b6c1d12c1b6c1d13c1b6c1d13c1b1a355",
+    "b1c1d12c8d12c8d12c8d12c8d13c8d13c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d40c13d61c1b1a355",
+    "b1c1d39c2b11c1d61c1b1a355",
+    "b1c1d38c2b2a9b1c3d59c1b1a355",
+    "b1c1d37c2b2a10b3c1d59c1b1a355",
+    "b1c1d37c1b2a13b1c1d59c1b1a355",
+    "b1c1d37c1b1a14b1c1d53c7b1a355",
+    "b1c1d37c1b1a14b1c1d53c1b7a355",
+    "b1c1d37c1b1a14b1c1d52c2b1a361",
+    "b1c1d37c1b1a14b1c1d52c1b2a361",
+    "b1c1d37c1b1a14b1c1d52c1b1a362",
+    "b1c1d37c1b1a14b1c1d49c4b1a362",
+    "b1c1d37c1b1a14b1c1d49c1b5a361",
+    "b1c1d37c1b1a14b1c1d49c1b1a2b2a361",
+    "b1c1d37c1b1a13b2c1d49c1b1a2b8a355",
+    "b1c1d37c1b3a10b2c2d49c1b4c6b1a355",
+    "b1c1d37c3b1a9b2c2d50c6d4c1b1a355",
+    "b1c1d39c1b11c2d61c1b1a355",
+    "b1c1d39c13d62c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d12c8d12c9d11c8d12c8d13c8d13c1b1a355",
+    "b1c1d12c1b6c1d12c1b7c1d11c1b6c1d12c1b6c1d13c1b6c1d13c1b1a355",
+    "b1c1d12c1b1a4b1c1d12c1b1a5b1c1d11c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d12c1b1a4b1c1d12c1b1a5b1c1d11c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d10c3b1a4b1c1d12c1b1a5b1c1d11c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d10c1b3a4b1c1d12c1b1a4b2c1d11c1b1a4b1c1d12c1b1a4b1c1d13c1b1a4b1c1d13c1b1a355",
+    "b1c1d10c1b1a1b6c1d12c1b6c2d11c1b6c1d12c1b6c1d13c1b6c1d13c1b1a355",
+    "b1c1d10c1b3c6d12c8d12c8d12c8d13c8d13c1b1a355",
+    "b1c1d10c5d99c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c1d114c1b1a355",
+    "b1c3d110c3b1a355",
+    "b3c1d110c1b3a355",
+    "a2b1c36d29c47b1a357",
+    "a2b36c2d5c24b47a357",
+    "a37b2c7b24a403",
+    "a38b9a426",
+  }, {{173, "Sealed gate (center)", 195, -11}, {179, "Sealed gate (Soul)", 59, 164}}},
+  [3] = {28, 24, 548, 210, {
+    "a23b3a2b3a517",
+    "a18b4a1b1c1b1a1b2c1b1a517",
+    "a18b1c2b1a1b1c1b1a1b1c2b1a517",
+    "a18b1c2b3c1b3c2b19a499",
+    "a18b1c29b5a495",
+    "a18b1c1d27c5b2a494",
+    "a16b3c1d31c2b2a493",
+    "a15b2c3d32c2b2a492",
+    "a14b2c2d35c2b2a491",
+    "a13b2c2d37c2b2a490",
+    "a12b2c2d39c2b2a489",
+    "a11b2c2d41c2b2a488",
+    "a10b2c2d43c2b3a486",
+    "a9b2c2d45c3b2a41b6a438",
+    "a9b1c2d48c2b1a41b1c4b1a438",
+    "a8b2c1d50c1b1a15b3a2b22c1d2c1b2a437",
+    "a8b1c2d50c1b2a1b14c1b4c22d2c2b2a436",
+    "a8b1c1d51c2b1a1b1c4b3c12d12c5d7c2b2a435",
+    "a7b2c1d52c1b1a1b1c1d1c1b2a1b1c1d23c1b3c2d7c2b2a72b1a361",
+    "a7b1c2d31c5d16c1b1a1b1c1d1c1b1a1b2c1d23c1b1a1b2c1d8c2b2a62b10a3b3a355",
+    "a7b1c1d32c1b3c1d16c1b3c1d1c1b3c2d23c1b2a1b1c1d9c2b2a61b1c8b5c1b3a353",
+    "a7b1c1d32c1b1a1b1c1d16c5d1c5d24c2b3c1d10c2b3a49b2a6b3c1d6c9b1a353",
+    "a7b1c1d32c1b1a1b1c1d52c5d11c3b2a43b14c3d14c1b3a351",
+    "a7b1c1d32c1b3c1d58c6d6c2b1a42b2c14d16c3b2a350",
+    "a7b1c3d30c5d16c5d36c2b4c2d6c1b1a42b1c2d31c2b2a349",
+    "a7b3c2d50c1b3c1d36c1b2a2b2c1d6c1b4a39b1c1d33c2b2a348",
+    "a9b2c2d49c1b1a1b1c2d35c1b1a4b1c1d6c4b1a39b1c1d34c2b1a348",
+    "a10b2c2d45c4b1a1b2c18d18c1b1a4b1c1d9c1b1a39b1c1d35c1b1a348",
+    "a11b2c2d28c10d6c1b4a2b18c3d16c1b2a2b2c1d9c1b2a32b1a5b1c1d21c5d9c1b2a347",
+    "a12b2c4d1c6d15c4b8c8b1a22b3c2d15c2b4c2d9c2b2a30b3a4b1c1d15c7b3c1d9c2b2a346",
+    "a13b4c3b4c17b4a6b10a24b2c7d10c6d11c2b1a29b2c1b1a4b1c1d13c3b7a1b1c1d10c2b2a345",
+    "a16b1c1b3a2b19a44b7c1d28c1b2a28b1c2b4a1b1c1d12c2b3a7b1c2d10c2b3a343",
+    "a16b3a73b1c1d28c2b2a26b2c5b1a1b1c1d11c2b2a9b2c1d11c2b2a343",
+    "a92b1c1d29c2b2a24b2c2d3c1b1a1b1c1d10c2b2a11b1c1d12c1b1a344",
+    "a91b2c1d30c2b2a23b2c1d4c1b1a1b1c1d9c2b2a12b1c1d12c1b1a344",
+    "a91b1c2d31c2b4a21b1c1d4c1b1a1b1c1d8c2b2a13b1c1d12c1b1a344",
+    "a91b2c1d32c4b1a7b5a6b4c1d4c1b1a1b1c1d8c1b2a13b2c1d12c1b1a344",
+    "a92b1c1d35c1b2a5b2c3b8c4d4c1b1a1b1c1d8c1b1a14b1c2d12c1b1a344",
+    "a92b1c4d32c2b1a1b5c2d1c10d7c1b1a1b1c1d8c1b1a14b2c1d12c1b1a344",
+    "a92b4c1d33c1b1a1b1c5d19c1b1a1b1c1d8c1b1a15b1c1d12c1b1a344",
+    "a95b1c1d33c1b1a1b1c1d23c1b1a1b1c1d7c2b1a15b1c1d12c1b1a344",
+    "a95b1c2d32c1b1a1b1c1d15c5d3c1b1a1b1c1d7c1b2a14b2c1d12c1b2a343",
+    "a95b2c1d32c1b1a1b1c17b3c1d3c1b1a1b1c1d7c1b1a14b2c2d12c2b1a343",
+    "a96b1c1d32c1b1a1b1c1b14c2b1a1b1c1d3c1b1a1b1c1d7c1b1a14b1c2d14c1b1a343",
+    "a96b1c1d32c1b1a1b1c1b1a2b2a1b2a3b1a1b1c2b1a1b1c1d3c1b1a1b1c1d7c1b1a14b1c1d15c1b1a343",
+    "a96b1c1d32c1b1a1b1c1b2a1b6a1b4c2b3c1d3c1b1a1b1c1d7c1b1a11b4c1d15c1b1a343",
+    "a96b1c1d32c1b1a1b1c2b3c4b3c9d3c1b3c1d7c1b1a10b2c4d12c4b1a343",
+    "a96b1c1d32c1b1a1b1c6d2c5d11c5d7c1b3a7b2c2d14c2b4a343",
+    "a96b1c1d32c1b1a1b1c1d35c3b2a3b4c2d14c2b2a346",
+    "a96b1c1d32c1b1a1b1c1d37c2b5c4d14c2b2a347",
+    "a95b2c1d31c2b1a1b1c2d37c7d17c1b2a348",
+    "a95b1c2d30c2b2a1b2c1d22c5d33c2b1a349",
+    "a95b1c1d31c1b2a3b1c1d22c1b3c1d32c2b2a349",
+    "a95b1c1d31c1b1a4b1c1d22c1b1a1b1c1d31c2b2a350",
+    "a95b1c1d31c1b1a4b1c1d22c1b1a1b1c1d30c2b2a351",
+    "a95b1c1d9c7d15c1b6c1d22c1b1a1b1c1d29c2b2a352",
+    "a95b1c1d9c1b5c2d14c8d22c1b1a1b1c1d28c2b2a353",
+    "a95b1c2d8c1b1a3b2c1d43c2b1a1b1c1d28c1b2a354",
+    "a95b2c1d8c1b1a4b1c1d43c1b2a1b1c2d26c2b1a355",
+    "a96b1c1d8c1b1a4b1c1d43c1b1a2b2c14d2c12b2a355",
+    "a96b1c1d8c1b2a2b2c1d16c5d22c1b1a3b14c1d2c1b12a356",
+    "a95b2c1d8c2b4c2d16c1b3c8d15c1b1a16b1c1d2c1b1a274b9a1b11a1b4a1b9a57",
+    "a95b1c2d9c6d17c1b1a1b8c1d15c1b18c1d2c1b11a264b1c7b1a1b1c9b1a1b1c2b1a1b1c7b3a55",
+    "a40b2a4b7a41b2c1d33c1b1a8b1c1d15c20d2c9b2a263b3c1d5c1b3c1d7c1b1a1b1c2b3c1d5c3b3a53",
+    "a40b7c5b1a41b1c2d33c1b1a8b1c1d43c2b2a264b1c3d5c5d7c1b1a1b1c6d7c3b1a53",
+    "a39b2c7d3c1b3a39b1c1d34c1b1a1b8c1d42c2b2a230b2a1b6a1b19a1b2a3b1c1d19c1b1a1b1c1d14c1b1a53",
+    "a23b8a6b3c2d9c3b1a38b2c1d34c1b1a1b3c6d42c1b2a231b4c4b1a1b1c17b4a3b1c1d19c1b3c1d13c2b1a53",
+    "a19b5c6b8c3d12c1b1a37b2c2d34c1b1a3b1c2d45c2b1a230b3c4d2c1b3c1d15c4b3a1b1c1d19c5d13c1b2a2b5a6b5a35",
+    "a16b4c5d4c10d14c1b2a35b2c2d35c1b1a3b2c1d44c2b2a230b2c2d5c5d18c3b1a1b1c1d37c1b1a3b1c3b1a6b1c3b1a35",
+    "a15b2c4d32c2b2a31b4c2d36c1b1a4b1c1d42c3b2a232b1c1d14c5d12c1b1a1b1c1d19c5d13c1b1a3b1c1d1c1b1a6b1c1d1c1b1a3b5a27",
+    "a15b1c2d36c2b2a29b2c4d37c1b1a2b3c1d18c5d19c1b3a232b2c1d14c1b3c2d11c1b1a1b1c1d19c1b3c1d13c1b2a1b2c1d1c1b2a1b2a1b2c1d1c1b2a1b2c3b1a27",
+    "a14b2c1d38c2b2a27b2c2d40c1b1a1b2c3d4c5d9c1b3c1d19c1b1a234b1c2d14c1b1a1b2c1d10c2b1a1b1c3d5c5d7c1b1a1b1c1d13c2b3c2d1c2b6c2d1c2b3c2d1c1b1a27",
+    "a13b2c2d39c2b2a24b3c2d39c3b1a1b1c2d6c1b3c1d9c1b1a1b1c1d18c2b1a234b1c1d15c1b1a2b1c1d10c1b2a1b3c2d4c1b3c1d7c1b1a1b1c2d13c5d3c8d3c5d2c1b1a27",
+    "a12b2c2d41c2b3a22b1c3d10c6d24c1b3a1b1c2d6c1b1a1b1c1d9c1b1a1b1c1d18c1b2a234b1c1d15c1b1a2b1c1d10c1b1a4b2c6b1a1b1c9b1a1b2c2d38c1b1a27",
+    "a11b2c2d43c3b2a21b1c1d12c1b4c1d24c1b1a3b2c1d6c1b1a1b1c1d9c1b3c1d18c1b1a235b1c1d15c1b1a1b2c1d10c1b2a4b8a1b11a2b2c1d23c8d7c1b1a27",
+    "a10b2c2d46c2b2a20b1c1d12c1b1a2b1c1d24c1b1a4b1c1d6c1b1a1b1c1d9c5d17c2b1a235b1c1d15c1b3c2d10c2b1a27b1c1d22c2b6c9b1a27",
+    "a10b1c2d17c7d24c2b2a19b1c1d12c1b1a2b1c1d24c1b1a4b1c1d6c1b1a1b1c1d31c1b2a235b1c1d15c5d12c1b1a1b10a1b1a1b10a2b2c1d22c1b2a4b11a27",
+    "a9b2c1d16c3b5c2d24c2b6a8b7c1d12c1b4c1d24c1b1a4b1c1d6c1b1a1b1c1d31c1b1a236b1c1d32c1b1a1b1c8b3a1b1c8b4c2d22c1b1a43",
+    "a9b1c2d15c2b3a3b2c3d23c6b3a1b1a1b4c7d12c6d24c1b2a2b2c1d6c1b1a1b1c1d31c1b1a236b1c1d30c3b1a1b1c3d4c3b3c1d6c6d23c1b2a42",
+    "a9b1c1d16c1b2a6b3c1d28c3b3a1b1c4d48c2b2a1b1c2d6c1b1a1b1c1d31c1b1a236b1c1d30c1b3a1b3c1d6c5d35c2b2a41",
+    "a9b1c1d15c2b1a9b1c1d30c3b1a1b1c1d52c2b1a1b1c1d7c1b1a1b1c1d4c6d21c1b1a236b1c1d30c1b1a5b1c1d44c5b1a41",
+    "a9b1c1d15c1b2a9b1c1d32c1b3c1d53c1b1a1b1c1d7c1b1a1b1c1d4c1b4c1d21c1b1a236b1c1d26c5b2a3b2c1d44c1b5a41",
+    "a9b1c1d15c1b1a10b1c1d32c5d53c1b1a1b1c1d7c1b1a1b1c1d4c1b1a2b1c1d21c1b1a236b1c1d26c1b3c2b5c2d44c1b1a1b1a43",
+    "a9b1c1d15c1b1a10b1c1d79c6d5c1b1a1b1c1d7c1b1a1b1c1d4c1b1a2b1c1d21c1b1a236b1c1d26c1b1a1b1c8d45c1b3a43",
+    "a9b1c1d15c1b1a9b2c1d79c1b4c1d5c1b1a1b1c1d7c1b1a1b1c1d4c1b1a2b1c1d21c1b1a236b1c1d26c1b1a1b1c1d52c1b1a1b1a43",
+    "a9b1c1d15c1b1a9b1c2d32c5d42c1b1a2b1c1d5c1b1a1b1c4d4c1b1a1b1c1d4c1b1a2b1c1d21c1b1a236b1c1d26c1b1a1b1c1d52c1b1a1b1a43",
+    "a9b1c1d15c1b2a8b1c1d33c1b3c1d42c1b4c1d5c1b1a1b4c1d4c1b3c1d4c1b4c1d20c2b2a235b1c1d26c1b1a1b1c8d45c1b3a43",
+    "a9b1c1d15c2b3a4b3c1d33c1b1a1b1c2d41c6d5c1b1a4b1c1d4c5d4c1b4c1d19c2b3a235b1c3d24c1b3c2b5c2d44c1b1a1b1a43",
+    "a9b1c1d16c3b6c3d18c10d5c1b1a1b2c2d51c1b1a4b1c1d13c1b1a2b1c1d19c1b2a237b3c1d24c5b2a3b2c1d44c1b5a41",
+    "a9b1c1d18c8d20c1b8c7b1a2b2c1d51c1b1a4b1c10d4c1b1a2b1c1d17c3b1a240b1c1d28c1b1a5b1c1d44c5b1a41",
+    "a9b1c1d40c7b1a6b2c2b5a3b1c1d50c2b1a4b10c1d3c2b1a2b1c1d17c1b3a238b3c1d28c1b3a1b3c1d6c5d35c2b2a41",
+    "a9b1c1d11c7d22c1b7a7b4a7b1c2d49c1b2a7b2a4b1c1d3c1b2a2b1c1d7c6d2c3b1a68b6a3b8a12b10a6b5a1b14a1b8a98b1c3d28c3b1a1b1c3d3c4b3c1d6c6d23c1b2a42",
+    "a9b1c1d11c1b5c1d22c1b1a24b2c5d45c1b1a8b2a4b1c5b1a3b1c1d6c2b4c4b3a68b1c4b1a3b1c6b1a12b1c8b1a6b1c3b3c12b3c6b1a98b1c1d31c2b1a1b1c7b4a1b1c8b4c2d22c1b1a43",
+    "a9b1c1d11c1b1a1b1a1b1c1d21c2b1a25b5c2d44c1b1a8b2a4b7a3b1c1d6c1b2a2b6a70b1c1d2c1b5c1d4c1b14c1d6c1b2a3b3c1d1c5d10c5d4c1b3a96b1c1d31c1b2a1b9a1b2a1b10a2b2c1d22c1b2a4b11a27",
+    "a9b1c1d11c1b2a1b2c1d12c6d3c1b2a29b2c2d43c1b1a24b1c1d6c1b1a79b1c1d2c7d4c16d6c2b1a3b1c3d25c3b1a96b1c2d14c5d11c1b1a28b1c1d22c2b6c9b1a27",
+    "a9b1c1d11c2b2a1b1c1d10c3b4c5b1a31b2c2d42c1b2a2b22c1d6c1b1a78b2c1d36c1b1a3b1c1d29c1b1a96b2c1d14c1b3c2d10c1b2a3b3a1b3a3b11a2b2c1d23c8d7c1b1a27",
+    "a9b1c1d12c2b3c1d9c2b3a2b7a32b2c1d42c2b2a1b1c22d6c1b2a77b1c2d36c1b1a3b1c1d29c1b1a97b1c1d14c1b1a1b2c1d10c2b1a3b1c1b3c1b3a1b1c9b1a1b2c2d38c1b1a27",
+    "a9b1c3d11c5d8c2b2a44b1c1d43c2b1a1b1c1d27c2b1a77b1c1d37c1b1a3b1c1d29c1b1a96b2c1d14c1b1a2b1c1d11c1b1a1b3c7b3c1d7c1b1a1b1c2d13c5d3c8d3c5d2c1b1a27",
+    "a9b3c2d22c2b2a45b1c1d44c1b1a1b1c2d27c1b1a77b1c1d37c1b1a3b1c1d29c1b1a77b5a14b1c2d14c1b1a2b1c1d11c1b1a1b1c3d5c5d7c1b1a1b1c1d13c2b3c2d1c2b6c2d1c2b3c4b1a27",
+    "a11b2c2d20c2b2a46b1c2d15c7d20c2b1a1b2c1d27c1b1a77b1c1d5c7d4c7d13c2b1a3b1c1d11c5d13c1b1a18b5a2b17a1b17a1b14a2b1c3b1a14b1c1d15c1b1a1b2c1d10c2b1a1b1c1d19c1b3c1d13c1b2a1b2c1d1c1b2a1b2a1b2c1d1c1b2a1b2c2b2a27",
+    "a12b2c2d18c2b2a47b2c4d12c1b5c22b2a2b1c2d4c6d16c1b1a77b1c1d5c1b5c1d4c1b5c1d13c1b2a3b1c1d11c1b3c2d12c1b1a18b1c3b1a1b2c15b3c15b3c12b2a1b1c1d1c1b1a14b1c1d15c1b3c2d10c1b2a1b1c1d19c5d13c1b1a3b1c1d1c1b1a6b1c1d1c1b1a3b4a28",
+    "a13b2c1d18c1b2a49b4c14b1a3b24a3b2c1d4c1b4c1d16c1b1a77b1c7b1a3b1c6b1a3b1c15b1a4b1c1d10c2b1a1b2c1d12c1b1a18b1c1d1c1b1a1b1c2d13c5d13c5d10c2b1a1b1c1d1c1b1a14b1c1d15c5d11c1b1a2b1c2d36c1b1a3b1c3b1a6b1c3b1a35",
+    "a14b1c2d16c2b1a53b16a31b1c1d4c1b1a2b1c1d16c1b1a77b9a3b3c2b3a3b17a4b1c1d10c1b2a2b1c1d12c1b1a18b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a14b1c2d30c1b2a1b2c1d18c5d13c1b2a2b5a6b5a35",
+    "a14b2c2d14c2b2a72b24a4b1c1d4c1b1a1b2c1d16c1b1a91b1c2b1a26b1c1d10c1b1a3b1c1d10c3b1a18b1c1d1c1b1a1b1c1d4c6d20c6d12c1b1a1b1c1d1c1b1a14b2c1d30c2b1a2b1c1d18c1b3c1d13c2b1a53",
+    "a15b2c2d2c12b2a56b13a4b1c22b6c1d4c1b3c2d16c1b1a91b1c2b1a26b1c1d10c1b3a1b1c1d10c1b3a18b1c1d1c1b1a1b1c1d4c1b4c1d20c1b4c1d12c1b1a1b1c1d1c1b1a15b1c1d31c1b1a1b2c1d18c1b1a1b1c1d14c1b1a53",
+    "a16b2c2d1c1b8c2b2a57b1c11b2a2b2c1d20c8d4c5d17c1b1a75b17c2b25a2b1c1d10c3b3c1d10c1b1a20b1c1d1c1b1a1b1c1d4c1b1a2b1c22b1a2b1c1d12c1b1a1b1c1d1c1b1a14b2c1d29c3b1a1b1c3d5c5d7c1b1a1b1c1d1c5d6c3b1a53",
+    "a17b2c3b1a6b4a58b1c1d9c2b4c2d54c1b1a1b17a57b1c9b4c8b4c8b4c5b1a2b1c1d12c5d10c1b1a17b4c1d1c1b1a1b1c1d4c1b1a2b24a2b1c1d12c1b1a1b1c1d1c1b1a14b1c2d29c1b3a1b3c5d1c1b3c1d7c1b1a1b1c1d1c1b3c1d5c2b3a53",
+    "a18b5a6b2a60b1c1d10c6d55c1b1a1b1c15b2a56b1c1d7c1b1a2b1c1d6c1b1a2b1c1d6c1b1a2b1c1d3c1b1a2b1c1d27c1b2a2b12a2b1c4d1c1b1a1b1c1d4c1b3a24b3c1d1c5d5c2b1a1b1c1d1c1b1a14b1c1d6c25b1a5b1c1b3c3b1a1b1c9b1a1b1c3b1a1b1c7b2a55",
+    "a91b1c1d71c1b1a1b1c1d13c2b2a55b1c1d7c1b1a2b1c1d6c1b1a2b1c1d6c1b1a2b1c1d3c1b1a2b1c1d27c2b4c10b4c1d4c1b1a1b1c1d4c3b1a24b1c3d1c1b3c7b2a1b1c1d1c1b1a14b1c2d5c1b25a5b3a1b5a1b11a1b5a1b9a56",
+    "a91b1c2d70c1b1a1b1c1d14c2b1a55b1c1d2c6b1a2b1c3d4c1b1a2b1c1d6c1b1a2b1c1d3c1b1a2b1c1d28c6d8c6d4c1b1a1b1c1d6c1b1a24b1c1d3c1b1a1b9a2b1c1d1c1b1a14b2c1d5c1b1a122",
+    "a91b2c1d70c1b1a1b1c1d15c1b2a54b1c2d1c1b11c1d4c1b4c1d6c1b4c1d3c1b2a1b1c1d52c1b1a1b1c1d6c1b1a24b1c1d3c1b2a11b1c1d1c1b1a15b1c1d5c1b1a122",
+    "a92b1c1d70c1b1a1b1c1d15c2b2a53b2c3b1a3b1c1b1a3b1c1d4c6d6c11b3c6d47c1b1a1b1c1d6c1b1a24b1c1d3c2b13c1d1c1b1a14b2c1d5c1b4a1b17a1b2a98",
+    "a92b1c1d70c1b1a1b1c1d16c2b2a53b2c2b5c1b5c1d21c1b3c7b3c1d22c7d8c6d4c1b1a1b1c1d6c1b1a24b1c1d4c15d1c1b1a14b1c2d5c4b3c15b4a98",
+    "a92b1c1d70c1b1a1b1c1d17c2b2a53b2c13d21c1b1a1b1c1d5c1b1a1b1c1d22c1b5c10b4c1d4c1b1a1b1c1d6c1b1a24b1c1d4c15d1c1b1a14b1c2d8c5d13c4b3a96",
+    "a92b1c1d70c1b1a1b1c1d18c2b2a53b1c1d33c1b1a1b1c1d5c1b1a1b1c1d22c1b1a3b12a2b1c4d1c1b1a1b1c1d6c1b1a24b1c1d3c2b13c1d1c1b1a14b2c1d29c3b1a96",
+    "a92b1c1d33c8d29c1b1a1b1c1d19c2b3a51b1c1d33c1b1a1b1c1d5c1b1a1b1c1d22c1b1a17b4c1d1c1b1a1b1c1d6c1b1a24b1c1d3c1b2a11b1c1d1c1b1a15b1c1d30c1b2a96",
+    "a92b1c1d33c1b6c1d29c1b1a1b1c1d20c3b2a49b2c13d21c1b1a1b1c1d5c1b1a1b1c1d22c1b1a20b1c1d1c1b1a1b1c2d5c1b1a24b1c1d3c1b1a1b9a2b1c1d1c1b1a14b2c1d30c1b1a97",
+    "a92b1c1d33c1b1a4b1c1d28c2b1a1b1c2d21c2b1a48b2c2b5c1b5c1d21c1b3c7b3c1d22c1b3a18b1c1d1c1b1a1b2c1d5c1b1a24b1c1d3c1b3c7b2a1b1c1d1c1b1a14b1c2d30c1b2a96",
+    "a90b3c1d33c1b1a4b1c1d28c1b2a1b2c1d22c1b1a47b2c3b1a3b1c1b1a3b1c1d4c6d6c11b3c6d22c3b1a18b1c1d1c1b1a2b1c1d5c1b1a24b1c1d3c5d5c2b1a1b1c1d1c1b1a14b1c1d31c2b1a96",
+    "a91b1c2d33c1b1a3b2c1d28c1b1a3b1c1d22c1b1a47b1c2d1c1b11c1d4c1b4c1d6c1b4c1d3c1b2a1b1c1d29c1b1a18b1c1d1c1b1a1b2c1d5c1b1a24b1c1d14c1b1a1b1c1d1c1b1a14b1c1d32c1b1a96",
+    "a91b1c1d34c1b3a1b1c2d28c1b1a3b1c1d22c1b1a47b1c1d2c6b1a2b1c3d4c1b1a2b1c1d6c1b1a2b1c1d3c1b1a2b1c1d29c1b1a18b1c1d1c1b1a1b1c2d5c1b1a24b1c1d14c1b1a1b1c1d1c1b1a14b1c1d19c5d7c2b1a96",
+    "a91b1c2d33c3b3c1d29c1b1a3b1c1d22c1b1a47b1c1d7c1b1a2b1c1d6c1b1a2b1c1d6c1b1a2b1c1d3c1b1a2b1c1d11c5d13c1b1a18b1c1d1c1b1a1b1c1d4c3b1a24b1c3d12c1b1a1b1c1d1c1b1a14b1c1d18c2b3c1d7c1b2a96",
+    "a91b2c1d35c5d29c1b5c1d22c1b1a47b1c2d6c1b1a2b1c1d6c1b1a2b1c1d6c1b1a2b1c1d2c2b1a2b1c1d10c2b3c2d12c1b1a18b1c1d1c1b1a1b1c1d4c1b3a24b3c1d12c1b1a1b1c1d1c1b1a14b1c1d18c1b2a1b1c1d7c1b1a97",
+    "a92b1c1d69c7d22c1b1a47b2c8b4c8b4c8b4c4b2a2b1c1d10c1b2a1b2c1d12c1b1a18b1c1d1c1b1a1b1c1d4c1b1a2b24a2b1c1d12c1b1a1b1c1d1c1b1a14b1c2d17c1b1a2b1c1d7c1b2a96",
+    "a91b2c1d89c7d2c1b1a48b16c2b24a3b1c1d10c1b1a3b1c1d12c1b1a18b1c1d1c1b1a1b1c1d4c1b1a2b1c22b1a2b1c1d12c1b1a1b1c1d1c1b1a14b2c1d17c1b1a2b1c1d7c2b1a96",
+    "a90b2c2d89c1b5c1d2c1b1a63b1c2b1a26b1c1d10c1b2a2b1c1d12c1b1a18b1c1d1c1b1a1b1c1d4c1b4c1d20c1b4c1d12c1b1a1b1c1d1c1b15a1b1c1d17c1b1a1b2c1d8c1b1a96",
+    "a89b2c2d90c1b1a3b1c1d2c1b1a63b1c2b1a26b1c1d10c2b2a1b1c1d12c1b1a18b1c1d1c1b1a1b1c1d4c6d20c6d12c1b1a1b1c1d1c15b3c1d17c1b3c2d8c1b1a96",
+    "a89b1c2d91c1b5c1d2c1b2a50b8a2b3c2b3a24b1c1d11c2b3c1d12c1b1a18b1c1d1c1b1a1b1c1d48c1b1a1b1c1d15c5d17c5d9c1b1a96",
+    "a88b2c1d72c7d13c7d2c2b1a48b3c6b4c6b19a6b1c1d12c5d12c1b1a18b1c1d1c1b1a1b1c1d47c2b1a1b1c1d51c1b1a96",
+    "a87b2c2d72c1b5c1d23c1b1a48b1c3d4c6d4c19b3a4b1c1d29c1b1a18b1c1d1c1b1a1b1c1d47c1b2a1b1c1d51c1b1a96",
+    "a86b2c2d73c1b1a3b1c1d23c1b1a48b1c1d34c3b1a4b1c1d29c1b1a18b1c1d1c1b1a1b1c1d47c1b1a2b1c1d12c5d7c8d19c1b1a96",
+    "a85b2c2d74c1b1a3b1c1d23c1b1a48b1c1d36c1b1a4b1c1d29c1b1a18b1c1d1c1b1a1b1c2d46c1b2a1b1c1d1c12b3c9b6c1d19c1b1a96",
+    "a84b2c2d75c1b1a3b1c1d23c1b1a48b1c1d36c1b1a4b1c1d29c1b1a18b1c1d1c1b1a1b2c1d46c2b1a1b1c1d1c1b12a1b11a1b2a1b1c1d18c2b1a96",
+    "a83b2c2d76c1b3a1b1c1d23c1b2a47b1c1d36c1b1a4b1c1d29c1b1a18b1c1d1c1b1a2b1c1d47c1b1a1b1c1d1c1b1a26b2c1d18c1b2a96",
+    "a82b2c2d77c3b1a1b1c1d23c2b1a46b2c1d36c1b1a4b1c1d29c1b1a18b1c1d1c1b1a1b2c1d8c6d10c6d17c1b1a1b1c1d1c1b1a26b2c1d18c1b1a97",
+    "a57b2a21b3c2d80c1b1a1b1c1d24c1b1a46b2c2d35c1b1a4b1c1d29c1b1a18b1c1d1c1b1a1b1c2d8c1b4c1d10c1b4c1d17c1b1a1b1c1d1c1b1a27b1c1d18c1b2a96",
+    "a45b2a6b7a19b2c3d81c1b1a1b1c1d24c1b1a47b2c2d34c1b1a4b1c1d29c1b1a18b1c1d1c1b1a1b1c1d9c1b1a2b1c1d10c1b1a2b1c1d17c1b1a1b1c1d1c1b1a26b2c1d18c2b1a96",
+    "a34b20c5b5a10b6c2d83c1b1a1b1c1d24c1b1a48b2c7d28c1b1a4b1c3d7c5d13c3b1a18b1c1d1c1b1a1b1c1d9c1b1a2b1c1d10c1b1a2b1c1d17c1b1a1b1c1d1c1b1a26b1c2d18c1b2a96",
+    "a31b4c20d3c5b9a1b2c6d84c1b1a1b1c1d24c1b1a49b7c3d16c6d3c2b1a4b3c1d7c1b3c1d13c1b3a18b1c1d1c1b1a1b1c1d9c1b4c1d10c1b4c1d17c1b1a1b1c1d1c1b1a26b2c1d18c1b1a97",
+    "a29b3c4d26c9b1a1b1c2d89c1b1a1b1c1d22c3b1a55b3c18b4c5b2a6b1c2d5c2b1a1b1c15b1a20b1c1d1c1b1a1b1c1d9c6d10c6d17c1b1a1b1c1d1c1b1a27b1c1d18c1b2a96",
+    "a28b2c3d37c1b1a1b1c1d90c1b1a1b1c2d21c1b3a57b20a2b7a7b2c1d5c1b2a1b17a20b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a26b2c1d18c2b1a96",
+    "a28b1c2d39c1b1a1b1c1d90c1b1a1b2c2d20c1b1a96b1c1d5c1b1a39b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a26b1c2d18c1b2a96",
+    "a28b1c1d40c1b3c1d90c1b1a2b2c2d19c1b1a96b1c1d5c1b1a39b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a26b2c1d18c1b1a1b8a1b10a77",
+    "a25b2a1b1c1d40c5d65c8d17c1b1a3b2c2d17c2b1a49b7a1b22a1b3a5b7a1b1c1d5c1b1a1b18a20b1c1d1c1b1a1b1c1d47c2b1a1b1c1d1c1b1a15b3a1b3a1b3a1b1c1d18c1b3c6b1a1b1c8b1a77",
+    "a24b3a1b1c1d71c23d16c1b6c1d17c1b1a4b2c1d17c1b2a49b1c5b3c20b3c1b1a4b2c5b3c1d5c1b3c16b1a20b1c1d1c1b1a1b1c1d47c1b2a1b1c1d1c1b1a15b1c1b3c1b3c1b3c1d18c5d4c1b3c1d6c1b3a75",
+    "a22b3c1b1a1b1c1d70c2b21c1d16c1b1a4b1c1d17c1b1a5b1c19b1a48b3c1d3c5d18c5b3a2b1c2d3c5d5c5d14c1b3a18b1c1d1c1b1a1b1c1d9c6d10c6d16c1b1a2b1c1d1c1b1a13b3c13d27c5d6c2b2a44b23a8",
+    "a8b15c3b1a1b1c1d40c5d24c2b2a19b1c4d13c1b1a4b1c1d17c1b1a5b21a48b1c3d30c3b1a2b1c1d33c3b1a18b1c1d1c1b1a1b1c1d9c1b4c1d10c1b4c1d16c1b2a1b1c1d1c1b1a13b2c2d51c1b1a43b3c21b1a8",
+    "a6b3c15d1c1b1a1b1c1d40c1b3c1d2c10d1c7d3c2b2a20b4c1d13c1b1a3b2c1d17c1b1a74b1c1d34c1b1a2b1c1d35c1b1a18b1c1d1c1b1a1b1c2d8c1b1a2b1c1d10c1b1a2b1c1d16c2b1a1b1c1d1c1b1a14b1c1d52c1b2a41b2c3d19c1b3a6",
+    "a5b2c3d15c1b1a1b1c1d31c10b1a1b1c4b8c3b5c5b2a24b1c4d10c1b5c2d17c1b1a2b27a45b1c1d34c1b1a2b1c2d34c1b1a18b1c1d1c1b1a1b2c1d8c1b1a2b1c1d10c1b1a2b1c1d17c1b1a1b1c1d1c1b1a13b2c1d52c2b1a40b2c2d21c3b2a5",
+    "a5b1c2d17c1b1a1b1c1d31c1b10a1b6a6b5a3b4c1b2a25b4c1d10c7d18c1b4c25b1a45b1c1d34c1b1a2b2c1d19c7d8c1b1a18b1c1d1c1b1a2b1c1d8c1b4c1d10c1b4c1d17c1b1a1b1c1d1c1b1a13b1c2d53c1b1a39b2c2d24c2b2a4",
+    "a4b2c1d17c2b1a1b1c2d30c1b1a33b3a29b1c5d31c6d23c1b2a44b1c1d34c1b1a3b1c1d19c1b5c2d7c1b1a18b1c1d1c1b1a1b2c1d8c6d10c6d17c1b1a1b1c1d1c1b1a13b2c1d6c5d2c5d3c5d27c1b1a38b2c2d26c2b2a3",
+    "a3b2c2d17c1b2a1b2c1d30c1b1a33b2a30b5c1d60c2b2a43b1c1d34c1b1a2b2c1d19c1b1a3b2c1d7c1b1a18b1c1d1c1b1a1b1c2d47c1b1a1b1c1d1c1b1a14b1c1d6c1b3c4b3c5b3c1d27c1b1a37b2c2d28c2b2a2",
+    "a2b2c2d18c1b1a3b1c1d29c2b1a69b1c5d57c2b2a42b1c1d34c1b1a2b1c2d19c1b2a3b1c1d7c1b1a18b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a13b2c1d6c1b1a1b6a1b7a1b1c1d27c1b1a37b1c2d30c2b2a1",
+    "a1b2c2d19c1b1a3b1c1d28c2b2a69b5c1d58c2b2a41b1c2d7c5d6c5d10c1b1a2b1c1d20c2b1a1b3c1d7c1b1a18b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a13b1c2d6c1b2a14b2c1d27c1b1a36b2c1d32c2b2",
+    "a1b1c2d20c1b1a3b1c1d27c2b2a74b1c3d57c2b5a37b2c1d5c3b3c1d6c1b3c3d8c1b1a2b1c1d21c1b3c3d7c1b1a18b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a13b2c1d6c1b2a14b2c1d27c1b1a35b2c2d33c2b1",
+    "b2c1d21c1b5c1d26c2b2a75b3c1d58c5b2a37b1c1d5c1b3a1b1c8b1a1b3c1d8c1b1a2b1c1d21c5d9c1b1a18b1c1d1c1b1a1b1c1d48c1b1a1b1c1d1c1b1a14b1c1d6c1b1a16b1c1d27c1b1a34b2c2d35c1b1",
+    "b1c2d21c7d25c2b2a78b1c3d60c2b2a35b2c1d4c2b1a3b10a3b1c2d7c1b1a2b1c1d35c1b1a18b1c1d1c1b1a1b1c1d9c6d10c6d17c1b1a1b1c1d1c1b1a13b2c1d5c2b2a14b2c1d27c1b1a34b1c2d36c1b1",
+    "b1c1d53c2b2a79b3c1d49c5d7c2b2a34b1c2d4c1b2a16b2c1d7c1b1a2b1c1d35c1b1a18b1c1d1c1b1a1b1c1d9c1b4c1d10c1b4c1d17c1b1a1b1c1d1c1b1a13b2c1d5c1b3a14b1c2d27c1b1a34b1c1d37c1b1",
+    "b1c1d52c2b2a82b1c1d48c2b3c1d8c2b2a33b1c1d5c1b1a18b1c1d7c1b1a2b1c1d35c1b1a18b1c1d1c1b1a1b1c1d9c1b1a2b1c1d10c1b1a2b1c1d16c2b1a1b1c1d1c1b1a14b1c1d5c1b1a16b1c3d24c3b1a34b1c1d37c1b1",
+    "b1c1d22c7d23c1b2a83b1c1d48c1b2a1b1c1d9c2b1a33b1c1d5c1b3a14b3c1d7c1b1a2b1c1d35c1b1a18b1c1d1c1b1a1b1c1d9c1b1a2b1c1d10c1b1a2b1c1d16c1b2a1b1c1d1c1b1a14b1c1d5c1b1a16b3c1d3c5d16c1b3a34b1c1d37c1b1",
+    "b1c1d22c1b5c1d12c5d5c2b1a84b1c3d46c1b1a1b2c1d10c1b1a33b1c1d5c3b1a14b1c3d7c1b1a2b1c1d35c1b1a18b1c1d1c1b1a1b1c1d9c1b4c1d10c1b4c1d16c1b1a2b1c1d1c1b1a14b1c1d5c1b1a18b1c5b3c18b1a36b1c1d37c1b1",
+    "b1c1d22c1b1a3b1c1d11c2b3c2d3c2b2a84b3c1d46c1b3c2d10c1b5a29b1c1d7c1b1a14b1c1d9c1b1a2b1c1d21c5d9c1b1a18b1c1d1c1b1a1b1c2d5c9d10c6d16c1b2a1b1c1d1c1b1a14b1c1d5c1b1a18b7a1b20a36b1c1d37c1b1",
+    "b1c1d22c1b1a3b1c1d11c1b2a1b2c1d1c3b2a87b1c1d46c5d11c5b1a29b1c2d6c1b1a14b1c2d8c1b1a2b1c1d21c1b3c3d7c1b1a18b1c1d1c1b1a1b2c7b3c1d36c2b1a1b1c1d1c1b1a14b1c1d4c2b1a82b1c1d37c1b1",
+    "b1c1d22c1b1a3b1c1d11c1b1a3b1c1d1c1b3a88b1c1d23c7d36c1b1a29b2c1d6c1b1a14b2c1d8c1b1a2b1c1d20c2b1a1b3c1d7c1b1a18b1c1d1c1b1a2b9a1b1c1d37c1b1a1b1c1d1c1b1a14b1c1d4c1b2a82b1c1d37c1b1",
+    "b1c2d21c1b3a1b1c1d11c1b2a1b2c1d1c1b1a90b1c3d21c1b5c1d36c1b15a2b13a1b1c1d6c1b1a15b1c1d8c1b1a2b1c1d20c1b2a3b1c1d7c1b1a18b1c1d1c1b1a11b2c1d37c1b1a1b1c1d1c1b1a14b1c1d4c1b1a83b1c1d36c2b1",
+    "b2c1d21c3b1a1b1c1d11c2b3c2d1c1b1a90b3c1d21c1b1a3b1c1d36c15b4c11b3c1d6c1b1a14b2c1d8c1b1a2b1c2d19c1b1a3b2c1d7c1b1a18b1c1d1c1b13c2d37c1b1a1b1c1d1c1b1a14b1c1d4c1b1a82b2c1d36c1b2",
+    "a1b1c1d23c1b1a1b1c1d12c5d2c1b2a91b1c1d21c1b1a3b1c1d50c6d9c5d6c1b1a14b1c2d8c1b1a2b2c1d19c1b5c2d7c1b1a18b1c1d1c15d38c1b1a1b1c1d1c1b1a14b1c1d4c1b2a78b4c2d36c1b1a1",
+    "a1b1c1d23c1b1a1b1c1d19c2b1a91b1c1d21c1b1a3b1c1d76c1b1a14b1c1d9c1b1a3b1c1d19c7d8c1b1a18b1c1d1c15d37c2b1a1b1c1d1c1b1a14b1c1d4c2b1a77b2c4d37c1b1a1",
+    "a1b1c1d21c3b1a1b1c2d19c1b3a89b1c1d21c1b5c1d76c1b1a14b1c1d7c3b1a2b2c2d33c1b1a18b1c1d1c1b13c2d36c1b2a1b1c1d1c1b1a14b1c1d4c2b1a75b3c2d40c1b1a1",
+    "a1b1c23b3a1b2c1d19c3b1a89b1c2d20c7d76c1b1a14b1c1d7c1b3a2b3c1d8c5d18c3b1a18b1c1d1c1b1a11b2c1d36c1b1a2b1c1d1c1b1a14b1c1d4c1b2a74b2c3d41c1b1a1",
+    "a1b25a4b1c1d20c2b1a89b2c2d49c6d47c1b1a14b1c1d7c1b1a6b1c1d8c1b3c3d16c1b3a18b1c1d1c1b1a2b9a1b1c1d36c1b2a1b1c1d1c1b1a14b1c1d4c1b1a74b2c2d42c2b1a1",
+    "a30b1c1d20c1b2a90b2c1d48c2b4c14d23c5d6c1b1a14b1c1d7c1b2a4b2c1d8c1b1a1b3c18b1a20b1c1d1c1b1a1b2c7b3c1d36c2b1a1b1c1d1c1b1a14b1c1d4c1b1a73b2c2d43c1b2a1",
+    "a30b1c1d20c1b1a92b1c3d44c3b2a2b14c25b3c1d6c1b1a14b1c1d7c2b1a4b1c2d7c2b1a3b20a20b1c1d1c1b1a1b1c2d5c5d28c5d4c1b1a1b1c1d1c1b1a14b1c1d4c1b2a70b3c2d43c2b1a2",
+    "a30b1c1d20c1b1a92b3c1d43c2b3a16b27a1b1c1d6c1b1a14b1c1d8c1b1a4b1c1d8c1b2a43b1c1d1c1b1a1b1c2d8c5d7c5d13c1b3c1d3c2b1a1b1c1d1c1b1a14b1c1d4c2b1a69b2c3d42c3b2a2",
+    "a29b2c1d20c1b1a94b1c5d38c2b2a45b2c1d6c1b1a14b1c1d8c1b6c1d8c1b1a44b1c3b1a1b2c10b3c9b3c5d4c6b1a1b1c5b2a1b1c3b1a14b1c1d5c1b1a68b2c2d43c2b3a3",
+    "a2b23a4b1c2d20c1b1a94b5c1d37c2b2a46b1c2d6c1b1a14b1c1d8c8d8c1b3a42b5a2b12a1b11a1b5c1d4c1b6a1b7a2b5a14b1c1d5c1b1a67b2c2d43c2b2a5",
+    "a2b1c21b1a3b2c1d21c1b1a98b1c3d34c2b2a46b2c1d7c1b1a14b1c1d24c3b1a78b1c1d4c1b1a34b1c1d5c1b1a66b2c2d43c2b2a6",
+    "a2b1c1d19c1b1a3b1c2d21c1b1a98b3c1d33c2b2a47b1c2d7c1b1a14b1c1d26c1b1a78b1c1d4c1b1a34b1c1d5c1b1a65b2c2d44c1b2a7",
+    "a2b1c1d19c1b2a1b2c1d22c1b1a100b1c5d29c1b2a48b1c1d8c1b1a14b1c1d26c1b1a78b1c1d4c1b1a34b1c1d5c1b1a64b2c2d44c2b1a8",
+    "a2b1c1d19c2b1a1b1c2d22c1b1a100b5c1d6c20d2c2b1a49b1c2d6c2b1a14b1c2d25c1b1a78b1c1d4c1b1a34b1c1d5c1b1a63b2c2d44c2b2a8",
+    "a2b1c2d19c1b1a1b2c1d22c1b1a104b1c8b7c1b10c4b2a49b2c1d6c1b2a14b2c1d25c1b1a78b1c1d4c1b1a34b1c1d5c1b1a62b2c2d45c1b2a9",
+    "a2b2c1d19c1b1a2b1c1d22c1b1a104b10a5b3a8b6a51b1c1d6c1b1a16b1c1d25c1b1a78b1c1d4c1b1a34b1c1d5c1b1a61b2c2d45c2b1a10",
+    "a3b1c1d19c1b1a2b1c1d22c1b1a110b2a74b2c1d6c1b2a14b2c1d25c1b1a78b1c1d4c1b1a34b1c1d5c1b1a61b1c2d42c5b2a10",
+    "a3b1c1d19c1b1a1b2c1d22c1b1a186b1c2d6c2b1a14b1c2d25c1b1a78b1c2d2c2b1a34b1c1d5c1b1a60b2c1d31c13b5a11",
+    "a3b1c1d19c1b3c2d21c2b1a186b1c1d8c1b1a14b1c1d26c1b1a78b2c1d2c1b2a34b1c1d5c1b1a58b3c2d30c2b13a15",
+    "a3b1c2d18c5d21c2b2a186b1c3d4c3b1a14b1c3d22c3b1a79b1c1d2c1b1a35b1c1d5c1b1a43b16c3d31c1b2a27",
+    "a3b2c1d42c3b2a187b3c1d4c1b3a14b3c6d11c5d1c1b3a53b24a2b1c1d2c1b1a35b1c1d5c1b3a25b17c16d33c1b1a28",
+    "a4b1c1d18c5d18c2b3a190b1c6b1a18b1c2b3c13b3c3b1a54b2c22b4c1d2c1b3a33b1c1d5c3b6a1b20c17d48c1b1a28",
+    "a4b1c1d18c1b3c1d16c3b2a192b8a18b4a1b15a1b5a54b1c2d20c6d2c3b1a33b1c1d7c6b3c20d64c1b1a28",
+    "a4b1c1d18c1b1a1b1c1d15c2b3a299b1c1d31c1b6a28b1c1d12c5d83c1b1a28",
+    "a4b1c1d18c1b1a1b1c1d14c2b2a301b1c4d28c6b2a27b1c1d93c8b1a28",
+    "a4b1c1d18c1b1a1b1c1d13c2b2a302b4c1d33c2b1a27b1c1d84c5d3c2b8a28",
+    "a4b1c1d18c1b1a1b1c1d12c2b2a306b1c1d33c1b2a27b1c1d71c14b3c5b2a35",
+    "a4b1c1d18c1b1a1b1c1d11c2b2a307b1c1d33c1b1a28b1c1d70c2b14a1b7a36",
+    "a4b1c1d18c1b1a1b1c1d9c3b2a308b1c2d32c1b1a28b1c1d67c4b2a9b1a47",
+    "a4b1c4d15c1b1a1b1c11b3a309b2c2d31c1b1a28b1c1d56c12b4a58",
+    "a4b4c2d14c1b1a1b13a312b2c2d30c1b1a28b1c1d55c2b12a61",
+    "a7b2c2d13c1b1a7b2a318b2c1d30c1b1a28b1c1d53c3b2a72",
+    "a8b2c2d12c1b1a328b1c1d30c1b2a27b1c1d42c12b3a73",
+    "a9b2c2d11c1b1a328b1c17d4c12b1a27b1c2d40c2b12a75",
+    "a10b2c1d11c1b1a328b17c1d1c4b10c1b1a27b2c2d27c13b2a86",
+    "a11b1c13b1a344b1c3b4a8b1c1b1a28b2c2d24c3b11c1b1a87",
+    "a11b15a344b5a11b3a29b2c2d21c3b3a9b3a87",
+    "a371b2a14b2a30b2c2d19c2b3a101",
+    "a388b1a31b2c2d17c2b2a103",
+    "a421b2c2d16c1b2a104",
+    "a422b2c2d15c1b1a105",
+    "a423b2c2d5c6d3c1b1a105",
+    "a424b2c7b4c5b1a105",
+    "a425b9a2b7a105",
+  }, {}},
+  [9] = {330, 66, 126, 160, {
+    "a52b13a61",
+    "a52b1c11b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a52b1c1d9c1b1a61",
+    "a4b11a3b12a3b16a3b1c1d9c1b1a3b13a45",
+    "a4b1c9b1a3b1c10b1a3b1c14b1a3b1c1d9c1b1a3b1c11b1a45",
+    "a3b2c1d7c1b1a3b1c1d8c1b1a3b1c1d12c1b1a3b1c1d9c1b1a3b1c1d9c1b1a45",
+    "a1b3c2d7c1b5c1d8c1b5c1d12c1b5c1d9c1b5c1d9c1b5a41",
+    "a1b1c3d8c7d8c7d12c7d9c7d9c5b1a41",
+    "a1b1c1d80c1b1a41",
+    "a1b1c2d79c1b1a41",
+    "a1b2c1d79c1b1a41",
+    "a2b1c2d78c1b1a41",
+    "a2b2c1d78c1b17a25",
+    "a3b1c4d75c17b1a25",
+    "a3b4c2d90c1b1a25",
+    "a6b2c1d90c1b1a25",
+    "a7b1c8d83c1b4a22",
+    "a7b8c2d82c4b1a22",
+    "a14b2c3d83c1b3a20",
+    "a15b3c2d82c3b1a20",
+    "a17b2c3d82c1b1a20",
+    "a18b3c1d82c1b1a20",
+    "a20b1c1d82c1b1a20",
+    "a20b1c14d69c1b1a20",
+    "a20b14c3d65c3b1a20",
+    "a33b3c1d65c1b3a20",
+    "a35b1c1d65c1b1a22",
+    "a35b1c1d65c1b3a20",
+    "a35b1c1d65c3b1a20",
+    "a35b1c1d65c1b3a20",
+    "a35b1c1d65c1b1a22",
+    "a35b1c1d65c1b7a16",
+    "a35b1c1d65c7b1a16",
+    "a35b1c1d71c1b1a16",
+    "a35b1c1d71c1b1a16",
+    "a35b1c1d71c1b4a13",
+    "a35b1c1d71c4b1a13",
+    "a35b1c1d74c1b1a13",
+    "a35b1c1d74c1b1a13",
+    "a35b1c1d74c1b1a13",
+    "a35b1c1d74c1b1a13",
+    "a35b1c1d74c1b1a13",
+    "a35b1c1d74c1b1a13",
+    "a35b1c1d74c1b1a13",
+    "a30b6c1d74c1b1a13",
+    "a30b1c6d74c1b1a13",
+    "a30b1c1d76c4b1a13",
+    "a28b3c1d76c1b4a13",
+    "a28b1c3d76c1b1a16",
+    "a28b3c1d76c1b1a16",
+    "a30b1c1d76c1b1a16",
+    "a28b3c1d76c1b4a13",
+    "a28b1c3d76c4b1a13",
+    "a28b1c1d81c1b1a13",
+    "a28b1c1d81c1b1a13",
+    "a28b1c1d81c1b1a13",
+    "a28b1c1d81c1b1a13",
+    "a28b1c3d79c1b1a13",
+    "a28b3c1d79c1b1a13",
+    "a30b1c1d79c1b1a13",
+    "a30b1c1d79c1b1a13",
+    "a28b3c1d79c1b1a13",
+    "a28b1c3d79c1b1a13",
+    "a28b3c1d79c1b1a13",
+    "a30b1c26d3c30d21c1b1a13",
+    "a30b26c1d3c1b28c1d21c1b1a13",
+    "a55b1c1d3c1b1a26b1c1d21c1b1a13",
+    "a55b1c1d3c1b1a26b1c1d18c4b1a13",
+    "a55b1c1d3c1b1a26b1c1d18c1b4a13",
+    "a55b1c1d3c1b1a26b1c1d18c1b1a16",
+    "a42b14c1d3c1b20a7b1c1d18c1b1a16",
+    "a42b1c14d3c20b1a7b1c1d18c1b1a16",
+    "a42b1c1d35c1b1a7b1c1d18c1b4a13",
+    "a39b4c1d7c5d5c5d13c1b4a4b1c1d18c4b1a13",
+    "a39b1c4d7c1b3c1d5c1b3c1d13c4b1a4b1c1d21c1b1a13",
+    "a39b1c1d10c1b1a1b1c1d5c1b1a1b1c1d16c1b1a4b1c1d21c1b1a13",
+    "a39b1c1d10c1b3c1d5c1b3c1d16c1b1a4b1c1d21c1b1a13",
+    "a16b24c1d10c5d5c5d16c1b1a4b1c1d21c1b1a13",
+    "a16b1c24d41c1b1a4b1c1d21c1b1a13",
+    "a13b4c1d64c1b1a4b1c1d21c1b1a13",
+    "a10b4c4d64c1b1a4b1c1d21c1b1a13",
+    "a7b4c4d67c1b1a4b1c1d21c1b1a13",
+    "a6b2c4d70c1b1a4b1c1d21c1b1a13",
+    "a5b2c2d73c1b1a4b1c1d21c1b1a13",
+    "a4b2c2d74c1b1a4b1c1d21c1b1a13",
+    "a3b2c2d75c1b1a4b1c1d21c1b1a13",
+    "a1b3c2d76c1b1a4b1c1d20c2b1a13",
+    "a1b1c3d46c5d5c5d16c1b1a4b1c1d18c3b2a13",
+    "b2c1d48c1b3c1d5c1b3c1d16c1b1a4b1c1d18c1b3a14",
+    "b1c2d48c1b1a1b1c1d5c1b1a1b1c1d16c1b1a4b1c1d18c1b1a16",
+    "b1c1d49c1b3c1d5c1b3c1d13c4b1a4b1c1d18c1b1a16",
+    "b1c1d49c5d5c5d13c1b4a4b1c4d14c2b1a16",
+    "b1c1d77c1b1a7b4c1d14c1b2a16",
+    "b1c1d77c1b1a10b1c1d13c2b1a17",
+    "b1c1d77c1b1a10b1c2d12c1b2a17",
+    "b1c1d77c1b4a7b2c1d12c1b1a18",
+    "b1c1d77c4b1a8b1c1d11c2b1a18",
+    "b1c1d80c1b1a8b1c1d11c1b2a18",
+    "b1c1d80c1b1a8b1c2d10c1b1a19",
+    "b1c1d80c1b1a8b2c1d10c1b3a17",
+    "b1c1d80c1b1a9b1c1d10c3b1a17",
+    "b1c1d80c1b1a8b2c1d12c1b2a16",
+    "b1c4d46c5d26c1b1a8b1c2d12c2b2a15",
+    "b4c1d46c1b3c1d5c5d16c1b1a8b1c1d14c2b1a15",
+    "a3b1c1d46c1b1a1b1c1d5c1b3c1d16c1b1a8b1c1d15c1b2a14",
+    "a3b1c1d46c1b3c1d5c1b1a1b1c1d16c1b1a8b1c1d15c2b2a13",
+    "a3b1c1d46c5d5c1b3c1d14c3b1a8b1c1d16c2b1a13",
+    "b4c1d56c5d13c2b3a8b1c1d17c1b2a12",
+    "b1c4d73c2b2a10b1c2d16c2b2a11",
+    "b1c1d76c1b2a11b2c1d17c2b2a10",
+    "b1c1d76c1b1a13b1c1d18c2b3a8",
+    "b1c1d76c1b1a12b2c1d19c3b6a3",
+    "b1c1d35c14d18c10b1a12b1c2d21c6b1a3",
+    "b1c1d35c1b12c1d18c1b10a12b1c5d23c1b1a3",
+    "b1c1d35c1b1a10b1c1d18c1b1a21b5c9d15c1b2a2",
+    "b1c1d35c1b1a10b1c1d18c1b3a23b9c1d15c2b1a2",
+    "b1c1d35c1b1a10b1c1d18c3b1a31b1c1d16c1b1a2",
+    "b1c1d35c1b1a10b1c1d18c1b3a31b1c5d12c1b3",
+    "b1c1d32c4b1a10b1c1d18c1b1a33b5c1d12c3b1",
+    "b1c1d32c1b4a8b3c1d18c1b3a35b1c4d10c1b2",
+    "b1c1d32c1b1a11b1c3d18c3b1a35b4c1d10c1b1a1",
+    "b1c6d4c10d13c1b1a11b1c1d22c1b1a38b1c1d9c2b1a1",
+    "b2c1b3c1d4c1b3c1b4c15b1a11b1c1d22c1b1a38b1c2d8c1b2a1",
+    "a1b1c1b1a1b1c6b1a1b1c1b1a2b17a11b1c1d22c1b1a38b2c1d6c3b1a2",
+    "a1b3a1b8a1b3a30b1c1d22c1b1a39b1c1d6c1b3a2",
+    "a47b1c3d18c3b1a39b1c3d3c2b1a4",
+    "a47b3c1d18c1b3a39b3c5b2a4",
+    "a49b1c1d17c2b1a43b7a5",
+    "a49b1c2d16c1b2a55",
+    "a49b2c1d16c1b1a56",
+    "a50b1c1d16c1b1a56",
+    "a50b1c2d15c1b1a56",
+    "a50b2c2d14c1b1a56",
+    "a51b2c16b1a56",
+    "a52b18a56",
+  }, {}},
+}
+-- ===== fim WBOT_ASTAR_GRADE =====
+end -- ===== fim dados/WBOT_ASTAR_GRADE.lua =====
 do -- ===== modulo dados/WBOT_BEST.lua =====
 -- ===== WBOT_BEST (gerado por ferramentas/evtool/wbot_bestiario.py; nao editar) =====
 -- WBOT_BEST_O / WBOT_BEST_N [nome] = {{tipo, nivel, vida, energia, dano, alcance, boss, fraco, forte, imune, retrato}}
@@ -26535,6 +33271,182 @@ WBOT_CAVE_VARIANTES["4S"] = {cena = 4,   -- fb003, entrada (105, -191), 121 pont
 }
 -- ===== fim WBOT_CAVE_VARIANTES =====
 end -- ===== fim dados/WBOT_CAVE_VARIANTES.lua =====
+do -- ===== modulo dados/WBOT_CONJ.lua =====
+-- ===== WBOT_CONJ (gerado por ferramentas/evtool/wbot_conjuntos.py; pecas de conjunto = nunca apagar/vender) =====
+WBOT_CONJ_O = {
+	[810]=1, [811]=1, [812]=1, [813]=1, [814]=1, [815]=1, [816]=2, [817]=2, [818]=2, [819]=2, [820]=2, [821]=2,
+	[822]=3, [823]=3, [824]=3, [825]=3, [826]=3, [827]=3, [828]=4, [829]=4, [830]=4, [831]=4, [832]=4, [833]=4,
+	[834]=5, [835]=5, [836]=5, [837]=5, [838]=5, [839]=5, [840]=6, [841]=6, [842]=6, [843]=6, [844]=6, [845]=6,
+	[846]=7, [847]=7, [848]=7, [849]=7, [850]=7, [851]=7, [852]=8, [853]=8, [854]=8, [855]=8, [856]=8, [857]=8,
+	[858]=9, [859]=9, [860]=9, [861]=9, [862]=9, [863]=9, [864]=10, [865]=10, [866]=10, [867]=10, [868]=10, [869]=10,
+	[870]=11, [871]=11, [872]=11, [873]=11, [874]=11, [875]=11, [876]=12, [877]=12, [878]=12, [879]=12, [880]=12, [881]=12,
+	[882]=13, [883]=13, [884]=13, [885]=13, [886]=13, [887]=13, [888]=14, [889]=14, [890]=14, [891]=14, [892]=14, [893]=14,
+	[894]=15, [895]=15, [896]=15, [897]=15, [898]=15, [899]=15, [2120]=77, [2121]=77, [2122]=77, [2123]=77, [2124]=77, [2125]=77,
+	[2126]=75, [2127]=75, [2128]=75, [2129]=75, [2130]=75, [2131]=75, [2132]=74, [2133]=74, [2134]=74, [2135]=74, [2136]=74, [2137]=74,
+	[2138]=76, [2139]=76, [2140]=76, [2141]=76, [2142]=76, [2143]=76, [2144]=73, [2145]=73, [2146]=73, [2147]=73, [2148]=73, [2149]=73,
+	[2155]=67, [2156]=67, [2157]=67, [2158]=67, [2159]=67, [2160]=67, [2161]=68, [2162]=68, [2163]=68, [2164]=68, [2165]=68, [2166]=68,
+	[2167]=69, [2168]=69, [2169]=69, [2170]=69, [2171]=69, [2172]=69, [2173]=70, [2174]=70, [2175]=70, [2176]=70, [2177]=70, [2178]=70,
+	[2179]=71, [2180]=71, [2181]=71, [2182]=71, [2183]=71, [2184]=71, [2217]=229, [2218]=229, [2219]=229, [2220]=229, [2221]=229, [2222]=229,
+	[2223]=230, [2224]=230, [2225]=230, [2226]=230, [2227]=230, [2228]=230, [2229]=231, [2230]=231, [2231]=231, [2232]=231, [2233]=231, [2234]=231,
+	[2235]=232, [2236]=232, [2237]=232, [2238]=232, [2239]=232, [2240]=232, [2241]=233, [2242]=233, [2243]=233, [2244]=233, [2245]=233, [2246]=233,
+	[2267]=234, [2268]=234, [2269]=235, [2270]=235, [2271]=236, [2272]=236, [2273]=237, [2274]=237, [2275]=238, [2276]=238, [2277]=239, [2278]=239,
+	[2279]=240, [2280]=240, [2281]=241, [2282]=241, [2283]=242, [2284]=242, [2285]=243, [2286]=243, [2287]=244, [2288]=244, [2289]=245, [2290]=245,
+	[2291]=246, [2292]=246, [2293]=247, [2294]=247, [2295]=248, [2296]=248, [2297]=249, [2298]=249, [2299]=250, [2300]=250, [2301]=251, [2302]=251,
+	[2303]=252, [2304]=252, [2305]=253, [2306]=253, [2307]=254, [2308]=254, [2309]=255, [2310]=255, [2311]=256, [2312]=256, [2313]=257, [2314]=257,
+	[2315]=258, [2316]=258, [2317]=259, [2318]=259, [2319]=260, [2320]=260, [2321]=261, [2322]=261, [2326]=262, [2327]=262, [2328]=262, [2329]=262,
+	[2330]=262, [2331]=262, [2332]=263, [2333]=263, [2334]=263, [2335]=263, [2336]=263, [2337]=263, [2338]=264, [2339]=264, [2340]=264, [2341]=264,
+	[2342]=264, [2343]=264, [2344]=265, [2345]=265, [2346]=265, [2347]=265, [2348]=265, [2349]=265, [2350]=266, [2351]=266, [2352]=266, [2353]=266,
+	[2354]=266, [2355]=266, [2359]=267, [2360]=267, [2361]=267, [2362]=267, [2363]=267, [2364]=267, [2365]=268, [2366]=268, [2367]=268, [2368]=268,
+	[2369]=268, [2370]=268, [2371]=269, [2372]=269, [2373]=269, [2374]=269, [2375]=269, [2376]=269, [2377]=270, [2378]=270, [2379]=270, [2380]=270,
+	[2381]=270, [2382]=270, [2383]=271, [2384]=271, [2385]=271, [2386]=271, [2387]=271, [2388]=271, [9517]=224, [9518]=224, [9519]=224, [9520]=224,
+	[9521]=225, [9522]=225, [9523]=225, [9524]=225, [9525]=226, [9526]=226, [9527]=226, [9528]=226, [9529]=227, [9530]=227, [9531]=227, [9532]=227,
+	[9533]=228, [9534]=228, [9535]=228, [9536]=228, [9558]=219, [9559]=219, [9560]=219, [9561]=219, [9562]=219, [9563]=219, [9564]=220, [9565]=220,
+	[9566]=220, [9567]=220, [9568]=220, [9569]=220, [9570]=221, [9571]=221, [9572]=221, [9573]=221, [9574]=221, [9575]=221, [9576]=222, [9577]=222,
+	[9578]=222, [9579]=222, [9580]=222, [9581]=222, [9582]=223, [9583]=223, [9584]=223, [9585]=223, [9586]=223, [9587]=223, [9604]=209, [9605]=209,
+	[9606]=209, [9607]=209, [9608]=210, [9609]=210, [9610]=210, [9611]=210, [9612]=211, [9613]=211, [9614]=211, [9615]=211, [9616]=212, [9617]=212,
+	[9618]=212, [9619]=212, [9620]=213, [9621]=213, [9622]=213, [9623]=213, [9624]=214, [9625]=214, [9626]=214, [9627]=214, [9628]=215, [9629]=215,
+	[9630]=215, [9631]=215, [9632]=216, [9633]=216, [9634]=216, [9635]=216, [9636]=217, [9637]=217, [9638]=217, [9639]=217, [9640]=218, [9641]=218,
+	[9642]=218, [9643]=218, [9874]=60, [9875]=60, [9876]=60, [9877]=60, [9878]=61, [9879]=61, [9880]=61, [9881]=61, [9882]=62, [9883]=62,
+	[9884]=62, [9885]=62, [9886]=63, [9887]=63, [9888]=63, [9889]=63, [9890]=64, [9891]=64, [9892]=64, [9893]=64, [10220]=88, [10221]=88,
+	[10222]=88, [10223]=88, [10224]=88, [10225]=88, [10226]=89, [10227]=89, [10228]=89, [10229]=89, [10230]=89, [10231]=89, [10232]=90, [10233]=90,
+	[10234]=90, [10235]=90, [10236]=90, [10237]=90, [10238]=91, [10239]=91, [10240]=91, [10241]=91, [10242]=91, [10243]=91, [10244]=92, [10245]=92,
+	[10246]=92, [10247]=92, [10248]=92, [10249]=92, [10250]=93, [10251]=93, [10252]=93, [10253]=93, [10254]=93, [10255]=93, [10256]=94, [10257]=94,
+	[10258]=94, [10259]=94, [10260]=94, [10261]=94, [10262]=95, [10263]=95, [10264]=95, [10265]=95, [10266]=95, [10267]=95, [10268]=96, [10269]=96,
+	[10270]=96, [10271]=96, [10272]=96, [10273]=96, [10274]=97, [10275]=97, [10276]=97, [10277]=97, [10278]=97, [10279]=97, [10317]=98, [10318]=98,
+	[10319]=98, [10320]=98, [10321]=98, [10322]=98, [10323]=99, [10324]=99, [10325]=99, [10326]=99, [10327]=99, [10328]=99, [10329]=100, [10330]=100,
+	[10331]=100, [10332]=100, [10333]=100, [10334]=100, [10335]=101, [10336]=101, [10337]=101, [10338]=101, [10339]=101, [10340]=101, [10341]=102, [10342]=102,
+	[10343]=102, [10344]=102, [10345]=102, [10346]=102, [10347]=103, [10348]=103, [10349]=103, [10350]=103, [10351]=103, [10352]=103, [10353]=104, [10354]=104,
+	[10355]=104, [10356]=104, [10357]=104, [10358]=104, [10359]=105, [10360]=105, [10361]=105, [10362]=105, [10363]=105, [10364]=105, [10365]=106, [10366]=106,
+	[10367]=106, [10368]=106, [10369]=106, [10370]=106, [10371]=107, [10372]=107, [10373]=107, [10374]=107, [10375]=107, [10376]=107, [10603]=72, [10604]=72,
+	[11200]=78, [11201]=78, [11202]=78, [11203]=78, [11204]=78, [11205]=78, [11206]=79, [11207]=79, [11208]=79, [11209]=79, [11210]=79, [11211]=79,
+	[11212]=80, [11213]=80, [11214]=80, [11215]=80, [11216]=80, [11217]=80, [11218]=81, [11219]=81, [11220]=81, [11221]=81, [11222]=81, [11223]=81,
+	[11224]=82, [11225]=82, [11226]=82, [11227]=82, [11228]=82, [11229]=82, [11230]=83, [11231]=83, [11232]=83, [11233]=83, [11234]=83, [11235]=83,
+	[11236]=84, [11237]=84, [11238]=84, [11239]=84, [11240]=84, [11241]=84, [11242]=85, [11243]=85, [11244]=85, [11245]=85, [11246]=85, [11247]=85,
+	[11248]=86, [11249]=86, [11250]=86, [11251]=86, [11252]=86, [11253]=86, [11254]=87, [11255]=87, [11256]=87, [11257]=87, [11258]=87, [11259]=87,
+	[12305]=108, [12306]=108, [12307]=108, [12308]=108, [12309]=108, [12310]=108, [12311]=109, [12312]=109, [12313]=109, [12314]=109, [12315]=109, [12316]=109,
+	[12317]=110, [12318]=110, [12319]=110, [12320]=110, [12321]=110, [12322]=110, [12323]=111, [12324]=111, [12325]=111, [12326]=111, [12327]=111, [12328]=111,
+	[12329]=112, [12330]=112, [12331]=112, [12332]=112, [12333]=112, [12334]=112, [12336]=113, [12337]=113, [12338]=113, [12339]=113, [12340]=114, [12341]=114,
+	[12342]=114, [12343]=114, [12344]=115, [12345]=115, [12346]=115, [12347]=115, [12348]=116, [12349]=116, [12350]=116, [12351]=116, [12352]=117, [12353]=117,
+	[12354]=117, [12355]=117, [12528]=118, [12529]=118, [12530]=118, [12531]=118, [12532]=118, [12533]=118, [12534]=119, [12535]=119, [12536]=119, [12537]=119,
+	[12538]=119, [12539]=119, [12540]=120, [12541]=120, [12542]=120, [12543]=120, [12544]=120, [12545]=120, [12546]=121, [12547]=121, [12548]=121, [12549]=121,
+	[12550]=121, [12551]=121, [12552]=122, [12553]=122, [12554]=122, [12555]=122, [12556]=122, [12557]=122, [12797]=123, [12798]=123, [12799]=123, [12800]=123,
+	[12801]=123, [12802]=123, [12803]=124, [12804]=124, [12805]=124, [12806]=124, [12807]=124, [12808]=124, [12809]=125, [12810]=125, [12811]=125, [12812]=125,
+	[12813]=125, [12814]=125, [12815]=126, [12816]=126, [12817]=126, [12818]=126, [12819]=126, [12820]=126, [12821]=127, [12822]=127, [12823]=127, [12824]=127,
+	[12825]=127, [12826]=127, [13044]=128, [13045]=128, [13046]=128, [13047]=128, [13048]=129, [13049]=129, [13050]=129, [13051]=129, [13052]=130, [13053]=130,
+	[13054]=130, [13055]=130, [13056]=131, [13057]=131, [13058]=131, [13059]=131, [13060]=132, [13061]=132, [13062]=132, [13063]=132, [13064]=133, [13065]=133,
+	[13075]=134, [13076]=134, [13077]=134, [13078]=134, [13145]=135, [13146]=135, [13147]=135, [13148]=135, [13149]=135, [13150]=135, [13151]=136, [13152]=136,
+	[13153]=136, [13154]=136, [13155]=136, [13156]=136, [13157]=137, [13158]=137, [13159]=137, [13160]=137, [13161]=137, [13162]=137, [13163]=138, [13164]=138,
+	[13165]=138, [13166]=138, [13167]=138, [13168]=138, [13169]=139, [13170]=139, [13171]=139, [13172]=139, [13173]=139, [13174]=139, [13270]=140, [13271]=140,
+	[13272]=140, [13273]=140, [13274]=140, [13275]=140, [13276]=141, [13277]=141, [13278]=141, [13279]=141, [13280]=141, [13281]=141, [13282]=142, [13283]=142,
+	[13284]=142, [13285]=142, [13286]=142, [13287]=142, [13288]=143, [13289]=143, [13290]=143, [13291]=143, [13292]=143, [13293]=143, [13294]=144, [13295]=144,
+	[13296]=144, [13297]=144, [13298]=144, [13299]=144, [14012]=145, [14013]=145, [14014]=145, [14015]=145, [14016]=145, [14017]=145, [14018]=146, [14019]=146,
+	[14020]=146, [14021]=146, [14022]=146, [14023]=146, [14024]=147, [14025]=147, [14026]=147, [14027]=147, [14028]=147, [14029]=147, [14030]=148, [14031]=148,
+	[14032]=148, [14033]=148, [14034]=148, [14035]=148, [14036]=149, [14037]=149, [14038]=149, [14039]=149, [14040]=149, [14041]=149, [14147]=150, [14148]=150,
+	[14149]=150, [14150]=150, [14151]=150, [14152]=150, [14153]=151, [14154]=151, [14155]=151, [14156]=151, [14157]=151, [14158]=151, [14159]=152, [14160]=152,
+	[14161]=152, [14162]=152, [14163]=152, [14164]=152, [14165]=153, [14166]=153, [14167]=153, [14168]=153, [14169]=153, [14170]=153, [14171]=154, [14172]=154,
+	[14173]=154, [14174]=154, [14175]=154, [14176]=154, [15007]=155, [15008]=155, [15009]=155, [15010]=155, [15011]=155, [15012]=155, [15013]=156, [15014]=156,
+	[15015]=156, [15016]=156, [15017]=156, [15018]=156, [15019]=157, [15020]=157, [15021]=157, [15022]=157, [15023]=157, [15024]=157, [15025]=158, [15026]=158,
+	[15027]=158, [15028]=158, [15029]=158, [15030]=158, [15031]=159, [15032]=159, [15033]=159, [15034]=159, [15035]=159, [15036]=159, [15107]=160, [15108]=160,
+	[15111]=161, [15112]=161, [15113]=162, [15114]=162, [15115]=163, [15116]=163, [15117]=164, [15118]=164, [15119]=165, [15120]=165, [15121]=166, [15122]=166,
+	[15123]=167, [15124]=167, [15125]=168, [15126]=168, [15127]=169, [15128]=169, [15129]=170, [15130]=170, [15131]=171, [15132]=171, [15133]=172, [15134]=172,
+	[15135]=173, [15136]=173, [15137]=174, [15138]=174, [15245]=175, [15246]=175, [15247]=175, [15248]=175, [15249]=175, [15250]=175, [15251]=176, [15252]=176,
+	[15253]=176, [15254]=176, [15255]=176, [15256]=176, [15257]=178, [15258]=178, [15259]=178, [15260]=178, [15261]=178, [15262]=178, [15263]=177, [15264]=177,
+	[15265]=177, [15266]=177, [15267]=177, [15268]=177, [15269]=179, [15270]=179, [15271]=179, [15272]=179, [15273]=179, [15274]=179, [15275]=180, [15276]=180,
+	[15277]=180, [15278]=180, [15279]=180, [15280]=180, [15281]=181, [15282]=181, [15283]=181, [15284]=181, [15285]=181, [15286]=181, [15287]=183, [15288]=183,
+	[15289]=183, [15290]=183, [15291]=183, [15292]=183, [15293]=182, [15294]=182, [15295]=182, [15296]=182, [15297]=182, [15298]=182, [15299]=184, [15300]=184,
+	[15301]=184, [15302]=184, [15303]=184, [15304]=184, [15305]=185, [15306]=185, [15307]=185, [15308]=185, [15309]=185, [15310]=185, [15311]=186, [15312]=186,
+	[15313]=186, [15314]=186, [15315]=186, [15316]=186, [15317]=188, [15318]=188, [15319]=188, [15320]=188, [15321]=188, [15322]=188, [15323]=187, [15324]=187,
+	[15325]=187, [15326]=187, [15327]=187, [15328]=187, [15329]=189, [15330]=189, [15331]=189, [15332]=189, [15333]=189, [15334]=189, [15335]=190, [15336]=190,
+	[15337]=190, [15338]=190, [15339]=190, [15340]=190, [15341]=191, [15342]=191, [15343]=191, [15344]=191, [15345]=191, [15346]=191, [15347]=193, [15348]=193,
+	[15349]=193, [15350]=193, [15351]=193, [15352]=193, [15353]=192, [15354]=192, [15355]=192, [15356]=192, [15357]=192, [15358]=192, [15359]=194, [15360]=194,
+	[15361]=194, [15362]=194, [15363]=194, [15364]=194, [15749]=195, [15750]=195, [15751]=196, [15752]=196, [15753]=197, [15754]=197, [15755]=198, [15756]=198,
+	[15757]=199, [15758]=199, [15759]=200, [15760]=200, [15761]=201, [15762]=201, [15763]=202, [15764]=202, [15765]=203, [15766]=203, [15767]=204, [15768]=204,
+	[15769]=205, [15770]=205, [15771]=206, [15772]=206, [15773]=207, [15774]=207, [15775]=208, [15776]=208,
+}
+WBOT_CONJ_N = {
+	[810]=1, [811]=1, [812]=1, [813]=1, [814]=1, [815]=1, [816]=2, [817]=2, [818]=2, [819]=2, [820]=2, [821]=2,
+	[822]=3, [823]=3, [824]=3, [825]=3, [826]=3, [827]=3, [828]=4, [829]=4, [830]=4, [831]=4, [832]=4, [833]=4,
+	[834]=5, [835]=5, [836]=5, [837]=5, [838]=5, [839]=5, [840]=6, [841]=6, [842]=6, [843]=6, [844]=6, [845]=6,
+	[846]=7, [847]=7, [848]=7, [849]=7, [850]=7, [851]=7, [852]=8, [853]=8, [854]=8, [855]=8, [856]=8, [857]=8,
+	[858]=9, [859]=9, [860]=9, [861]=9, [862]=9, [863]=9, [864]=10, [865]=10, [866]=10, [867]=10, [868]=10, [869]=10,
+	[870]=11, [871]=11, [872]=11, [873]=11, [874]=11, [875]=11, [876]=12, [877]=12, [878]=12, [879]=12, [880]=12, [881]=12,
+	[882]=13, [883]=13, [884]=13, [885]=13, [886]=13, [887]=13, [888]=14, [889]=14, [890]=14, [891]=14, [892]=14, [893]=14,
+	[894]=15, [895]=15, [896]=15, [897]=15, [898]=15, [899]=15, [2120]=77, [2121]=77, [2122]=77, [2123]=77, [2124]=77, [2125]=77,
+	[2126]=75, [2127]=75, [2128]=75, [2129]=75, [2130]=75, [2131]=75, [2132]=74, [2133]=74, [2134]=74, [2135]=74, [2136]=74, [2137]=74,
+	[2138]=76, [2139]=76, [2140]=76, [2141]=76, [2142]=76, [2143]=76, [2144]=73, [2145]=73, [2146]=73, [2147]=73, [2148]=73, [2149]=73,
+	[2155]=67, [2156]=67, [2157]=67, [2158]=67, [2159]=67, [2160]=67, [2161]=68, [2162]=68, [2163]=68, [2164]=68, [2165]=68, [2166]=68,
+	[2167]=69, [2168]=69, [2169]=69, [2170]=69, [2171]=69, [2172]=69, [2173]=70, [2174]=70, [2175]=70, [2176]=70, [2177]=70, [2178]=70,
+	[2179]=71, [2180]=71, [2181]=71, [2182]=71, [2183]=71, [2184]=71, [2217]=229, [2218]=229, [2219]=229, [2220]=229, [2221]=229, [2222]=229,
+	[2223]=230, [2224]=230, [2225]=230, [2226]=230, [2227]=230, [2228]=230, [2229]=231, [2230]=231, [2231]=231, [2232]=231, [2233]=231, [2234]=231,
+	[2235]=232, [2236]=232, [2237]=232, [2238]=232, [2239]=232, [2240]=232, [2241]=233, [2242]=233, [2243]=233, [2244]=233, [2245]=233, [2246]=233,
+	[2267]=234, [2268]=234, [2269]=235, [2270]=235, [2271]=236, [2272]=236, [2273]=237, [2274]=237, [2275]=238, [2276]=238, [2277]=239, [2278]=239,
+	[2279]=240, [2280]=240, [2281]=241, [2282]=241, [2283]=242, [2284]=242, [2285]=243, [2286]=243, [2287]=244, [2288]=244, [2289]=245, [2290]=245,
+	[2291]=246, [2292]=246, [2293]=247, [2294]=247, [2295]=248, [2296]=248, [2297]=249, [2298]=249, [2299]=250, [2300]=250, [2301]=251, [2302]=251,
+	[2303]=252, [2304]=252, [2305]=253, [2306]=253, [2307]=254, [2308]=254, [2309]=255, [2310]=255, [2311]=256, [2312]=256, [2313]=257, [2314]=257,
+	[2315]=258, [2316]=258, [2317]=259, [2318]=259, [2319]=260, [2320]=260, [2321]=261, [2322]=261, [2326]=262, [2327]=262, [2328]=262, [2329]=262,
+	[2330]=262, [2331]=262, [2332]=263, [2333]=263, [2334]=263, [2335]=263, [2336]=263, [2337]=263, [2338]=264, [2339]=264, [2340]=264, [2341]=264,
+	[2342]=264, [2343]=264, [2344]=265, [2345]=265, [2346]=265, [2347]=265, [2348]=265, [2349]=265, [2350]=266, [2351]=266, [2352]=266, [2353]=266,
+	[2354]=266, [2355]=266, [2359]=267, [2360]=267, [2361]=267, [2362]=267, [2363]=267, [2364]=267, [2365]=268, [2366]=268, [2367]=268, [2368]=268,
+	[2369]=268, [2370]=268, [2371]=269, [2372]=269, [2373]=269, [2374]=269, [2375]=269, [2376]=269, [2377]=270, [2378]=270, [2379]=270, [2380]=270,
+	[2381]=270, [2382]=270, [2383]=271, [2384]=271, [2385]=271, [2386]=271, [2387]=271, [2388]=271, [9517]=224, [9518]=224, [9519]=224, [9520]=224,
+	[9521]=225, [9522]=225, [9523]=225, [9524]=225, [9525]=226, [9526]=226, [9527]=226, [9528]=226, [9529]=227, [9530]=227, [9531]=227, [9532]=227,
+	[9533]=228, [9534]=228, [9535]=228, [9536]=228, [9558]=219, [9559]=219, [9560]=219, [9561]=219, [9562]=219, [9563]=219, [9564]=220, [9565]=220,
+	[9566]=220, [9567]=220, [9568]=220, [9569]=220, [9570]=221, [9571]=221, [9572]=221, [9573]=221, [9574]=221, [9575]=221, [9576]=222, [9577]=222,
+	[9578]=222, [9579]=222, [9580]=222, [9581]=222, [9582]=223, [9583]=223, [9584]=223, [9585]=223, [9586]=223, [9587]=223, [9604]=209, [9605]=209,
+	[9606]=209, [9607]=209, [9608]=210, [9609]=210, [9610]=210, [9611]=210, [9612]=211, [9613]=211, [9614]=211, [9615]=211, [9616]=212, [9617]=212,
+	[9618]=212, [9619]=212, [9620]=213, [9621]=213, [9622]=213, [9623]=213, [9624]=214, [9625]=214, [9626]=214, [9627]=214, [9628]=215, [9629]=215,
+	[9630]=215, [9631]=215, [9632]=216, [9633]=216, [9634]=216, [9635]=216, [9636]=217, [9637]=217, [9638]=217, [9639]=217, [9640]=218, [9641]=218,
+	[9642]=218, [9643]=218, [10317]=98, [10318]=98, [10319]=98, [10320]=98, [10321]=98, [10322]=98, [10323]=99, [10324]=99, [10325]=99, [10326]=99,
+	[10327]=99, [10328]=99, [10329]=100, [10330]=100, [10331]=100, [10332]=100, [10333]=100, [10334]=100, [10335]=101, [10336]=101, [10337]=101, [10338]=101,
+	[10339]=101, [10340]=101, [10341]=102, [10342]=102, [10343]=102, [10344]=102, [10345]=102, [10346]=102, [10347]=103, [10348]=103, [10349]=103, [10350]=103,
+	[10351]=103, [10352]=103, [10353]=104, [10354]=104, [10355]=104, [10356]=104, [10357]=104, [10358]=104, [10359]=105, [10360]=105, [10361]=105, [10362]=105,
+	[10363]=105, [10364]=105, [10365]=106, [10366]=106, [10367]=106, [10368]=106, [10369]=106, [10370]=106, [10371]=107, [10372]=107, [10373]=107, [10374]=107,
+	[10375]=107, [10376]=107, [10603]=72, [10604]=72, [12797]=123, [12798]=123, [12799]=123, [12800]=123, [12801]=123, [12802]=123, [12803]=124, [12804]=124,
+	[12805]=124, [12806]=124, [12807]=124, [12808]=124, [12809]=125, [12810]=125, [12811]=125, [12812]=125, [12813]=125, [12814]=125, [12815]=126, [12816]=126,
+	[12817]=126, [12818]=126, [12819]=126, [12820]=126, [12821]=127, [12822]=127, [12823]=127, [12824]=127, [12825]=127, [12826]=127, [13270]=140, [13271]=140,
+	[13272]=140, [13273]=140, [13274]=140, [13275]=140, [13276]=141, [13277]=141, [13278]=141, [13279]=141, [13280]=141, [13281]=141, [13282]=142, [13283]=142,
+	[13284]=142, [13285]=142, [13286]=142, [13287]=142, [13288]=143, [13289]=143, [13290]=143, [13291]=143, [13292]=143, [13293]=143, [13294]=144, [13295]=144,
+	[13296]=144, [13297]=144, [13298]=144, [13299]=144, [14012]=145, [14013]=145, [14014]=145, [14015]=145, [14016]=145, [14017]=145, [14018]=146, [14019]=146,
+	[14020]=146, [14021]=146, [14022]=146, [14023]=146, [14024]=147, [14025]=147, [14026]=147, [14027]=147, [14028]=147, [14029]=147, [14030]=148, [14031]=148,
+	[14032]=148, [14033]=148, [14034]=148, [14035]=148, [14036]=149, [14037]=149, [14038]=149, [14039]=149, [14040]=149, [14041]=149, [14147]=150, [14148]=150,
+	[14149]=150, [14150]=150, [14151]=150, [14152]=150, [14153]=151, [14154]=151, [14155]=151, [14156]=151, [14157]=151, [14158]=151, [14159]=152, [14160]=152,
+	[14161]=152, [14162]=152, [14163]=152, [14164]=152, [14165]=153, [14166]=153, [14167]=153, [14168]=153, [14169]=153, [14170]=153, [14171]=154, [14172]=154,
+	[14173]=154, [14174]=154, [14175]=154, [14176]=154, [15007]=155, [15008]=155, [15009]=155, [15010]=155, [15011]=155, [15012]=155, [15013]=156, [15014]=156,
+	[15015]=156, [15016]=156, [15017]=156, [15018]=156, [15019]=157, [15020]=157, [15021]=157, [15022]=157, [15023]=157, [15024]=157, [15025]=158, [15026]=158,
+	[15027]=158, [15028]=158, [15029]=158, [15030]=158, [15031]=159, [15032]=159, [15033]=159, [15034]=159, [15035]=159, [15036]=159, [15111]=161, [15112]=161,
+	[15113]=162, [15114]=162, [15115]=163, [15116]=163, [15117]=164, [15118]=164, [15119]=165, [15120]=165, [15121]=166, [15122]=166, [15123]=167, [15124]=167,
+	[15125]=168, [15126]=168, [15127]=169, [15128]=169, [15129]=170, [15130]=170, [15131]=171, [15132]=171, [15133]=172, [15134]=172, [15135]=173, [15136]=173,
+	[15137]=174, [15138]=174, [15245]=175, [15246]=175, [15247]=175, [15248]=175, [15249]=175, [15250]=175, [15251]=176, [15252]=176, [15253]=176, [15254]=176,
+	[15255]=176, [15256]=176, [15257]=178, [15258]=178, [15259]=178, [15260]=178, [15261]=178, [15262]=178, [15263]=177, [15264]=177, [15265]=177, [15266]=177,
+	[15267]=177, [15268]=177, [15269]=179, [15270]=179, [15271]=179, [15272]=179, [15273]=179, [15274]=179, [15275]=180, [15276]=180, [15277]=180, [15278]=180,
+	[15279]=180, [15280]=180, [15281]=181, [15282]=181, [15283]=181, [15284]=181, [15285]=181, [15286]=181, [15287]=183, [15288]=183, [15289]=183, [15290]=183,
+	[15291]=183, [15292]=183, [15293]=182, [15294]=182, [15295]=182, [15296]=182, [15297]=182, [15298]=182, [15299]=184, [15300]=184, [15301]=184, [15302]=184,
+	[15303]=184, [15304]=184, [15305]=185, [15306]=185, [15307]=185, [15308]=185, [15309]=185, [15310]=185, [15311]=186, [15312]=186, [15313]=186, [15314]=186,
+	[15315]=186, [15316]=186, [15317]=188, [15318]=188, [15319]=188, [15320]=188, [15321]=188, [15322]=188, [15323]=187, [15324]=187, [15325]=187, [15326]=187,
+	[15327]=187, [15328]=187, [15329]=189, [15330]=189, [15331]=189, [15332]=189, [15333]=189, [15334]=189, [15335]=190, [15336]=190, [15337]=190, [15338]=190,
+	[15339]=190, [15340]=190, [15341]=191, [15342]=191, [15343]=191, [15344]=191, [15345]=191, [15346]=191, [15347]=193, [15348]=193, [15349]=193, [15350]=193,
+	[15351]=193, [15352]=193, [15353]=192, [15354]=192, [15355]=192, [15356]=192, [15357]=192, [15358]=192, [15359]=194, [15360]=194, [15361]=194, [15362]=194,
+	[15363]=194, [15364]=194, [15749]=195, [15750]=195, [15751]=196, [15752]=196, [15753]=197, [15754]=197, [15755]=198, [15756]=198, [15757]=199, [15758]=199,
+	[15759]=200, [15760]=200, [15761]=201, [15762]=201, [15763]=202, [15764]=202, [15765]=203, [15766]=203, [15767]=204, [15768]=204, [15769]=205, [15770]=205,
+	[15771]=206, [15772]=206, [15773]=207, [15774]=207, [15775]=208, [15776]=208, [25000]=31, [25001]=31, [25002]=31, [25003]=31, [25004]=31, [25005]=31,
+	[25006]=32, [25007]=32, [25008]=32, [25009]=32, [25010]=32, [25011]=32, [25012]=33, [25013]=33, [25014]=33, [25015]=33, [25016]=33, [25017]=33,
+	[25018]=34, [25019]=34, [25020]=34, [25021]=34, [25022]=34, [25023]=34, [25024]=35, [25025]=35, [25026]=35, [25027]=35, [25028]=35, [25029]=35,
+	[25030]=36, [25031]=36, [25032]=36, [25033]=36, [25034]=36, [25035]=36, [25036]=37, [25037]=37, [25038]=37, [25039]=37, [25040]=37, [25041]=37,
+	[25042]=38, [25043]=38, [25044]=38, [25045]=38, [25046]=38, [25047]=38, [25048]=39, [25049]=39, [25050]=39, [25051]=39, [25052]=39, [25053]=39,
+	[25054]=40, [25055]=40, [25056]=40, [25057]=40, [25058]=40, [25059]=40, [25060]=41, [25061]=41, [25062]=41, [25063]=41, [25064]=41, [25065]=41,
+	[25066]=42, [25067]=42, [25068]=42, [25069]=42, [25070]=42, [25071]=42, [25072]=43, [25073]=43, [25074]=43, [25075]=43, [25076]=43, [25077]=43,
+	[25078]=44, [25079]=44, [25080]=44, [25081]=44, [25082]=44, [25083]=44, [25084]=30, [25085]=45, [25086]=45, [25087]=45, [25088]=45, [25089]=45,
+	[26000]=16, [26001]=16, [26002]=16, [26003]=16, [26004]=16, [26005]=16, [26006]=17, [26007]=17, [26008]=17, [26009]=17, [26010]=17, [26011]=17,
+	[26012]=18, [26013]=18, [26014]=18, [26015]=18, [26016]=18, [26017]=18, [26018]=19, [26019]=19, [26020]=19, [26021]=19, [26022]=19, [26023]=19,
+	[26024]=20, [26025]=20, [26026]=20, [26027]=20, [26028]=20, [26029]=20, [26030]=21, [26031]=21, [26032]=21, [26033]=21, [26034]=21, [26035]=21,
+	[26036]=22, [26037]=22, [26038]=22, [26039]=22, [26040]=22, [26041]=22, [26042]=23, [26043]=23, [26044]=23, [26045]=23, [26046]=23, [26047]=23,
+	[26048]=24, [26049]=24, [26050]=24, [26051]=24, [26052]=24, [26053]=24, [26054]=25, [26055]=25, [26056]=25, [26057]=25, [26058]=25, [26059]=25,
+	[26060]=26, [26061]=26, [26062]=26, [26063]=26, [26064]=26, [26065]=26, [26066]=27, [26067]=27, [26068]=27, [26069]=27, [26070]=27, [26071]=27,
+	[26072]=28, [26073]=28, [26074]=28, [26075]=28, [26076]=28, [26077]=28, [26078]=29, [26079]=29, [26080]=29, [26081]=29, [26082]=29, [26083]=29,
+	[26085]=30, [26086]=30, [26087]=30, [26088]=30, [26089]=30,
+}
+-- ===== fim WBOT_CONJ =====
+end -- ===== fim dados/WBOT_CONJ.lua =====
 do -- ===== modulo dados/WBOT_FOLLOW_DADOS.lua =====
 -- ===== WBOT_FOLLOW_DADOS (gerado por ferramentas/evtool/wbot_follow_dados.py; nao editar) =====
 -- WBOT_ESTACOES[id] = {cena, x, y, tipo do NPC, nome do NPC, nome da estacao}; WBOT_LINHAS = {{de, para, nivel min, nivel max, preco}}
@@ -27105,6 +34017,14 @@ WBOT_CAVE_NIVEL = {
 }
 -- ===== fim WBOT_FOLLOW_DADOS =====
 end -- ===== fim dados/WBOT_FOLLOW_DADOS.lua =====
+do -- ===== modulo dados/WBOT_HELL.lua =====
+-- ===== WBOT_HELL (ferramentas/evtool/wbot_hell_dados.py) =====
+WBOT_HELL_DADORES_O = {{4510, "Gentleman", 1, 137, 519}, {4510, "Gentleman", 1, 253, -539}, {4510, "Gentleman", 1, 88, -1614}}
+WBOT_HELL_DADORES_N = {{4510, "Gentleman", 1, 137, 519}, {4510, "Gentleman", 1, 88, -1614}, {4510, "Gentleman", 1, 253, -539}}
+WBOT_HELL_STELE_O = {4373, "Teleport Stele", 1, 401, 1096}
+WBOT_HELL_STELE_N = {4373, "Teleport Stele", 1, 401, 1096}
+-- ===== fim WBOT_HELL =====
+end -- ===== fim dados/WBOT_HELL.lua =====
 do -- ===== modulo dados/WBOT_MAPAS.lua =====
 -- ===== WBOT_MAPAS (gerado por ferramentas/evtool/wbot_mapas.py; nao editar) =====
 -- WBOT_MAPAS[cena] = {mapa, x0, y0, nbx, nby, {arquivo, bx, by, ...}} (imagens do minimapa no data.evp)
@@ -27144,6 +34064,1327 @@ WBOT_MAPAS = {
 }
 -- ===== fim WBOT_MAPAS =====
 end -- ===== fim dados/WBOT_MAPAS.lua =====
+do -- ===== modulo dados/WBOT_MONTARIAS.lua =====
+-- ===== WBOT_MONTARIAS (gerado por ferramentas/evtool/wbot_montarias.py; montarias que levam mais de 1 s) =====
+WBOT_MONTA_LENTA_O = {[1200]=5, [1201]=5, [1203]=5, [3854]=5, [3897]=5, [4772]=5, [4826]=5, [4827]=5, [5671]=5, [6005]=5, [6111]=5, [6160]=2, [6161]=2, [6162]=2, [6284]=5, [6285]=5, [6300]=5, [6301]=5, [10100]=5, [11275]=2, [15041]=2}
+WBOT_MONTA_LENTA_N = {[1200]=5, [1201]=5, [1203]=5, [3854]=5, [3897]=5, [4772]=5, [4826]=5, [4827]=5, [5671]=5, [6005]=5, [6111]=5, [6160]=2, [6161]=2, [6162]=2, [6284]=5, [6285]=5, [6300]=5, [6301]=5}
+-- ===== fim WBOT_MONTARIAS =====
+end -- ===== fim dados/WBOT_MONTARIAS.lua =====
+do -- ===== modulo dados/WBOT_PASSIVOS.lua =====
+-- ===== WBOT_PASSIVOS (gerado por ferramentas/evtool/wbot_passivos.py; so atacam se forem atacados) =====
+WBOT_PASSIVOS = {
+	["  "] = 1,
+	["   "] = 1,
+	["    "] = 1,
+	["     "] = 1,
+	["! Gem Merchant !"] = 1,
+	["! Misc Merchant !"] = 1,
+	["! Q Merchant !"] = 1,
+	["A-Tong"] = 1,
+	["Abao"] = 1,
+	["Aberrance Bamboo Snake"] = 1,
+	["Aberrance Wolfman"] = 1,
+	["Aborigine Hunter"] = 1,
+	["Adult Piggy Face Cat"] = 1,
+	["Adult Wolf"] = 1,
+	["Advanced Fairy Prentice"] = 1,
+	["Advanced Monk Prentice "] = 1,
+	["Aershan"] = 1,
+	["Allied Force"] = 1,
+	["Altar Core"] = 1,
+	["Altar Stone"] = 1,
+	["Ambilight Deer"] = 1,
+	["Anchoret"] = 1,
+	["Ancient Platform Teleporter"] = 1,
+	["Ancient Rattan"] = 1,
+	["Ancient Tree of Life"] = 1,
+	["Ancient Vessel of Nature"] = 1,
+	["Antique Dealer  Duo Ke"] = 1,
+	["Anya"] = 1,
+	["Ape"] = 1,
+	["Apothecary Lee"] = 1,
+	["Apothecary of Wuhua"] = 1,
+	["Apparition"] = 1,
+	["Apprentice of Wen Yue"] = 1,
+	["Aptida"] = 1,
+	["Arcane Warrior"] = 1,
+	["Arena Admin"] = 1,
+	["Arena Merchant"] = 1,
+	["Armored Ape"] = 1,
+	["Ascetic Fuhu"] = 1,
+	["Ascetic Master Ku"] = 1,
+	["Assassin Master Jack"] = 1,
+	["Assassin Practicer"] = 1,
+	["Assistant Apothecary"] = 1,
+	["Assistant Shopkeeper - Zou Da"] = 1,
+	["Astrologer of Wuhua"] = 1,
+	["Asura Evil Soul"] = 1,
+	["Auntie Yang (Yizhou's Wife)"] = 1,
+	["Auspicious Monster"] = 1,
+	["Avatar of Snake Demon "] = 1,
+	["Axing"] = 1,
+	["Axing (Liangfang's Son)"] = 1,
+	["Azure Dragon City Back Hall Envoy"] = 1,
+	["Azure Dragon City Crystal Tower"] = 1,
+	["Azure Dragon City Energy Tower"] = 1,
+	["Azure Dragon City Envoy"] = 1,
+	["Azure Dragon City Front Hall Envoy"] = 1,
+	["Azure Dragon City Hunting Ground Envoy"] = 1,
+	["Azure Dragon City Inner Envoy"] = 1,
+	["Azure Dragon City Outer Envoy"] = 1,
+	["Azure Dragon City Royal Envoy"] = 1,
+	["Ba Ge"] = 1,
+	["Baby Piggy Face Cat"] = 1,
+	["Bai Ling"] = 1,
+	["Bamboo Hat Tao"] = 1,
+	["Bandit"] = 1,
+	["Bandit Soldier"] = 1,
+	["Batman"] = 1,
+	["Battle Horse"] = 1,
+	["Beauty Tiger"] = 1,
+	["Bifang"] = 1,
+	["Big Blood Eidolon"] = 1,
+	["Big Mushroom"] = 1,
+	["Big Spirit"] = 1,
+	["Billboard"] = 1,
+	["Bistro"] = 1,
+	["Bitter Elf"] = 1,
+	["Bitter Soul"] = 1,
+	["Black Gate Array"] = 1,
+	["Black Ghost Guard"] = 1,
+	["Black Leopard"] = 1,
+	["Black Marketer"] = 1,
+	["Black Wind Guarder"] = 1,
+	["Blacksmith of Wuhua"] = 1,
+	["Blood Palace Herald"] = 1,
+	["Blood Stage"] = 1,
+	["Blue Fire"] = 1,
+	["Blue Floating Stone Gear"] = 1,
+	["Blue Hornbill"] = 1,
+	["Bo Lu"] = 1,
+	["Boa"] = 1,
+	["Boatman of Branch River"] = 1,
+	["Bobtail Monkey"] = 1,
+	["Bone Brazier"] = 1,
+	["Bonnie"] = 1,
+	["Boom"] = 1,
+	["Bound Gold Admin"] = 1,
+	["Brigand "] = 1,
+	["Broken Cave Mouth (Exit)"] = 1,
+	["Broken Wagon"] = 1,
+	["Buddha (Exorcism)"] = 1,
+	["Buddha (Golden Body)"] = 1,
+	["Buddha (Punishment)"] = 1,
+	["Buddha (Recovery)"] = 1,
+	["Buddha Slave (right-click me)"] = 1,
+	["Buddhist Novice Ming"] = 1,
+	["Buddhist Novice Qing"] = 1,
+	["Buddhist Novice Shan"] = 1,
+	["Bulletin"] = 1,
+	["Bulletin Board"] = 1,
+	["Bulletin Board of Guild War"] = 1,
+	["Burning Flame"] = 1,
+	["Cacodaemon"] = 1,
+	["Cactus"] = 1,
+	["Callet"] = 1,
+	["Captive Elephant"] = 1,
+	["Captured Child"] = 1,
+	["Caravan Captain"] = 1,
+	["Caravan Survivor"] = 1,
+	["Carriage for transporting supplies"] = 1,
+	["Cassia Thief"] = 1,
+	["Caught Kid"] = 1,
+	["Celestial Tao"] = 1,
+	["Centipede Guard"] = 1,
+	["Chamber Gate"] = 1,
+	["Chamber of Commerce Boss"] = 1,
+	["Charm Shop"] = 1,
+	["Charm Tiger"] = 1,
+	["Chartered Merchant"] = 1,
+	["Check Point"] = 1,
+	["Chen Ling (Leader)"] = 1,
+	["Cheng Fen"] = 1,
+	["Chentaizhen"] = 1,
+	["Chief Wizard Lu Ji"] = 1,
+	["Chief's Guard"] = 1,
+	["Chief's Patrol Guard"] = 1,
+	["Childe Baiqi"] = 1,
+	["Christmas Tree"] = 1,
+	["Cinbo"] = 1,
+	["Clan Captive"] = 1,
+	["Cloud Island Blacksmith"] = 1,
+	["Cloud Island Post Officer"] = 1,
+	["Cloud Island Warehouse Man"] = 1,
+	["Cloud Mansion Teleporter"] = 1,
+	["Cloud Palace Fairy - Chu Feng"] = 1,
+	["Cloud Palace Fairy - Er Feng"] = 1,
+	["Cloud Palace Waitress"] = 1,
+	["Cloudland Pavilion"] = 1,
+	["Coast Caravan Header"] = 1,
+	["Cockroach"] = 1,
+	["Cockroach Head"] = 1,
+	["Coconut Island Apprentice LuQing"] = 1,
+	["Coffin"] = 1,
+	["Competition Merchant"] = 1,
+	["Convoy Guard"] = 1,
+	["Convoy Quest Sample"] = 1,
+	["Coral Goblin"] = 1,
+	["Corpse of Asura Servant"] = 1,
+	["Courage Herald"] = 1,
+	["Courage Merchant"] = 1,
+	["Crab"] = 1,
+	["Crack Guard"] = 1,
+	["Craven Villager"] = 1,
+	["Crystal Tower"] = 1,
+	["Cute Boy Mouse"] = 1,
+	["Cute Girl Mouse"] = 1,
+	["Daning Girl"] = 1,
+	["Dark Griffin"] = 1,
+	["Darkness Duke - Hou Jintao"] = 1,
+	["Decepticon (Pet)"] = 1,
+	["Defense Tower"] = 1,
+	["Demonized Corpse"] = 1,
+	["Demonized Fury Beast"] = 1,
+	["Desert Lizard"] = 1,
+	["Desert Lizard King"] = 1,
+	["Desert Roarer - Zhao Zhang"] = 1,
+	["Detective Gan Ye"] = 1,
+	["Dew Beast"] = 1,
+	["Discarded Account Book"] = 1,
+	["Docile Tortoise Teleporter"] = 1,
+	["Doctor"] = 1,
+	["Doctor of Torn Land"] = 1,
+	["Dolphin"] = 1,
+	["Dolphin Administrator"] = 1,
+	["Dongxiu"] = 1,
+	["Doo Dragon"] = 1,
+	["Dragon Boat"] = 1,
+	["Dragon Boat Envoy"] = 1,
+	["Dragon Column"] = 1,
+	["Drug Stove"] = 1,
+	["Dry Woods"] = 1,
+	["Dynasty Vessel"] = 1,
+	["Earth Fire Sprite"] = 1,
+	["Earth Goblin"] = 1,
+	["East and West of Simen Mountain"] = 1,
+	["Egg of Spear Tongue Merino"] = 1,
+	["Elder Dong"] = 1,
+	["Elder Qiu"] = 1,
+	["Elder of Moon"] = 1,
+	["Elder of Sun"] = 1,
+	["Elder of Wind"] = 1,
+	["Eldest Brother - Machine Man"] = 1,
+	["Elephant Archer Commander - Ge Song"] = 1,
+	["Elephant Gate"] = 1,
+	["Elephant King - Lun Wa"] = 1,
+	["Elephant Rider Leader - Wuca"] = 1,
+	["Elephant Team Manager - San Luo"] = 1,
+	["Elite Mounted Brigand"] = 1,
+	["Elite Roving Bandit"] = 1,
+	["End Point"] = 1,
+	["Energy Crystal"] = 1,
+	["Entrance Trap"] = 1,
+	["Entrance of 2F of Star Tower"] = 1,
+	["Entrance of 3F of Star Tower"] = 1,
+	["Entrance of 4F of Star Tower"] = 1,
+	["Entrance of Flying Turtleback"] = 1,
+	["Entrance of Gu Huang Forbidden Area"] = 1,
+	["Entrance of Sand Hollow"] = 1,
+	["Entrance of Space Hole"] = 1,
+	["Entrance of Star Tower"] = 1,
+	["Er Lu's Guard"] = 1,
+	["ErFeng"] = 1,
+	["Evil Bone Dragon"] = 1,
+	["Evil Clan Minion"] = 1,
+	["Evil Formation Left Eye"] = 1,
+	["Evil Formation Right Eye"] = 1,
+	["Evil Light Ball"] = 1,
+	["Exit Trap"] = 1,
+	["Exit of 2F of Star Tower"] = 1,
+	["Exit of 3F of Star Tower"] = 1,
+	["Exit of 4F of Star Tower"] = 1,
+	["Exit of Flying Turtleback"] = 1,
+	["Exit of Gu Huang Forbidden Area"] = 1,
+	["Exit of Li Tribe"] = 1,
+	["Exit of Princess Dreamland"] = 1,
+	["Exit of Scenario"] = 1,
+	["Exit of Star Tower"] = 1,
+	["Exit of Village"] = 1,
+	["Expert PK Arena"] = 1,
+	["Exquisite Master - Chu Ganqao"] = 1,
+	["Fa Zheng"] = 1,
+	["Fair Prentice"] = 1,
+	["Fairy Practicer"] = 1,
+	["Family Ma's Servant"] = 1,
+	["Fangchen"] = 1,
+	["Fantastic Stone"] = 1,
+	["Farmer"] = 1,
+	["Fat Cat"] = 1,
+	["Female Aborigine"] = 1,
+	["Female Cockroach"] = 1,
+	["Female Fairy Prentice"] = 1,
+	["Female Mermaid"] = 1,
+	["Female Wizard prentice"] = 1,
+	["Feng Ming"] = 1,
+	["Feral Ghost"] = 1,
+	["Festival Messenger"] = 1,
+	["Figure of Buddha (Exorcism)"] = 1,
+	["Figure of Buddha (Jade)"] = 1,
+	["Figure of Buddha (Punishment)"] = 1,
+	["Figure of Buddha (Recovery)"] = 1,
+	["Finance Supervisor Young"] = 1,
+	["Fire Master"] = 1,
+	["Fire Phoenix (Pet)"] = 1,
+	["Fire Trap"] = 1,
+	["Fireball"] = 1,
+	["Firebolt Wei-Chiyuan"] = 1,
+	["Firefly Cavy"] = 1,
+	["Five Poison Sword"] = 1,
+	["Flame Gear Man"] = 1,
+	["Flame Phoenix Teleporter"] = 1,
+	["Floating Ghost"] = 1,
+	["Floating Soul"] = 1,
+	["Flood Dragon"] = 1,
+	["Flower Faerie"] = 1,
+	["Flower Sprite"] = 1,
+	["Fly Dragon Egg"] = 1,
+	["Flying Administrator (Birdie Island)"] = 1,
+	["Flying Administrator (Bull Island)"] = 1,
+	["Flying Administrator (Cloud Island)"] = 1,
+	["Flying Administrator (Coconut Island)"] = 1,
+	["Flying Administrator (Peace Island)"] = 1,
+	["Flying Administrator (South Rock)"] = 1,
+	["Flying Palm Leaf"] = 1,
+	["Flying Snake"] = 1,
+	["Flying Sword"] = 1,
+	["Fooson"] = 1,
+	["Forest Hunter"] = 1,
+	["Forest Tree Man"] = 1,
+	["Forge"] = 1,
+	["Forward Ears and Eyes - Jan Bato"] = 1,
+	["Freezing Trap"] = 1,
+	["Friar's Lantern"] = 1,
+	["Fur Chapman"] = 1,
+	["Furious Crystal Rock Puppet"] = 1,
+	["Furnace"] = 1,
+	["Fusing Sand Giant"] = 1,
+	["GM - Merchant"] = 1,
+	["Gate of Sorcerer's Grave"] = 1,
+	["Gate of Sorcerer's Grave (Exit)"] = 1,
+	["Ge Song's Trusted Follower"] = 1,
+	["Geezer Cang"] = 1,
+	["Gem Dealer"] = 1,
+	["Gem Inlay Admin"] = 1,
+	["Gem Merchant"] = 1,
+	["Gem Trader"] = 1,
+	["Gem Tycoon"] = 1,
+	["Gemination Snake"] = 1,
+	["Gentleman"] = 1,
+	["Gentleman - Lao Wu"] = 1,
+	["Ghost Flame"] = 1,
+	["Ghost Fox"] = 1,
+	["Ghost Tao Guard"] = 1,
+	["Ghost Wind Tao"] = 1,
+	["Ghost of Servant"] = 1,
+	["Giant Wild Ape"] = 1,
+	["Gold Beard Slave"] = 1,
+	["Gold Eagle Ray (Pet)"] = 1,
+	["Golden Husky"] = 1,
+	["Golden Leopard"] = 1,
+	["Golden Macaque"] = 1,
+	["Golden Monkey"] = 1,
+	["Golden Pig"] = 1,
+	["Golden Wing Roc"] = 1,
+	["Gong Zi"] = 1,
+	["Grandaunt Lei"] = 1,
+	["Green Bamboo Snake"] = 1,
+	["Green Floating Stone Gear"] = 1,
+	["Green Glow Fairy"] = 1,
+	["Greenwave Floater"] = 1,
+	["Grey Dragon Platform"] = 1,
+	["Grey Dragon Teleporter"] = 1,
+	["Griffin"] = 1,
+	["Grumbling Soul of Lu Dan"] = 1,
+	["Gu Dengbao"] = 1,
+	["Gu Huang Guardsman"] = 1,
+	["Gu Huang Member"] = 1,
+	["Gu Huang Patrol Elder"] = 1,
+	["Gu Huang Witched Waiter"] = 1,
+	["Gu Wanli"] = 1,
+	["Gu Zhen"] = 1,
+	["Guard of Secret Cave"] = 1,
+	["Guard of Wolf King"] = 1,
+	["Guardian General"] = 1,
+	["Guiding Shark"] = 1,
+	["Guild Admin"] = 1,
+	["Guild Honor Ambassador"] = 1,
+	["Guild Registration Card"] = 1,
+	["Hammer General - Pi Yeza"] = 1,
+	["HanJing's Chest"] = 1,
+	["Hanjing"] = 1,
+	["Happy Smithing Elder"] = 1,
+	["Hard Monk"] = 1,
+	["He Shenyu"] = 1,
+	["HeYongLiang"] = 1,
+	["Heart Lotus"] = 1,
+	["Hell Flame Demon"] = 1,
+	["Hellfire Vessel"] = 1,
+	["Herald without Eyebrow"] = 1,
+	["Herborizing Apothecary"] = 1,
+	["Heresy Box"] = 1,
+	["Hole of the Storm"] = 1,
+	["Holy Spirit Temple Trap"] = 1,
+	["Holy Spirit Temple Window"] = 1,
+	["Honor Beast lvl 1"] = 1,
+	["Honor Beast lvl 2"] = 1,
+	["Honor Beast lvl 3"] = 1,
+	["Honor Beast lvl 4"] = 1,
+	["Honor Beast lvl 5"] = 1,
+	["Howling Beast"] = 1,
+	["HuaShan Apprentice Jay"] = 1,
+	["HuaShan Apprentice Yee"] = 1,
+	["Huai-fang"] = 1,
+	["Huang Renlong's Soul"] = 1,
+	["Huge Peach"] = 1,
+	["HuiZhu"] = 1,
+	["Hunter"] = 1,
+	["Hunter Hun"] = 1,
+	["Hunter Qiu"] = 1,
+	["Hunter Zhang"] = 1,
+	["Hunter's Wife"] = 1,
+	["Ice Block"] = 1,
+	["Ice Crystal"] = 1,
+	["Ice Lion"] = 1,
+	["Ice Scorpicore"] = 1,
+	["Ice fox"] = 1,
+	["Immortal Lee"] = 1,
+	["Immortal Meteor"] = 1,
+	["Immortal Prentice"] = 1,
+	["Immortal Purple Cloud"] = 1,
+	["Immortal Tamer"] = 1,
+	["Immortal Yellow Dragon"] = 1,
+	["Inferior Soldier   Du Ge"] = 1,
+	["Injured Li Tribe Refugee"] = 1,
+	["Injured Miner"] = 1,
+	["Intelligential Beast Egg"] = 1,
+	["Internal Guarder"] = 1,
+	["Investigate The Second Prince's whereabouts"] = 1,
+	["Iron Brolly Leader"] = 1,
+	["Iron Goatee Tao"] = 1,
+	["Ivy"] = 1,
+	["Jack-O'-Lantern (Pet)"] = 1,
+	["Jackal wolf"] = 1,
+	["Jackstraw"] = 1,
+	["Jade City Child"] = 1,
+	["Jade City Elder"] = 1,
+	["Jade City Guard"] = 1,
+	["Jade City Patrol Guard"] = 1,
+	["Jade City People"] = 1,
+	["Jade City Picked Guard"] = 1,
+	["Jade City Safeguard"] = 1,
+	["Jade City Sentry Guard"] = 1,
+	["Janitor of Guild Demesne"] = 1,
+	["JiDeng"] = 1,
+	["Jia Bo"] = 1,
+	["Jia Tribe Instructor"] = 1,
+	["Jia Tribe Leader"] = 1,
+	["Jia Tribe Leader Follower"] = 1,
+	["Jia Tribe Merchant  Wu Gan"] = 1,
+	["Jia Tribe New Recruitment"] = 1,
+	["Jia Tribe Patrol Guard"] = 1,
+	["Jia Tu's Guard"] = 1,
+	["Jia Zhu's Son Jia Tu"] = 1,
+	["Jiang Hai"] = 1,
+	["Jiang Ji"] = 1,
+	["JinPing"] = 1,
+	["Joanne"] = 1,
+	["Jokul Hunter"] = 1,
+	["Jolly Aura"] = 1,
+	["Jungle Crocodile"] = 1,
+	["Jungle Female Elephant"] = 1,
+	["Jungle Guard"] = 1,
+	["Junior PK Arena"] = 1,
+	["Junior Racing Admin"] = 1,
+	["Justicial Apprentice"] = 1,
+	["KanLi Swords"] = 1,
+	["Killer"] = 1,
+	["Kitchener"] = 1,
+	["Kylin City Back Hall Envoy"] = 1,
+	["Kylin City Crystal Tower"] = 1,
+	["Kylin City Energy Tower"] = 1,
+	["Kylin City Envoy"] = 1,
+	["Kylin City Front Hall Envoy"] = 1,
+	["Kylin City Hunting Ground Envoy"] = 1,
+	["Kylin City Inner Envoy"] = 1,
+	["Kylin City Outer Envoy"] = 1,
+	["Kylin City Royal Envoy"] = 1,
+	["Kylin Herald"] = 1,
+	["Lady Cristina"] = 1,
+	["Lady Fei"] = 1,
+	["Lady Jing"] = 1,
+	["Lady Lily"] = 1,
+	["Lady Zexan"] = 1,
+	["Lair Small Spider"] = 1,
+	["Lake Girl"] = 1,
+	["Lamp Tao"] = 1,
+	["Lan Jia"] = 1,
+	["Lan Shuhen"] = 1,
+	["Lan Zo"] = 1,
+	["LangSheng"] = 1,
+	["LaoLi"] = 1,
+	["LaoZheng"] = 1,
+	["Lava Floater"] = 1,
+	["Lazy Gu Huang Member"] = 1,
+	["Lee Hong"] = 1,
+	["Lee Nan Cheng"] = 1,
+	["Lee Nan Cun"] = 1,
+	["LeiQuE"] = 1,
+	["Level 6 Gem Best"] = 1,
+	["Level 7 Gem Best"] = 1,
+	["Li Tribe Gem Merchant"] = 1,
+	["Li Tribe Miner"] = 1,
+	["Li Tribe Teleporter"] = 1,
+	["LianHongYao"] = 1,
+	["LiangFang (Village Head)"] = 1,
+	["LiangWen"] = 1,
+	["Lianglaosi"] = 1,
+	["Liberated Soul"] = 1,
+	["Lickerish Soul"] = 1,
+	["LinChun"] = 1,
+	["LinHan"] = 1,
+	["LinMingShu"] = 1,
+	["Linzo"] = 1,
+	["Little Aberrance Dog"] = 1,
+	["Little Ape"] = 1,
+	["Little Assassin"] = 1,
+	["Little Black Leopard"] = 1,
+	["Little Cockroach"] = 1,
+	["Little Cute Phoenix (Pet)"] = 1,
+	["Little Daimon"] = 1,
+	["Little Dicephalous Snake"] = 1,
+	["Little Dinosaur"] = 1,
+	["Little Fairy"] = 1,
+	["Little Female"] = 1,
+	["Little Flying Sprite"] = 1,
+	["Little Fox"] = 1,
+	["Little Golden Macaque"] = 1,
+	["Little Green Snake"] = 1,
+	["Little Grey Rabbit"] = 1,
+	["Little Leopard"] = 1,
+	["Little Male"] = 1,
+	["Little Monk"] = 1,
+	["Little Onion"] = 1,
+	["Little Panda"] = 1,
+	["Little Pangolin"] = 1,
+	["Little Rabbit"] = 1,
+	["Little Snow Fox"] = 1,
+	["Little Tamer"] = 1,
+	["Little Tao Zhang"] = 1,
+	["Little Tiger"] = 1,
+	["Little Tree Spirit"] = 1,
+	["Little Turkey"] = 1,
+	["Little Turtle"] = 1,
+	["Little Wild Mule"] = 1,
+	["Little Wild Wolf"] = 1,
+	["Little Wood Man"] = 1,
+	["Liuyang"] = 1,
+	["Loo's Graves Keeper"] = 1,
+	["Loong Li"] = 1,
+	["Loose Rock"] = 1,
+	["Lost Clansman"] = 1,
+	["Lotus Treasure Light"] = 1,
+	["Love Messenger"] = 1,
+	["Lu Ge"] = 1,
+	["Lu Jin"] = 1,
+	["Lu Tribe Guard"] = 1,
+	["Lu Tribe Merchant Lu Ge"] = 1,
+	["Lu Tribe Patrol Guard"] = 1,
+	["Lu Wuer"] = 1,
+	["Lu Xiao"] = 1,
+	["Lu Zu's Granddaughter Lu Yuan"] = 1,
+	["LuCai"] = 1,
+	["Lucky Man"] = 1,
+	["Lucky Turkey (Pet)"] = 1,
+	["Lunar Cave"] = 1,
+	["Lunar Fairy"] = 1,
+	["Lunar Stone"] = 1,
+	["Lv Xun"] = 1,
+	["M-Flag"] = 1,
+	["Ma Lo's Guardsman"] = 1,
+	["Madam Golden Whisk"] = 1,
+	["Madam Miao Yi"] = 1,
+	["Mage's Guard"] = 1,
+	["Mage's Soldier"] = 1,
+	["Magic Mechanism"] = 1,
+	["Magic Video Recorder"] = 1,
+	["Magical Crystal"] = 1,
+	["Magical Lamp (Pet)"] = 1,
+	["Male Aborigine"] = 1,
+	["Male Fairy Prentice"] = 1,
+	["Male Mermaid"] = 1,
+	["Male Wizard Prentice"] = 1,
+	["Mammon"] = 1,
+	["Manager - Ren Congcan"] = 1,
+	["Mando Faerie"] = 1,
+	["Mao Ku"] = 1,
+	["Mao Tan"] = 1,
+	["Mao Wu"] = 1,
+	["Master CanXia"] = 1,
+	["Master Huang"] = 1,
+	["Master Qingxuzi"] = 1,
+	["Master Wooyin"] = 1,
+	["Master Yanju"] = 1,
+	["Master Young"] = 1,
+	["Master with White Eyebrow"] = 1,
+	["Maya"] = 1,
+	["Maya's Mother"] = 1,
+	["Meat Ganoderma"] = 1,
+	["Merchant's Follower"] = 1,
+	["Merino Deserter Leader"] = 1,
+	["Mermaid Guard"] = 1,
+	["Mermaid Idler"] = 1,
+	["Mermaid Warrior PengDong"] = 1,
+	["Mermaid bludger"] = 1,
+	["Messenger of Demon Hunting"] = 1,
+	["Meteor Child"] = 1,
+	["Meteor Watcher"] = 1,
+	["Millenary Meat Ganoderma"] = 1,
+	["Millenary Nanmu Guard"] = 1,
+	["Millenary Snake Demon"] = 1,
+	["Mine BOSS Li Chun"] = 1,
+	["Mine Pickax"] = 1,
+	["Mini Mech Monster"] = 1,
+	["Minister Ma Lo"] = 1,
+	["Miserable Captain"] = 1,
+	["Mo Kejian"] = 1,
+	["Mo Leikuo"] = 1,
+	["Mo Shiye"] = 1,
+	["Mo Tate"] = 1,
+	["Mo Xie"] = 1,
+	["Mo Yonghui"] = 1,
+	["Mo Yongjia"] = 1,
+	["Mo Yongjian"] = 1,
+	["Mo Yongyi"] = 1,
+	["Mo Yutian"] = 1,
+	["Mo Zhaoyun"] = 1,
+	["Mo Zishan"] = 1,
+	["Mobster"] = 1,
+	["Monk Huian"] = 1,
+	["Monk Practicer"] = 1,
+	["Monk Xuan"] = 1,
+	["Monster Enthusiast"] = 1,
+	["Moon Dragon Fighter"] = 1,
+	["Moon Dragon Guard"] = 1,
+	["Moon Dragon Harbor Guard"] = 1,
+	["Moon Dragon Harbour Herald"] = 1,
+	["Moon Dragon Ninja"] = 1,
+	["Moon Dragon Strong Man"] = 1,
+	["Moon Dragon Village Herald"] = 1,
+	["Moon Dragon Warlock"] = 1,
+	["Moon Rabbit"] = 1,
+	["Moonlight Cavy"] = 1,
+	["Mount Admin"] = 1,
+	["Mountain Spirit"] = 1,
+	["Mounted Brigand"] = 1,
+	["Mu Jin"] = 1,
+	["Mushroom "] = 1,
+	["Mutual Quest Woman"] = 1,
+	["Mysterious Chest"] = 1,
+	["Mystery Man"] = 1,
+	["Mystic Believer"] = 1,
+	["Myth Stele (Teleport to Exit)"] = 1,
+	["Nameless Walking Dead"] = 1,
+	["Nameless Warrior"] = 1,
+	["Nanmu Herald"] = 1,
+	["Neuter Piggy Face Cat"] = 1,
+	["Nine Tails Fox"] = 1,
+	["Niu Er"] = 1,
+	["Niulang"] = 1,
+	["North Winter Master"] = 1,
+	["Nun Ding Hui"] = 1,
+	["Nun Ding Xian"] = 1,
+	["Nun Ding Xu"] = 1,
+	["Nun Moon"] = 1,
+	["Nun Su Yin"] = 1,
+	["Nun Wind"] = 1,
+	["Odd Fragment"] = 1,
+	["Odd-eyed Cat"] = 1,
+	["Old Attendant"] = 1,
+	["Old Cockroach"] = 1,
+	["Old Nanmu"] = 1,
+	["Old Servant"] = 1,
+	["Old Site of Village and South of Simen Mountain"] = 1,
+	["Optimus Prime (Pet)"] = 1,
+	["Orange Cat"] = 1,
+	["Origin Stone"] = 1,
+	["Origin Stone of Earth"] = 1,
+	["Origin Stone of Fire"] = 1,
+	["Origin Stone of Water"] = 1,
+	["Origin Stone of Wind"] = 1,
+	["Outgoing Apothecary"] = 1,
+	["Pack Elephant"] = 1,
+	["Pack Train Master"] = 1,
+	["Panda from Moon Dragon Village"] = 1,
+	["Parrot"] = 1,
+	["Patrolling Apprentice"] = 1,
+	["Peace Island Blacksmith"] = 1,
+	["Peace Island Post Officer"] = 1,
+	["Peace Island Warehouse Man"] = 1,
+	["Peach Headstream Village officer"] = 1,
+	["Peach Headstream Villager"] = 1,
+	["Pearl Merchant"] = 1,
+	["Penguins"] = 1,
+	["Pet Machine Monster"] = 1,
+	["Pet Merchant"] = 1,
+	["Phantom Electric Ray (Pet)"] = 1,
+	["Pharmacist  Lu Zu"] = 1,
+	["Pharmacopolist"] = 1,
+	["Phoenix City Back Hall Envoy"] = 1,
+	["Phoenix City Crystal Tower"] = 1,
+	["Phoenix City Energy Tower"] = 1,
+	["Phoenix City Envoy"] = 1,
+	["Phoenix City Front Hall Envoy"] = 1,
+	["Phoenix City Hunting Ground Envoy"] = 1,
+	["Phoenix City Inner Envoy"] = 1,
+	["Phoenix City Outer Envoy"] = 1,
+	["Phoenix City Royal Envoy"] = 1,
+	["Phoenix Effect"] = 1,
+	["Pigeon"] = 1,
+	["Planted Agent for Mounted Brigand"] = 1,
+	["Pneuma Bolus Man"] = 1,
+	["Poison Dragon Vitals"] = 1,
+	["Poison Fly"] = 1,
+	["Polluted Mushroom"] = 1,
+	["Polluted Poison Mushroom"] = 1,
+	["Porter of Branch River"] = 1,
+	["Posseman"] = 1,
+	["Practicer Tuming"] = 1,
+	["Present Man"] = 1,
+	["Prince"] = 1,
+	["Prisoned Gu Huang Member"] = 1,
+	["Pumpkin Lantern (Pet)"] = 1,
+	["Purple Flame Plate"] = 1,
+	["Purple Flying Sword"] = 1,
+	["Purple Glow Fairy"] = 1,
+	["Qi Xia-er"] = 1,
+	["Qian Duohuan"] = 1,
+	["Qian Sancang"] = 1,
+	["Qiao's Big Chief  Chang Mu"] = 1,
+	["Qiao's Elder"] = 1,
+	["Qiao's Woman Elder"] = 1,
+	["QinYueXuan"] = 1,
+	["Qiyi Guard"] = 1,
+	["Quack Wu Lun"] = 1,
+	["Quarry Villager"] = 1,
+	["Quest Commission Administrator"] = 1,
+	["Quest Commitment Man"] = 1,
+	["Quiac"] = 1,
+	["Rabbit Peddler"] = 1,
+	["Recruitment Officer Niu Men"] = 1,
+	["Red Floating Stone Gear"] = 1,
+	["Red Flower Grandma Split Body"] = 1,
+	["Red Flower Guarder"] = 1,
+	["Red Hornbill"] = 1,
+	["Red Spider Lily"] = 1,
+	["Red Spider Spawn"] = 1,
+	["Red Spirit"] = 1,
+	["Red-crowned Crane"] = 1,
+	["Redcloud"] = 1,
+	["Rice Dumpling"] = 1,
+	["Rich Elder"] = 1,
+	["Rich Man - Meng Le"] = 1,
+	["Ring Master"] = 1,
+	["River Tamer - Ling Yun"] = 1,
+	["Robust Wuha Soldier"] = 1,
+	["Rock Valley Pioneer"] = 1,
+	["Roving Bandit"] = 1,
+	["RuanSanYuan"] = 1,
+	["Rube Rich Man"] = 1,
+	["Ruo Lan"] = 1,
+	["Sa Ha"] = 1,
+	["Sa Mu"] = 1,
+	["Sacrificial Mermaid"] = 1,
+	["Sad Mermaid Lady"] = 1,
+	["Sand Drum Stone"] = 1,
+	["Sand Village Head"] = 1,
+	["Sanfeng"] = 1,
+	["Santa Claus"] = 1,
+	["Santa Mushroom"] = 1,
+	["Scaled Fist"] = 1,
+	["Scholar Yu"] = 1,
+	["Scorpicore"] = 1,
+	["Scout of Bamboo Grove"] = 1,
+	["Scout of Cloud Mountain"] = 1,
+	["Second Elder Brother - Magic Mecha"] = 1,
+	["Senior PK Arena"] = 1,
+	["Senior Racing Admin"] = 1,
+	["Servant Child"] = 1,
+	["Servant Girl"] = 1,
+	["Servant of Snake Head"] = 1,
+	["Seven Stars Stage_Guard"] = 1,
+	["Shabby Magic Kite"] = 1,
+	["Shang Fengzi"] = 1,
+	["Sharp Wood"] = 1,
+	["ShenTuHong"] = 1,
+	["ShiSheng"] = 1,
+	["Shiqi"] = 1,
+	["Shopman"] = 1,
+	["Shuzhan"] = 1,
+	["Si Yun"] = 1,
+	["Siberian Husky"] = 1,
+	["Silver Bearded Slaver"] = 1,
+	["Silver Fox"] = 1,
+	["Silver Guild Reputation Merchant"] = 1,
+	["Sir Adam"] = 1,
+	["Sir Black Dragon"] = 1,
+	["Sir Disaster"] = 1,
+	["Sir Ling"] = 1,
+	["Sir Lu"] = 1,
+	["Sir Shoyo"] = 1,
+	["Six-ear Monkey"] = 1,
+	["Skeleton of Blended Soul Master"] = 1,
+	["Slate Book"] = 1,
+	["Small Mushroom"] = 1,
+	["Small Wolf"] = 1,
+	["Smart Apprentice"] = 1,
+	["Smile Monk"] = 1,
+	["Snake Captor"] = 1,
+	["Snake Head Witch"] = 1,
+	["Snake King Guard"] = 1,
+	["Snakeman Guard"] = 1,
+	["Snow"] = 1,
+	["Snowman"] = 1,
+	["Soc"] = 1,
+	["Sophie"] = 1,
+	["Sorcerer Ancestor Attendant"] = 1,
+	["Sorcerer Ancestor Statue"] = 1,
+	["Sorcerer's Grave Spear Mechanism A"] = 1,
+	["Sorcerer's Grave Spear Mechanism B"] = 1,
+	["Sorcerer's Mask"] = 1,
+	["Soul Manager"] = 1,
+	["Soul Messenger"] = 1,
+	["Soul Power Manager"] = 1,
+	["Soul Power Quest Administrator"] = 1,
+	["Soul Power Quest Man"] = 1,
+	["Soul in Chains"] = 1,
+	["Soul in Durance"] = 1,
+	["Soul of Buddhist Monk Purple Moon"] = 1,
+	["Soul of Chase Geezer"] = 1,
+	["Soul of Earth Guardian"] = 1,
+	["Soul of Eighth Auntie"] = 1,
+	["Soul of Fire Boar"] = 1,
+	["Soul of Fire Guardian"] = 1,
+	["Soul of Hell Fiend"] = 1,
+	["Soul of Ice Mirror Faerie"] = 1,
+	["Soul of Iron Arms Lee"] = 1,
+	["Soul of King's"] = 1,
+	["Soul of Lu Dan"] = 1,
+	["Soul of Master CanXia"] = 1,
+	["Soul of Metal Guardian"] = 1,
+	["Soul of South Border Warrior"] = 1,
+	["Soul of Tamer Tao Huang"] = 1,
+	["Soul of Water Guardian"] = 1,
+	["Soul of White Cloud Master"] = 1,
+	["Soul of Wood Guardian"] = 1,
+	["Soul of Xuanzhen"] = 1,
+	["Spirit Beast Egg"] = 1,
+	["Spy in Loo's Village"] = 1,
+	["Stalagmite Giant"] = 1,
+	["Steely Rock Puppet"] = 1,
+	["Steely Rock Puppet Guard"] = 1,
+	["Stele"] = 1,
+	["Steward of Branch South - Du Wequ"] = 1,
+	["Stiff Corpse"] = 1,
+	["Stone Gate Mechanism"] = 1,
+	["Stone Man"] = 1,
+	["Stone Master"] = 1,
+	["Stone Minion"] = 1,
+	["Stone Smith Zhen"] = 1,
+	["Stone of Life"] = 1,
+	["Stone of Sword"] = 1,
+	["Stonemason Duan"] = 1,
+	["Strange Hollow"] = 1,
+	["Strange Machine Man"] = 1,
+	["Strange Mummy "] = 1,
+	["Struggling Icy Elf"] = 1,
+	["Suburb Monster"] = 1,
+	["Superman"] = 1,
+	["Supreme Wizard"] = 1,
+	["Sweet"] = 1,
+	["Swelling Cave"] = 1,
+	["Swelling Ridge"] = 1,
+	["Sword Master Linglingzi"] = 1,
+	["Syren Without Eyebrow"] = 1,
+	["TO Herald"] = 1,
+	["Talisman Fairy (right-click me)"] = 1,
+	["Tamer Practicer"] = 1,
+	["Tanci"] = 1,
+	["Tao Novice Song"] = 1,
+	["Tao Novice Yun"] = 1,
+	["Taoist Flying Rainbow"] = 1,
+	["Tavern Boss"] = 1,
+	["Teleport Pillar"] = 1,
+	["Teleport Priest"] = 1,
+	["Teleport Rock"] = 1,
+	["Teleport Stele"] = 1,
+	["Teleport to South Border Land"] = 1,
+	["Teleport to West Land"] = 1,
+	["Teleporter"] = 1,
+	["Tempted Man"] = 1,
+	["Ten-Year Anniversary Herald"] = 1,
+	["Testing Panda"] = 1,
+	["Thanksgiving Chef"] = 1,
+	["The Origin Source"] = 1,
+	["The Statue of Sword"] = 1,
+	["Theurgy Lady"] = 1,
+	["Third Elder Brother - Steely Rock Puppet"] = 1,
+	["Third Elder Brother - Steely Rock Puppet's Replicated Body"] = 1,
+	["Tie Dan"] = 1,
+	["Tie Yan"] = 1,
+	["Tiger Head Man"] = 1,
+	["Timber Wild Wolf"] = 1,
+	["Tong Huale"] = 1,
+	["Tong Jiabei"] = 1,
+	["Tong Jianan"] = 1,
+	["Tong Jiawei"] = 1,
+	["Tong Xieyu"] = 1,
+	["Tong Yuyue"] = 1,
+	["Tourist Guide of Moon Dragon Village"] = 1,
+	["Towering Rock"] = 1,
+	["Transport Guard"] = 1,
+	["Transport Tower"] = 1,
+	["Transporter"] = 1,
+	["Transporter Guard - Zi Duoja"] = 1,
+	["Transporter of Violent Wind Valley"] = 1,
+	["Transporter of Xuanyuan Village"] = 1,
+	["Transporting Robot"] = 1,
+	["Triple Lights Mirror"] = 1,
+	["Turtle"] = 1,
+	["Turtle Shell-Crystal"] = 1,
+	["Turtle Shell-Tree"] = 1,
+	["Undeserved Ghost"] = 1,
+	["Unload Area Manager - Luo Qun"] = 1,
+	["Unruly Dog"] = 1,
+	["Variant Bug"] = 1,
+	["Veteran Soldier Ge Luo"] = 1,
+	["Vice Leader Chen-Changgu"] = 1,
+	["Vigorous Tiger Teleporter"] = 1,
+	["Village Guard"] = 1,
+	["Village Head"] = 1,
+	["Villager Lisan"] = 1,
+	["Villager of White Bear Village"] = 1,
+	["Villager to Scout"] = 1,
+	["Vintner Suo La"] = 1,
+	["Wanderer"] = 1,
+	["Wang Chen"] = 1,
+	["Wangxian"] = 1,
+	["Wanzhen"] = 1,
+	["War Admin"] = 1,
+	["War Tree"] = 1,
+	["War Wolf"] = 1,
+	["Warehouse Man of Torn Land"] = 1,
+	["Warehouse Man of Wuhua"] = 1,
+	["Water Eidolon"] = 1,
+	["Weak Mermaid"] = 1,
+	["WeiQingQing"] = 1,
+	["Wen Gu"] = 1,
+	["White Eagle"] = 1,
+	["White Jade Fox"] = 1,
+	["White Parrot"] = 1,
+	["White Rabbit"] = 1,
+	["White Shark Gang Sailor Jay"] = 1,
+	["White Shark Gang Sailor Yee"] = 1,
+	["White Tiger (Pet)"] = 1,
+	["White Vulture"] = 1,
+	["Whitehawk Sword"] = 1,
+	["Wife of Muscle-man Wei"] = 1,
+	["Wild Ape"] = 1,
+	["Wild Mule"] = 1,
+	["Wild Rabbit Son"] = 1,
+	["Wind Jizon"] = 1,
+	["Winemaker Cu Kang"] = 1,
+	["Wintersweet Fairy - Lynn Su"] = 1,
+	["Wisdom Old Man"] = 1,
+	["Wizard Liyu"] = 1,
+	["Wizard Lu Dan (Soul)"] = 1,
+	["Wizard Lu Zhong"] = 1,
+	["Wizard Practicer"] = 1,
+	["Wizard Sa Ha"] = 1,
+	["Wizard Wu Jing"] = 1,
+	["Wolfboy"] = 1,
+	["Wonder Child"] = 1,
+	["Wonder Immortal - Qi Suming"] = 1,
+	["Worrying Monitor"] = 1,
+	["Wounded Guard"] = 1,
+	["Wounded Panda"] = 1,
+	["Wounded Person"] = 1,
+	["Wounded Villager"] = 1,
+	["Wu Wenqi"] = 1,
+	["WuQiHe"] = 1,
+	["Wuhua Guide"] = 1,
+	["Xiao Cha's Follower"] = 1,
+	["Xiji Stele"] = 1,
+	["Xu Mannu"] = 1,
+	["Xu Yue"] = 1,
+	["XuYuanTong Body"] = 1,
+	["Yan Julou"] = 1,
+	["Yan Shy"] = 1,
+	["YanKong's Sword"] = 1,
+	["YanWang"] = 1,
+	["YangLi"] = 1,
+	["Yao Qi"] = 1,
+	["Yao Youyou"] = 1,
+	["YaoHa"] = 1,
+	["Yellow Floating Stone Gear"] = 1,
+	["Yellow Wolf"] = 1,
+	["YiChen"] = 1,
+	["YiZhen"] = 1,
+	["YiZhou"] = 1,
+	["Yiding"] = 1,
+	["Yin Sushang"] = 1,
+	["YongJiang"] = 1,
+	["YouTan Master"] = 1,
+	["Young Intelligential Beast"] = 1,
+	["Young Lady of Spring"] = 1,
+	["Young Man of Ling Mansion"] = 1,
+	["Young Monk"] = 1,
+	["Yu Ding"] = 1,
+	["Yu King's Tripod"] = 1,
+	["Yu Li"] = 1,
+	["Yu Long"] = 1,
+	["Yu Meng"] = 1,
+	["Yu Shen"] = 1,
+	["Yu Xing"] = 1,
+	["Yu Yan"] = 1,
+	["Yu Zhen"] = 1,
+	["YuMan"] = 1,
+	["Yuan Xing"] = 1,
+	["Yudelong"] = 1,
+	["Yue Lao"] = 1,
+	["Yuha"] = 1,
+	["Yumin (Alung's Wife)"] = 1,
+	["Yuwan (Chef)"] = 1,
+	["Zhang Yaoqin"] = 1,
+	["Zhang Zehe"] = 1,
+	["Zhang Zehe (Captured)"] = 1,
+	["Zhao Xinyuan"] = 1,
+	["Zhao Yan-er"] = 1,
+	["Zhao Zhang"] = 1,
+	["ZhenDui"] = 1,
+	["ZhenGen"] = 1,
+	["Zhenhai's Tomb"] = 1,
+	["Zhinv"] = 1,
+	["Zhou Qingyun"] = 1,
+	["ZhuGe"] = 1,
+	["ZiLing"] = 1,
+	["[Convoy] Zhiduojia"] = 1,
+	["[Darter] Zhu Chuan"] = 1,
+	["[Earth] Origin Stone"] = 1,
+	["[Fire] Origin Spirit"] = 1,
+	["[Fire] Origin Stone"] = 1,
+	["[Ghost] Mo Ze"] = 1,
+	["[Ghost] Yu Zan"] = 1,
+	["[Gold] Origin Spirit"] = 1,
+	["[Guild Soul War] Stone City Entrance"] = 1,
+	["[Informant] Jiang Baitong"] = 1,
+	["[Integrated] Origin Stone"] = 1,
+	["[Soul] Snow Dot Beast"] = 1,
+	["[Top Detective] Ganye "] = 1,
+	["[Water] Origin Spirit"] = 1,
+	["[Water] Origin Stone"] = 1,
+	["[Wind] Origin Stone"] = 1,
+	["[Wine Peddler] Sola"] = 1,
+	["baby dragon"] = 1,
+	["table_npc_11090"] = 1,
+	["table_npc_1314"] = 1,
+	["table_npc_256"] = 1,
+	["table_npc_257"] = 1,
+	["table_npc_259"] = 1,
+	["table_npc_2740"] = 1,
+	["table_npc_2743"] = 1,
+	["table_npc_2745"] = 1,
+	["table_npc_2746"] = 1,
+	["table_npc_2747"] = 1,
+	["table_npc_2748"] = 1,
+	["table_npc_2749"] = 1,
+	["table_npc_2803"] = 1,
+	["table_npc_2867"] = 1,
+	["table_npc_2868"] = 1,
+	["table_npc_30001"] = 1,
+	["table_npc_30014"] = 1,
+	["table_npc_31001"] = 1,
+	["table_npc_31002"] = 1,
+	["table_npc_31003"] = 1,
+	["table_npc_31004"] = 1,
+	["table_npc_31005"] = 1,
+	["table_npc_31006"] = 1,
+	["table_npc_31007"] = 1,
+	["table_npc_31008"] = 1,
+	["table_npc_31009"] = 1,
+	["table_npc_31010"] = 1,
+	["table_npc_31011"] = 1,
+	["table_npc_31012"] = 1,
+	["table_npc_31013"] = 1,
+	["table_npc_31014"] = 1,
+	["table_npc_31015"] = 1,
+	["table_npc_31016"] = 1,
+	["table_npc_31076"] = 1,
+	["table_npc_31078"] = 1,
+	["table_npc_31079"] = 1,
+	["table_npc_31080"] = 1,
+	["table_npc_31081"] = 1,
+	["table_npc_31082"] = 1,
+	["table_npc_31083"] = 1,
+	["table_npc_31084"] = 1,
+	["table_npc_31085"] = 1,
+	["table_npc_3856"] = 1,
+	["table_npc_447"] = 1,
+	["table_npc_448"] = 1,
+	["table_npc_449"] = 1,
+	["table_npc_450"] = 1,
+	["table_npc_451"] = 1,
+	["table_npc_453"] = 1,
+	["table_npc_454"] = 1,
+	["table_npc_458"] = 1,
+	["table_npc_464"] = 1,
+	["table_npc_465"] = 1,
+	["table_npc_466"] = 1,
+	["table_npc_467"] = 1,
+	["table_npc_468"] = 1,
+	["table_npc_469"] = 1,
+	["table_npc_470"] = 1,
+	["table_npc_471"] = 1,
+	["table_npc_476"] = 1,
+	["table_npc_477"] = 1,
+	["table_npc_478"] = 1,
+	["table_npc_479"] = 1,
+	["table_npc_480"] = 1,
+	["table_npc_487"] = 1,
+	["table_npc_488"] = 1,
+	["table_npc_489"] = 1,
+	["table_npc_490"] = 1,
+	["table_npc_491"] = 1,
+	["table_npc_492"] = 1,
+	["table_npc_493"] = 1,
+	["table_npc_495"] = 1,
+	["table_npc_497"] = 1,
+	["table_npc_499"] = 1,
+	["table_npc_500"] = 1,
+	["table_npc_504"] = 1,
+	["table_npc_505"] = 1,
+	["table_npc_506"] = 1,
+	["table_npc_507"] = 1,
+	["table_npc_508"] = 1,
+	["table_npc_509"] = 1,
+	["table_npc_513"] = 1,
+	["table_npc_514"] = 1,
+	["table_npc_515"] = 1,
+	["table_npc_516"] = 1,
+	["table_npc_527"] = 1,
+	["table_npc_528"] = 1,
+	["table_npc_533"] = 1,
+	["table_npc_534"] = 1,
+	["table_npc_535"] = 1,
+	["table_npc_536"] = 1,
+	["table_npc_537"] = 1,
+	["table_npc_540"] = 1,
+	["table_npc_544"] = 1,
+	["table_npc_5443"] = 1,
+	["table_npc_550"] = 1,
+	["table_npc_559"] = 1,
+	["table_npc_560"] = 1,
+	["table_npc_563"] = 1,
+	["table_npc_564"] = 1,
+	["table_npc_565"] = 1,
+	["table_npc_566"] = 1,
+	["table_npc_567"] = 1,
+	["table_npc_568"] = 1,
+	["table_npc_569"] = 1,
+	["table_npc_571"] = 1,
+	["table_npc_572"] = 1,
+	["table_npc_573"] = 1,
+	["table_npc_575"] = 1,
+	["table_npc_578"] = 1,
+	["table_npc_580"] = 1,
+	["table_npc_581"] = 1,
+	["table_npc_582"] = 1,
+	["table_npc_583"] = 1,
+	["table_npc_584"] = 1,
+	["table_npc_585"] = 1,
+	["table_npc_586"] = 1,
+	["table_npc_587"] = 1,
+	["table_npc_588"] = 1,
+	["table_npc_589"] = 1,
+	["table_npc_590"] = 1,
+	["table_npc_591"] = 1,
+	["table_npc_593"] = 1,
+	["table_npc_595"] = 1,
+	["table_npc_598"] = 1,
+	["table_npc_599"] = 1,
+	["table_npc_600"] = 1,
+	["table_npc_601"] = 1,
+	["table_npc_602"] = 1,
+	["table_npc_603"] = 1,
+	["table_npc_605"] = 1,
+	["table_npc_608"] = 1,
+	["table_npc_609"] = 1,
+	["table_npc_610"] = 1,
+	["table_npc_611"] = 1,
+	["table_npc_612"] = 1,
+	["table_npc_613"] = 1,
+	["table_npc_614"] = 1,
+	["table_npc_615"] = 1,
+	["table_npc_616"] = 1,
+	["table_npc_617"] = 1,
+	["table_npc_618"] = 1,
+	["table_npc_619"] = 1,
+	["table_npc_621"] = 1,
+	["table_npc_624"] = 1,
+	["table_npc_625"] = 1,
+	["table_npc_627"] = 1,
+	["table_npc_633"] = 1,
+	["table_npc_636"] = 1,
+	["table_npc_641"] = 1,
+	["table_npc_643"] = 1,
+	["table_npc_644"] = 1,
+	["table_npc_645"] = 1,
+	["table_npc_651"] = 1,
+	["table_npc_653"] = 1,
+	["table_npc_655"] = 1,
+	["table_npc_656"] = 1,
+	["table_npc_659"] = 1,
+	["table_npc_660"] = 1,
+	["table_npc_661"] = 1,
+	["table_npc_663"] = 1,
+	["table_npc_664"] = 1,
+	["table_npc_666"] = 1,
+	["table_npc_673"] = 1,
+	["table_npc_674"] = 1,
+	["table_npc_676"] = 1,
+	["table_npc_678"] = 1,
+	["table_npc_680"] = 1,
+	["table_npc_681"] = 1,
+	["table_npc_682"] = 1,
+	["table_npc_683"] = 1,
+	["table_npc_684"] = 1,
+	["table_npc_685"] = 1,
+	["table_npc_688"] = 1,
+	["table_npc_689"] = 1,
+	["table_npc_690"] = 1,
+	["table_npc_691"] = 1,
+	["table_npc_692"] = 1,
+	["table_npc_693"] = 1,
+	["table_npc_698"] = 1,
+	["table_npc_700"] = 1,
+	["table_npc_701"] = 1,
+	["table_npc_703"] = 1,
+	["table_npc_7130"] = 1,
+	["table_npc_7131"] = 1,
+	["table_npc_7132"] = 1,
+	["table_npc_7133"] = 1,
+	["table_npc_715"] = 1,
+	["table_npc_717"] = 1,
+	["table_npc_719"] = 1,
+	["table_npc_720"] = 1,
+	["table_npc_721"] = 1,
+	["table_npc_722"] = 1,
+	["table_npc_723"] = 1,
+	["table_npc_724"] = 1,
+	["table_npc_725"] = 1,
+	["table_npc_726"] = 1,
+	["table_npc_7295"] = 1,
+	["table_npc_7296"] = 1,
+	["table_npc_7297"] = 1,
+	["table_npc_7298"] = 1,
+	["table_npc_7299"] = 1,
+	["table_npc_7300"] = 1,
+	["table_npc_7569"] = 1,
+	["table_npc_7801"] = 1,
+	["table_npc_8404"] = 1,
+	["table_npc_8405"] = 1,
+	["table_npc_8406"] = 1,
+	["table_npc_8557"] = 1,
+	["table_npc_8558"] = 1,
+	["table_npc_8559"] = 1,
+	["table_npc_8573"] = 1,
+	["table_npc_8574"] = 1,
+	["table_npc_8578"] = 1,
+	["table_npc_8588"] = 1,
+	["table_npc_8602"] = 1,
+	["table_npc_8625"] = 1,
+	["table_npc_8627"] = 1,
+	["table_npc_8628"] = 1,
+	["table_npc_8629"] = 1,
+	["table_npc_8631"] = 1,
+	["table_npc_8632"] = 1,
+	["table_npc_8633"] = 1,
+	["table_npc_8634"] = 1,
+	["table_npc_8635"] = 1,
+	["table_npc_8643"] = 1,
+	["table_npc_8644"] = 1,
+	["table_npc_8646"] = 1,
+	["table_npc_8647"] = 1,
+	["table_npc_8648"] = 1,
+	["table_npc_8649"] = 1,
+	["table_npc_8650"] = 1,
+	["table_npc_8651"] = 1,
+	["table_npc_8652"] = 1,
+	["table_npc_8653"] = 1,
+	["table_npc_8659"] = 1,
+	["table_npc_8660"] = 1,
+	["table_npc_8661"] = 1,
+	["table_npc_8662"] = 1,
+	["table_npc_8665"] = 1,
+	["table_npc_8666"] = 1,
+	["table_npc_8667"] = 1,
+	["table_npc_8668"] = 1,
+	["table_npc_8669"] = 1,
+	["table_npc_8673"] = 1,
+	["table_npc_8674"] = 1,
+	["table_npc_8675"] = 1,
+	["table_npc_8676"] = 1,
+	["table_npc_8678"] = 1,
+	["table_npc_8681"] = 1,
+	["table_npc_8682"] = 1,
+	["table_npc_8683"] = 1,
+	["table_npc_8684"] = 1,
+	["table_npc_8689"] = 1,
+	["table_npc_8690"] = 1,
+	["table_npc_8694"] = 1,
+	["table_npc_8695"] = 1,
+	["table_npc_8696"] = 1,
+	["table_npc_8697"] = 1,
+	["table_npc_8870"] = 1,
+	["table_npc_8871"] = 1,
+	["table_npc_8872"] = 1,
+	["table_npc_8874"] = 1,
+	["table_npc_8875"] = 1,
+	["table_npc_8876"] = 1,
+	["table_npc_8877"] = 1,
+	["table_npc_8878"] = 1,
+	["table_npc_8879"] = 1,
+	["table_npc_8880"] = 1,
+	["table_npc_8881"] = 1,
+	["table_npc_8882"] = 1,
+	["table_npc_8886"] = 1,
+	["table_npc_8887"] = 1,
+	["table_npc_8888"] = 1,
+	["table_npc_8889"] = 1,
+	["table_npc_8890"] = 1,
+	["table_npc_8891"] = 1,
+	["table_npc_8892"] = 1,
+	["table_npc_8893"] = 1,
+	["table_npc_8894"] = 1,
+	["table_npc_9763"] = 1,
+	["table_npc_9764"] = 1,
+	["table_npc_9772"] = 1,
+	["table_npc_9803"] = 1,
+	["table_npc_9812"] = 1,
+	["table_npc_9849"] = 1,
+	["table_npc_9855"] = 1,
+}
+-- ===== fim WBOT_PASSIVOS =====
+end -- ===== fim dados/WBOT_PASSIVOS.lua =====
 do -- ===== modulo dados/WBOT_POCOES.lua =====
 -- ===== WBOT_POCOES (gerado por ferramentas/evtool/wbot_pocoes.py; nao editar) =====
 -- WBOT_POT_ITEM_*[id] = {familia, nivel, 1 vida | 2 mana}; WBOT_POT_LOJA_* = {{tipo, nome, cena, x, y, {itens}}}
@@ -34925,6 +43166,309 @@ WBOT_QUSAR = {
 }
 -- ===== fim WBOT_QUSAR =====
 end -- ===== fim dados/WBOT_QUSAR.lua =====
+do -- ===== modulo dados/WBOT_TERRENO.lua =====
+-- ===== WBOT_TERRENO (gerado por ferramentas/evtool/wbot_terreno.py; distancia andando, v2.226) =====
+WBOT_TERRENO, WBOT_TERRENO_EST = {}, {}
+WBOT_TERRENO[1] = {32, {
+"-1777,-241:1,2,3,26,27,28,53,54,83;-1776,-208:1,2,3,25,26,27,28,52,53,54,83;-1776,-177:1,2,5,24,25,26,27,29,52,53,54,83;-1776,-144:1,4,24,25,26,28,52,53,56,83;-1782,-115:3,4,24,27;-1767,-108:1,25,27;-1767,-79:3,24,26,29,30,55;-1785,-81:1,3;-1786,-49:2,4,5;-1766,-50:21,23,26,52;-1783,-14:2,3,4,27,30;-1766,-20:24,25;-1776,16:1,2,4,27,28,51,54,57;-1777,47:1,3,6,26,27,53,56;-1780,80:2,5,6,25;-1763,81:26,27,28,30,55,89;-1780,111:3,4,7;-1763,121:1,24,25,26,28,53,57;-1765,143:24,25,27,29,56,57,91;-1783,143:1,4;-1785,174:3,4;-1770,182:1,31;-1767,207:3,28,30,56,60;-1785,208:1;-1779,242:27,57,92;-1765,227:25,27,53;-1745,-240:1,2,3,27,28,29,57,58,91;-1744,-209:1,2,4,26,27,28,29,56,57,58,91;-1744,-176:1,3,25,26,27,28,31,56,57,58,91;-1744,-144:2,25,26,27,30,56,57,91;-1747,-105:2,5,6,28;-1741,-122:24,25,28;-1749,-80:3,4,29,33;-1732,-90:27;-1733,-82:26,57;-1745,-51:1,26;-1750,-18:;-1733,-10:2,26,29;-1734,-30:;-1744,15:1,24,27,30;-1745,43:23,26,29;-1743,62:1,2,27,29,63;-1745,80:1,28,29,62,64;-1750,109:2,27,28;-1734,113:;-1745,144:2,29,64;-1731,130:27;-1739,168:27,28;-1754,182:;-1732,183:27;",
+"-1745,208:2,28,32;-1745,246:30,65,100;-1743,228:26,30;-1713,-241:1,2,3,30,31,32,64,65,100;-1712,-208:1,2,5,29,30,31,32,63,64,65,100;-1712,-176:1,4,28,29,30,31,63,64,65,100;-1714,-147:3,28,29,30,63,64,100;-1703,-132:1,30,31,33;-1708,-110:29,30,32,64;-1723,-120:;-1711,-80:31;-1720,-45:4;-1703,-51:2,31,65;-1720,-10:3;-1701,-21:29,31,63;-1716,-29:;-1717,17:3;-1699,17:1,30,32,35,61;-1708,54:2,31,38,66,102;-1717,39:;-1713,79:1,27,34;-1709,109:33,35;-1725,120:;-1720,132:;-1711,147:1,35,41;-1709,173:3,34,38,40,72;-1722,182:;-1721,190:;-1715,207:4,35,37;-1703,219:2;-1699,211:34,36;-1710,243:35,70,104;-1720,229:;-1680,-241:1,2,3,34,35,36,70,71,103;-1681,-209:1,2,5,33,34,35,36,69,70,71,103;-1681,-176:1,4,32,33,34,35,36,69,70,71,103;-1679,-147:3,32,33,34,35,69,70,71,103;-1689,-132:1,3;-1684,-110:2,34;-1669,-123:30,31,32,67,68;-1679,-85:3,32;-1695,-77:;-1670,-66:2,33;-1682,-45:2,34;-1668,-62:31,32;-1684,-23:32;-1669,-7:1,32,68;-1684,15:2,5,31,32;-1668,22:2,34;-1681,48:3,35,36,100;",
+"-1668,34:32,33,72;-1688,84:4;-1670,71:32,33,68,74;-1677,82:5,33,37;-1695,84:2;-1682,109:;-1694,113:;-1670,117:4,31,34;-1670,98:28,32;-1686,148:4;-1675,138:;-1668,133:27,30;-1669,179:34,38;-1684,178:2;-1692,217:2;-1679,205:32,37;-1681,241:35,69,96;-1648,-240:1,2,3,36,37,38,69,70,96;-1648,-208:1,2,3,35,36,37,38,68,69,70,96;-1648,-176:1,2,34,35,36,37,38,68,69,70,96;-1649,-144:1,34,35,36,37,68,69,96;-1648,-114:34,36;-1653,-83:;-1637,-79:38;-1638,-69:;-1653,-66:1;-1645,-50:2,3,38;-1661,-42:;-1648,-16:1,36;-1644,6:;-1649,22:38;-1639,30:2,38,41,66,92;-1662,13:1;-1651,37:36,39,64;-1647,53:1,36,64,65,90;-1650,78:38,41,69;-1659,92:4;-1636,75:37;-1653,112:3;-1638,121:4,36,38,88;-1650,97:;-1654,142:38;-1648,158:3,36,39;-1638,136:32,34,61,86;-1641,180:4,36,62,63,86;-1655,171:4,36;-1662,188:4;-1655,218:5,37;-1639,201:32,34;-1651,204:;",
+"-1660,198:;-1651,245:34,61,85;-1642,230:32,59;-1617,-241:1,2,3,33,34,35,60,61,86;-1616,-209:1,2,3,32,33,34,35,59,60,61,86;-1617,-176:1,2,31,32,33,34,36,59,60,61,87;-1617,-145:1,31,32,33,59,60,89;-1622,-121:31,32;-1613,-107:1,32,34,60;-1609,-92:31,33,59;-1604,-74:4,32,33;-1626,-83:;-1617,-78:;-1623,-70:;-1615,-47:1,28,29,32;-1611,-25:27,28,31;-1615,-7:3,29,31;-1627,-8:1;-1623,10:;-1612,20:3,25,26,28,52,54;-1616,45:28,29,52,54,56,84;-1610,59:;-1623,32:23,25,51;-1615,85:3,28,31,54;-1625,71:;-1617,117:2,29,31,52,54,83;-1613,100:25,28,51,82;-1615,140:3,27,28,50,52,84;-1627,158:3;-1627,152:;-1615,177:2,24,25,26,27,49,50,82;-1627,164:;-1617,203:24,25;-1604,220:1,26,28;-1617,231:25,27;-1616,248:27,51,80;-1585,-241:1,2,3,27,28,29,53,54,81;-1584,-208:1,2,4,26,27,28,29,52,53,55,82;-1585,-177:1,3,25,26,27,28,29,52,54,57,83;-1584,-146:2,25,26,27,28,53,56,58;-1586,-111:2,6,28;-1573,-124:24,25,26,54,56,58,83,84;-1586,-79:1;-1587,-52:3;-1574,-38:1,3,26,27,29,55,56,57,84;-1583,-15:2,25,26,28,55,56,58,84;-1599,-28:;-1586,12:23,24,26,54;-1578,28:1,4,24,26,28,54,56;-1584,47:3,23,25,27,53,55,58;",
+"-1587,80:;-1594,89:3,4,5,28;-1574,71:20,22,24,52,55;-1586,74:22;-1585,113:1,23,26,54;-1583,144:1,24,25,53,56,57,84;-1585,174:1,23,24,55,56;-1585,206:24,27;-1573,201:;-1595,220:2;-1578,232:28;-1595,231:;-1585,248:24,53,82;-1552,-240:1,2,3,26,27,29,54,56,83;-1552,-208:1,2,3,25,26,28,31,53,55;-1553,-176:1,2,4,24,25,27,30,32,56;-1552,-145:1,3,4,24,26,29,31,33,55;-1551,-113:2,3,4,25,28,30,32,33,57;-1567,-103:;-1551,-80:1,2,4,26,28,30,31,32,59;-1552,-48:1,3,27,29,30,31,33,58,59;-1552,-17:2,28,29,30,32,57,58,60,87;-1549,25:2,4,30,32,35;-1555,7:27,28,30,56,58,86;-1553,48:2,28,30,33,35;-1563,92:3;-1551,77:26,28,31,33,60;-1554,116:2,31,35,62;-1551,98:;-1552,144:1,29,32,33,34,60;-1552,174:1,28,31,32,33,59,63;-1551,209:3,30,32;-1567,203:;-1538,220:4,31,33,62;-1562,229:;-1549,231:;-1552,248:29,58,87;-1538,230:27,29,55,58;-1562,239:;-1520,-241:1,3,6,28,30,57,85;-1522,-209:2,5,7,27,29;-1507,-208:27,29;-1523,-175:3,5,7,29;-1507,-181:27,54,56;-1509,-191:;-1525,-145:2,4,5,26;-1507,-139:26,53,54,56;-1523,-113:2,3,4,27,28;-1506,-104:25,53,83;-1522,-80:1,2,4,29,30;",
+"-1520,-48:1,3,5,28,29,31,58;-1521,-17:2,27,28,30,32,57,58;-1528,26:2,5,7;-1517,11:2,25,26,28,30,55,56;-1528,47:3,5;-1510,46:24,26,28;-1507,72:28,29,56,57,58,84;-1525,82:2,29;-1527,122:3,31;-1516,103:27;-1529,107:;-1520,144:1,2,28,32;-1520,175:1,27,28,31;-1520,199:26,30;-1521,218:2,28,31;-1520,246:29,58,83;-1522,229:26,29,55;-1489,-240:2,29,57,83;-1487,-205:2,4,5,29,31,32,57;-1495,-222:27,55;-1486,-177:2,3,29,32,55;-1503,-169:;-1488,-144:1,27,28,30,57,58;-1485,-111:3,26,27,28,29,30,31,58,59,83;-1499,-114:;-1500,-120:;-1488,-81:1,25,27,28,31,55,56,57,81;-1477,-48:3,26,27,30;-1494,-48:1,3,5,30,31;-1489,-15:2,4,29,30;-1476,-30:23,27,53;-1490,14:2,27,28;-1476,28:2,3,4,28,30,31,56;-1497,39:25;-1484,51:1,2,26,28,29,30,54,56;-1488,79:1,25,27,28,29,53,55,56,80;-1490,102:26,27,28,54,55,81;-1488,121:1,4,29,31;-1483,141:3,28,30,32;-1498,149:1,32;-1492,176:2,3,31;-1477,170:25,27,29;-1485,210:3,29;-1501,200:;-1488,243:29,53,54,81;-1492,225:26;-1457,-241:2,28,54,56,80;-1457,-205:2,28,33,57;-1446,-220:;-1456,-176:1,26,30,31,52;",
+"-1457,-146:1,2,25,29,30,55,81;-1455,-110:2,3,6,30,31,32,54,55,56,81;-1470,-122:;-1457,-81:1,4,27,28,29,54,55,80;-1457,-49:3,27,29,53,54,80;-1466,-8:;-1449,-18:28,53,56;-1463,-31:26;-1471,-7:1;-1465,8:;-1456,25:2,3,4,28,30;-1457,1:;-1457,48:1,2,5,26,28,29,53;-1457,79:1,4,22,25,27,28,31,52,54,78;-1456,111:3,24,26,27,51,53,79;-1449,148:4,7,28,30,31;-1467,147:2,4,7;-1462,130:23,24;-1463,178:2,5;-1447,172:3,24,26,27,51,53;-1457,209:3;-1471,206:;-1445,200:21,23,24,48;-1456,240:24,25,52;-1424,-241:2,3,26,28,52,55,79;-1425,-203:4,5,6,26,29;-1414,-221:24,26,50;-1421,-222:;-1410,-165:2,3,4,25,27,28,49,52,53,78;-1425,-177:1,2,3,22,25;-1424,-145:1,2,3,25,26,50,51,52,77;-1424,-112:1,2,22,24,25,26,27,50,51,52,77;-1424,-81:1,23,24,25,26,28,50,51,52,77;-1424,-49:23,24,25,50,51,52,77;-1424,-16:1,24,25,28,50;-1422,14:3,23,24,27,53,55;-1410,26:23,26;-1418,43:;-1432,47:2,21;-1412,50:25,27,50,53,78;-1425,80:1,4,25,27,28,51,53;-1424,111:3,24,26,27,50,52,53,81;-1412,150:27,29;-1430,147:2,3,6;-1412,130:21,23,24,49,50,80;-1425,176:1,4,25,51;-1422,206:3,26,28;-1437,221:1;-1426,243:27,88;-1418,228:23,25,48;",
+"-1392,-240:2,26,28,29,53,55,89;-1395,-203:3;-1390,-220:24,27;-1391,-173:2,24,27,28,29,53,54,89;-1399,-189:;-1393,-144:1,2,22,25,26,27,28,51,52,53,88;-1393,-112:1,3,4,24,25,26,27,28,52,53,88;-1392,-81:1,2,3,24,25,26,27,28,51,52,88;-1392,-49:1,2,24,25,26,27,51,52,89;-1397,-16:3;-1381,-27:23,24,25;-1380,-4:2,25,26,51,54,87;-1394,17:26,28,54;-1379,4:23,24,49,52,86;-1392,50:2,25,28,53,55;-1395,86:2,3,26,28,57;-1388,70:23,26,51,53,85;-1393,111:1,24,26,27,29,55,56;-1390,140:23,25,26,28,54,56,59;-1403,155:2;-1391,179:3,26,54;-1401,163:;-1394,214:2,25,57,87;-1384,197:21,23;-1390,229:23,26;-1395,246:26,61;-1360,-241:2,3,27,29,63,98;-1359,-200:3,4,5,27,30,64,65,99;-1359,-219:25,27,61;-1375,-218:;-1361,-177:1,2,3,24,26,27,28,61,62,63,97;-1361,-144:1,2,3,25,26,27,28,61,62;-1360,-113:1,2,3,24,26,27,28,61,62,63,100;-1361,-80:1,2,25,26,27,30,61,62,64;-1361,-50:1,24,25,26,61,63,102;-1362,-22:28;-1359,-6:1,26,29,62,63,101;-1360,8:25,28,61,62;-1360,26:2,26,28;-1363,54:3,28,30,62;-1357,37:24,26;-1364,89:2,31,32;-1359,73:25,27,59;-1360,112:1,29,30;-1362,145:2,29,30,33,61;-1352,185:2,5,33,61;-1364,170:28,31;-1361,210:3,32,62;-1370,196:;-1347,196:;",
+"-1357,232:34;-1364,247:35;-1347,226:;-1328,-240:2,36,71,122;-1327,-200:2,3,4,37,38,39,71,72,73,123;-1330,-218:34;-1329,-177:1,2,34,35,36,37,38,70,71,123;-1328,-145:1,34,35,36,37,38,70,75;-1329,-113:1,34,35,36,37,74;-1328,-80:1,4,34,35,36,38,73,77;-1329,-49:3,34,35,37,76,125;-1315,-35:1,4,7,35,37,38,76;-1326,-13:3,6,34,36,37,38,75,125;-1336,-28:32;-1336,27:2;-1326,12:3,31,33,34,35,72;-1331,42:;-1330,61:2,4,33,34,35;-1316,34:30,31,32;-1327,78:2,31,32,33,34;-1335,93:2;-1319,108:4,29,30,31,32;-1336,114:1;-1330,133:;-1329,154:3,31;-1315,134:26;-1336,141:;-1327,165:28;-1328,182:1,6,28;-1326,210:5,30;-1341,220:;-1340,200:;-1316,196:28;-1334,194:;-1328,237:29;-1334,228:;-1328,251:26;-1317,228:;-1340,231:;-1297,-245:35,86,140;-1294,-228:1,2,3,35,36,37,87;-1296,-208:1,2,3,34,35,36,37,85,86,140;-1296,-176:1,2,3,33,34,35,40,85,87;-1297,-145:1,2,4,33,34,35,39;-1296,-112:1,3,38;-1297,-80:2,37,38,43,90;-1305,-36:2,3,4;-1295,-51:35,36,39,41,88;-1297,-16:1,2,3,39,89,142;-1296,15:1,2,3;",
+"-1296,47:1,2,3;-1296,79:1,2,3;-1297,111:1,2,6;-1295,143:1,5;-1289,173:4;-1310,164:;-1304,181:1;-1298,208:6;-1286,208:4;-1311,211:;-1310,196:;-1305,206:;-1292,243:;-1302,236:;-1254,-1453:1,39,40,41,91;-1253,-1428:38,39,90,137;-1256,-997:1,2,3,50,51,52,106,107;-1257,-977:1,2,3,49,50,51,105,106,107,150;-1258,-945:1,2,48,50;-1256,-912:1,50;-1255,-890:49,51,107;-1250,-837:1,2,50,51,52,106,152;-1254,-815:1,49,50,51,52,105,106,152;-1251,-795:49,51,105;-1265,-246:51,105,151;-1262,-228:1,2,3,51,52,54,106;-1265,-209:1,2,5,50,51,105,150;-1264,-177:1,4,49,50,52,104;-1262,-145:3,49,52,53,108;-1258,-104:;-1268,-109:4;-1255,-122:47,49,50,103,105,152;-1279,-110:1;-1266,-76:3,5,50,52;-1267,-91:;-1259,-89:;-1265,-49:2,47,49;-1264,-14:50,103,150;-1265,-30:45,47;-1223,-1960:1,2,50,51,52;-1226,-1935:1,50,51,52;-1226,-1907:1,49,50,51;-1226,-1871:1,48,49,50;-1226,-1841:1,48,49,50,99;-1223,-1811:48,49,50,100;-1228,-1738:1,2,51,52,53;-1224,-1713:1,51,52,99;-1224,-1683:1,49,51,52;-1225,-1643:1,52,53;-1226,-1619:1,51,52;",
+"-1231,-1578:1;-1232,-1553:1,51;-1223,-1535:50;-1233,-1455:1,2,50,51,53,98,146;-1232,-1425:1,50,51,52,97,98;-1222,-1405:49,50,51;-1218,-1319:53;-1219,-1284:53,54,145;-1222,-1249:2,3,53,54,55,98,145;-1220,-1266:51,52,95,96,97,144;-1223,-1231:1,3,51,52,53,95,96;-1228,-1199:1,3,50,51,52;-1227,-1169:1,2,3,54,56,57;-1224,-1137:1,2,53,55,56,58;-1224,-1105:1,52,54,55,57,97,100;-1220,-1086:53,54,56,96,99,144;-1228,-1003:1,56,57;-1233,-977:1,55,56,100,145;-1229,-953:56,100;-1246,-905:2;-1218,-914:1,54,55,56,100,101,144;-1233,-875:1,55,56,57,102;-1232,-848:1,55,56,101,102;-1232,-817:1,54,55,101,144;-1236,-795:53,54;-1232,-245:54,100,143;-1239,-228:1,3,55;-1233,-208:2,53,54,99,101;-1231,-165:2,3,54,56;-1232,-185:51,52,53,97;-1233,-145:1,53,54;-1234,-114:52,55,98,102;-1220,-101:1,3,53,99,149;-1232,-79:2,52,54;-1232,-40:3;-1240,-55:;-1219,-40:53,55,100,149;-1233,-16:53,100;-1206,-1998:1;-1209,-1974:;-1211,-1929:1;-1208,-1904:1;-1210,-1874:1;-1205,-1835:1,49;-1205,-1806:1,49;-1198,-1787:48,49;-1211,-1737:1,2;-1206,-1714:1,48,96;-1213,-1690:;-1211,-1674:;",
+"-1212,-1639:1;-1207,-1623:46;-1207,-1548:47,95;-1204,-1474:1,2,3;-1201,-1455:1,2,3,47,48,96;-1203,-1426:1,2,3,46,47;-1203,-1393:1,2;-1200,-1359:1;-1203,-1343:;-1198,-1324:1,2,3,44,45,46;-1197,-1296:1,2,43,44,45,46,92,93,147;-1200,-1264:1,44,45,92,93,147;-1201,-1235:1,42,43,44,91,92,147;-1209,-1203:3;-1189,-1197:1,44,45;-1189,-1168:2,43,44,47,90;-1209,-1168:2,3;-1189,-1136:3,41,43,45,90,145;-1209,-1137:1;-1204,-1101:2,42,45,46,90;-1189,-1114:42;-1196,-1077:40,43,44,88,144;-1201,-1008:1,44,45;-1199,-976:1,43,44,88,89,144;-1202,-946:1,2,42,43,44;-1201,-912:1,45,46,89,90,143;-1201,-881:1,44,45,46,88;-1201,-849:1,46,47,88,90;-1201,-819:46,89;-1200,-243:46,89,142;-1204,-227:1,2,48;-1201,-208:1,45,47,88;-1201,-178:2,44,46;-1195,-141:3,46,50,94,95;-1211,-153:42;-1200,-104:2,46,96;-1201,-123:42,43,47,92;-1206,-81:2;-1190,-71:1,46,48,50,96,97;-1201,-47:2,47,96,100;-1201,-14:47;-1192,-31:43,45,47,98;-1180,-1828:1;-1171,-1807:1,48;-1178,-1785:;-1164,-1714:48;-1170,-1633:1,2,49;-1169,-1616:1,48,49;-1165,-1591:1,47,48;-1166,-1551:1,48,49;",
+"-1160,-1528:47,48,149;-1170,-1450:1,48,49,102,150;-1172,-1434:47,48,101;-1172,-1324:1,48;-1169,-1297:1,47,48,102,103,152;-1168,-1264:1,48,49,102,103,104,152;-1169,-1237:46,48,102,103,152;-1159,-1219:47;-1170,-1197:1,47,48,103;-1170,-1170:1,46,47;-1168,-1136:2,3,46,47,48,102;-1170,-1093:3,4,5,47,48;-1179,-1114:;-1160,-1114:43,44,45;-1168,-1072:1,2,3,44,45,100,101,149;-1165,-1042:1,2,43,44,46;-1169,-1009:1,45;-1170,-976:1,2,45,46,100,148;-1172,-952:;-1156,-953:41,44,98;-1168,-910:1,44,98;-1168,-888:43,44,97;-1168,-872:1,43,97,145;-1168,-849:1,42,43,44;-1169,-822:43;-1169,-243:43,96,144;-1170,-209:2,3,43,45;-1154,-201:47;-1168,-177:1,5,48,49,97;-1169,-146:4,48,49;-1163,-130:2;-1168,-106:3,5,7,50,54;-1164,-126:;-1181,-125:44;-1166,-78:2,4,47,50,51;-1177,-88:;-1168,-48:2,48,49,53;-1171,-9:51,100,149;-1165,-25:46,47,51;-1129,-1831:1,2,56,57,104;-1127,-1822:55,56,103;-1146,-1818:;-1125,-1732:1;-1135,-1711:1,55;-1127,-1693:53,54,55,102;-1143,-1610:1;-1144,-1594:;-1145,-1549:1;-1141,-1525:53;-1137,-1448:1,54,102;",
+"-1134,-1436:53,54;-1133,-1321:1,2,3,55;-1136,-1297:1,2,55,56,104,105;-1136,-1265:1,55,56,103,104,105,152;-1137,-1233:1,54,55,103,104,152;-1138,-1198:1,2,3,55;-1138,-1169:1,2,3,55;-1137,-1136:1,2,55;-1138,-1105:1,56;-1138,-1075:55,56,104;-1131,-1001:2,56,57,105;-1148,-1004:;-1136,-976:1,55,102,103;-1139,-952:;-1138,-915:1,54;-1139,-873:1,54,102,103,146;-1133,-850:1,53,54,102;-1145,-822:;-1138,-248:53,101,145;-1136,-229:2,53,54,101;-1126,-195:6,10,53,55,101;-1134,-218:51,52,99;-1140,-197:;-1141,-205:;-1151,-204:;-1149,-195:;-1134,-178:4,47,49,53,95;-1145,-162:1,5;-1148,-146:4;-1134,-142:;-1124,-146:1,45,48,49;-1135,-110:3,47,48,96,99;-1147,-126:;-1130,-85:3,48;-1141,-75:1,5;-1141,-48:4;-1124,-57:50;-1123,-45:1,48;-1133,-12:49,98,136;-1144,-26:;-1094,-1988:1,2,49,50,99,100;-1098,-1972:1,48,49,98;-1104,-1937:1;-1099,-1905:48,49;-1090,-1860:1,47,48,49,50;-1102,-1837:1,47,48;-1103,-1816:48;-1101,-1736:1,2,48,49,96;-1103,-1712:1,48,95,135;-1103,-1686:48,95,135;",
+"-1095,-1542:1,48,49,50;-1099,-1522:1,47,48,49;-1096,-1501:48;-1106,-1449:1,48,49,97,136;-1103,-1437:47,48,95;-1093,-1355:1,2,3,47,48,49,50,51;-1103,-1327:1,49,51;-1104,-1296:1,47,48,49,50,96,98;-1104,-1264:1,47,48,49,96,97;-1104,-1235:49,97,98;-1108,-1197:1,2,3;-1107,-1169:1,2;-1106,-1136:1;-1106,-1116:;-1104,-1096:1,48,49;-1105,-1076:47,48;-1103,-1000:1,48,49;-1106,-980:47,48;-1119,-919:;-1104,-873:1,48,49,92,93,130;-1106,-856:47,48,91;-1104,-249:48,92,160;-1103,-231:1,3,48,49;-1104,-209:2,48;-1100,-182:52;-1116,-178:3;-1098,-169:;-1090,-167:1,48,50,53,90;-1104,-143:1,2,5,47,49,89;-1105,-112:1,51,53,55,92;-1099,-81:3,8,47,50,52,54,57,91,93;-1119,-77:5;-1114,-68:2;-1098,-49:5,47,49,51,54,88,90;-1113,-47:3;-1119,-44:2;-1119,-61:;-1105,-13:49,87,155;-1098,-29:44,46,49,85;-1073,-1990:1,50,51,87;-1073,-1977:49,50,86,155;-1077,-1897:1,2,3;-1075,-1874:1,2;-1081,-1842:1;-1086,-1819:;-1073,-1739:1,47,49,88;-1073,-1712:1,46,47,48,86,87,156;-1072,-1686:45,46,47,86,87;-1081,-1543:1,2;-1073,-1521:1;",
+"-1075,-1500:;-1071,-1448:1,2,3,48,49,50,88,155;-1072,-1425:1,2,46,47,48,49;-1072,-1393:1,47,48;-1080,-1363:1,3,46,47;-1075,-1326:1,2,3,48,50,88;-1072,-1297:1,2,47,48,49;-1072,-1265:1,47,48,49,50,86;-1072,-1233:1,46,47,48,49;-1071,-1201:1,2,3,47,48,49,50;-1071,-1169:1,2,3,46,48,49;-1072,-1136:1,2,47,48;-1074,-1106:1,46,47;-1081,-1081:46;-1080,-998:1;-1078,-987:;-1059,-903:1,44,45,46,82,83,151;-1070,-875:1,43,44,45,81,82;-1077,-862:42,43,44;-1070,-244:3,44,45,112,115;-1080,-229:1;-1080,-211:;-1062,-216:41,42,109,112;-1065,-199:1,41,108;-1078,-185:;-1071,-173:2,5,7,40,42;-1086,-188:;-1076,-144:3,5,7;-1058,-156:38,40,41,42,109,110;-1058,-136:37,39,40,41,108,109;-1075,-113:2,4,7;-1059,-103:2,37,38,39,106,107,108;-1074,-79:2,5,39,41;-1059,-92:35,36,37,105,106;-1074,-50:3,37,39;-1061,-37:1,37,39,107;-1072,-15:36,38,106;-1084,-31:34;-1030,-1988:2,3,37,38,106,107;-1053,-1986:1,2,37;-1037,-1972:1,36,104,105,163;-1029,-1949:36;-1039,-1740:1,2,40,41,42,109,110;-1041,-1713:1,38,39,40,41,108,109,167;-1042,-1688:39,40,109;-1037,-1582:1,40,41,42;-1037,-1555:1,39,40,109;-1028,-1530:40,108;-1032,-1482:1,39,40,107;-1040,-1458:38,39,40,41,107,165;",
+"-1055,-1417:1;-1055,-1405:;-1029,-1348:1,2,3,39;-1038,-1326:1,2,39,40,105;-1042,-1298:1,37,39;-1050,-1270:1;-1051,-1230:1;-1049,-1202:1;-1053,-1168:1;-1055,-1139:;-1038,-907:1,2,38,39,106,107;-1041,-881:1,36,37,38,106;-1041,-864:36,37;-1040,-241:1,68,71;-1041,-215:67,70;-1040,-198:2,68;-1039,-174:2,3,4,71,72;-1053,-188:66;-1041,-144:1,2,69,70,71;-1040,-112:1,68,69,70;-1038,-83:2,67,68,69;-1049,-69:2;-1038,-45:2,66,67,70;-1048,-60:;-1040,-17:68;-1008,-1996:1,69,70,71,128;-1009,-1971:1,69,127;-1021,-1948:;-1002,-1869:1,69;-1001,-1840:1,68,69,70,126,128;-1001,-1812:67,68,69;-998,-1764:1,69,71,127;-1008,-1744:1,69,126,127,128,180;-1009,-1713:1,68,69,126,127,128,181;-1009,-1688:68,69;-1013,-1581:1,2,3;-1009,-1552:1,2,68;-1010,-1522:1,67,68;-1017,-1496:;-1009,-1450:1,67,125;-1007,-1438:66,124;-1011,-1350:1,66;-1008,-1328:1,65,66;-1013,-1306:65;-994,-1163:65,66,67,68;-995,-1005:1,2,68,69,70,71,127,129;-997,-976:1,2,3,67,69,70,127,128,129,185;-1000,-942:1,2,69,70,127,128;-1009,-913:1,68,69,127;-1016,-887:68;",
+"-1023,-839:;-997,-843:1,67,68,69,70,126,127,184;-996,-817:66,67,68,69,125,126,127,184;-1009,-750:1,2,3,69,72;-1009,-720:1,2,3,70,71,72,127,128,185;-1009,-689:1,2,68,69,70,71,72,126,127,128,185;-1008,-657:1,68,69,70,71,126,127,128,185;-1002,-631:68,69,70,126,127,128,185;-1021,-611:1,2,3;-1010,-590:1,2,5,69,70,71,126,127,184;-1008,-561:1,4,68,69,70,73,125,126,127,184;-1008,-529:3,67,68,69,125,126,127,184;-997,-485:4,70,72,73,128;-1007,-488:4;-1012,-502:1,65,66,69,123;-1019,-462:3,4;-996,-465:66,68,69,124,125,182;-1007,-473:;-1010,-431:1;-1013,-408:5,68;-1002,-402:;-999,-389:1,65,122;-999,-379:66,120,121,179;-1003,-363:66;-1020,-363:1,4;-1018,-336:3;-998,-335:1,64,65,117,118;-999,-304:3,61,63,64,118;-1017,-311:;-1020,-270:2,5;-999,-280:62;-1021,-240:3;-1001,-230:1,61,115;-1014,-212:;-1021,-220:;-1000,-169:1,60,62,63,116,117,172;-1000,-146:59,61,62,115,116,117,172;-1022,-137:1,2;-1019,-110:1;-1018,-83:;-997,-90:59,114,170;-1002,-47:2,60,61,115;-1016,-11:;-997,-28:58,59,113,169;-979,-1992:1;-976,-1969:1,58,59,170;-971,-1946:57,58;-977,-1871:1,58,59,60,113;-977,-1840:1,58;-976,-1814:57,58,111;",
+"-979,-1764:1,58,59,60,112;-976,-1744:1,2,57,58,59,60,111,113;-976,-1712:1,56,57,58,59,112,113,168;-976,-1687:58;-987,-1549:1;-987,-1530:;-977,-1452:58,59;-986,-1328:1;-990,-1308:;-975,-1185:1,59,116;-977,-1169:1,58;-973,-1139:1,57,58,59,60,114,115,116,173;-963,-1117:56,57,58,114,115,116;-969,-1034:1,2,3,59,60,115,116,117;-976,-1008:1,2,3,58,59,115,117;-976,-977:1,2,58,59,60,116,117,172;-976,-945:1,58,59,117;-976,-917:57,58,59,115;-976,-867:1,2,3,59,60;-977,-848:1,2,58,59,116,117;-977,-817:1,57,58,115,116;-973,-797:57,58,115,116,172;-990,-755:;-966,-738:1,2,3,59;-975,-718:1,2,3,57,58,59,115,116,171;-977,-689:1,2,3,56,57,58,59,114,115,116,171;-977,-656:1,2,3,55,56,57,58,59,114,115,116,171;-976,-625:1,2,3,55,56,57,58,59,114,115,116,171;-974,-590:1,2,5,55,56,57,58,59,114,115,116,171;-976,-560:1,4,55,56,57,58,59,114,115,116,171;-976,-529:3,55,56,57,58,114,115,117,171;-967,-488:3,4,5,58,60,115,172;-987,-484:2,3,4,58;-978,-507:53,54,55,112,114,169;-977,-464:1,2,4,56,57,58,114,115,170;-975,-433:1,3,5,55,56,57,58,113,114,115,170;-972,-400:2,4,5,54,55,56,57,114,115,170;-988,-406:;-973,-370:2,3,4,53,54,55,57,112,113,169;-988,-368:;-977,-336:1,2,52,53,54,55,56,113;-976,-305:1,54,55,57,113,168;-974,-274:53,54,56,111,112,168;-973,-238:1,3,54,56;-973,-206:2,53,55;-976,-171:2,3,4,56,57,58,111,112,113,168;-978,-189:51;-976,-145:1,2,3,53,55,56,57,110,111,112;-975,-113:1,2,53,54,55,110,111,112,167;-974,-84:1,53,55,58,111,112;",
+"-965,-54:53,55,57,113,167;-985,-44:1;-976,-17:54,110;-947,-1968:1,55,112;-952,-1945:;-947,-1867:1,2,54,55,111;-945,-1841:1,53,54,110,170;-949,-1815:;-945,-1763:1,2,3,54;-945,-1744:1,2,3,53,55,56;-944,-1713:1,2,54,55,56,110,170;-944,-1681:1,52,53,54,55,109,110,111,170;-941,-1659:52,53,54,109,110,170;-930,-1563:55;-945,-1446:1,55,57,114,115,174;-941,-1437:54,56,113;-938,-1225:1,57,58;-935,-1215:56,57;-946,-1167:1,2,3,57,58,59,115,116;-945,-1137:1,2,56,57,58,59,115;-943,-1106:1,55,56,57,58,59,114,115;-938,-1073:1,2,3,55,56,57,58,114;-943,-1039:1,2,3,55,56,57,59,113;-944,-1009:1,2,3,56,57,59,114;-944,-976:1,2,55,56,57,58,113,114;-944,-944:1,57,58,59,112;-941,-914:55,56,57;-946,-843:1,2,58,59,60;-944,-817:1,57,58,59,112,115;-943,-793:56,57,58,113;-936,-743:;-945,-714:1,2,3,58,59,60,114,115,174;-944,-689:1,2,3,57,58,59,60,113,114,115,175;-944,-656:1,2,3,56,57,58,59,60,113,114,115,175;-945,-625:1,2,3,56,57,58,59,60,113,114,115,175;-945,-592:1,2,3,56,57,58,59,60,113,114,115,175;-944,-561:1,2,56,57,58,59,61,113,114,115,175;-944,-528:1,56,57,58,60,113,114,115,175;-944,-507:56,57,59,113,114,176;-944,-489:1,2,3,57,59,114,115;-944,-464:1,2,3,56,58,59,113,114,115,175;-945,-433:1,2,3,55,57,58,59,60,113,114,175;-944,-401:1,2,56,57,58,59,113,114,115,175;-945,-369:1,56,57,58,113,114,177;-944,-336:1,58;-944,-305:1,3,58,59,113,114;-944,-273:2,58,114,115,177;-948,-238:2,58;-936,-254:55,56,112;-952,-213:;",
+"-936,-204:1,3,56,57,58,111,112,113,175;-944,-176:1,2,3,55,56,57,111,112,113,175;-944,-145:1,2,3,54,55,56,57,58,111,113;-945,-113:1,2,54,55,56,57,111,112,175;-944,-81:1,55,56,57;-943,-49:2,54,55,56,58,114;-946,-9:56;-936,-30:54,110;-907,-1971:57;-920,-1861:1,57,58;-913,-1843:1,56,57,117;-898,-1818:55,56,116;-920,-1741:2,3,4;-899,-1732:1,2,3,56,57,116;-913,-1712:1,2,55,56,58,115,116,117;-912,-1681:1,54,55,56,117,171;-912,-1658:55,56,116;-909,-1581:1,57;-909,-1556:57;-911,-1451:2,59,61,119;-902,-1410:2,59,60,120;-910,-1431:56,57,58,117;-902,-1402:57,58,117;-920,-1227:1,2;-911,-1199:1,2,3,58,59,60,118,119;-912,-1168:1,2,57,58;-913,-1137:1,2,57,58;-914,-1104:1,3,58;-913,-1073:1,2,3,57;-919,-1041:1,2,3,56;-914,-1007:1,2,3,56,58;-912,-976:1,56,57,116,117;-913,-945:1,55,56,115;-916,-914:1,54,55;-906,-881:1,55,56;-910,-843:1,2,54,55,115;-914,-816:1,53,56,57;-915,-795:55,56,115;-902,-744:1,2,3,56,58;-911,-718:1,2,3,55,56,57,58,116,118;-913,-688:1,2,3,54,55,56,57,58,115,117,118,162;-913,-656:1,2,3,54,55,56,57,58,116,117,118,162;-912,-625:1,2,3,54,55,56,57,58,116,117,118,162;-913,-593:1,2,4,54,55,56,57,58,116,117,118,162;-912,-560:1,3,54,55,56,57,58,116,117,118,162;-912,-528:2,54,55,56,57,116,117,119,162;-912,-490:2,3,4,57,58,59,119;-915,-508:53,54,55,115,117;-913,-465:1,2,3,55,56,57,58,115,117,118,162;-912,-433:1,2,3,54,55,56,57,58,116,117,118,162;",
+"-913,-400:1,2,54,55,56,57,116,117;-912,-369:1,54,55,56,57,58,116,119;-911,-338:1,54,55,56,57,118,119,120,162;-913,-304:1,56,57,58,118,120;-912,-272:1,54,55,56,57,118,119,120,162;-908,-242:1,54,55,56,118,119,163;-913,-208:1,2,3,54,55,56,57,58,119,120,164;-912,-177:1,2,3,54,55,56,57,58,118,119,120,164;-913,-145:1,2,54,55,56,120;-913,-113:1,54,55,56,58,119,164;-913,-81:1,55,56,57,60,120;-912,-48:2,55,56,58;-914,-6:56;-903,-28:53,54,56;-870,-1986:1,57,59,119;-878,-1969:56,57;-880,-1835:1,2,60,61,62;-879,-1810:1,59,60,61,118;-870,-1779:1,58,59,60,61,62,117;-876,-1740:1,58,59,60,61,62,116;-880,-1712:1,59,60,61,62,116;-880,-1680:1,60,61,62,115;-878,-1650:1,58,59,60;-870,-1615:1,3,58,60;-881,-1584:1,60,61;-874,-1553:1,59,60,61;-874,-1528:59,60;-877,-1477:1,60;-881,-1456:1,59,60;-881,-1423:1,58,60,61;-881,-1399:60;-869,-1222:1,2,3,60,61,109;-878,-1198:1,2,59,60,61,109;-884,-1170:1,58,60;-884,-1139:60,109;-895,-1074:;-878,-1001:1,60,61;-881,-976:1,60,61;-883,-947:58,59,60;-878,-877:1,60,61,105,106;-885,-850:59;-867,-848:60,61,62,105;-877,-808:1,60,61,105,107;-882,-795:58,59,60,104;-890,-750:1;-881,-718:1,2,3,60,62,63;-881,-689:1,2,3,58,59,61,62,63,106,107,136;-880,-657:1,2,3,58,60,61,62,63,105,106,107,136;-880,-625:1,2,3,59,60,61,62,63,105,106,107,136;-881,-593:1,2,3,59,60,61,62,63,105,106,107,136;",
+"-881,-560:1,2,59,60,61,62,64,105,106,107,136;-880,-529:1,59,60,61,63,105,106,108,136;-881,-508:59,60,62,105;-881,-490:1,2,3,60,62,63,107;-880,-464:1,2,3,59,61,62,63,104,106,107;-880,-433:1,2,3,58,60,61,62,105,106,136;-881,-401:1,2,3,59,60,61,105;-881,-368:1,2,3,59,63,64,65,107;-881,-336:1,2,3,63,64,65,106,138;-880,-305:1,2,3,61,63,64,65,107,141;-881,-273:1,2,3,61,62,63,64,65,105,106,108,142;-881,-241:1,2,3,61,62,63,64,105,107,109,143;-881,-208:1,2,3,62,63,64,65,106,108,109,144;-880,-177:1,2,3,61,62,63,64,65,107,108,109,145;-881,-145:1,2,3,61,62,63,64,107,108,109,146;-881,-113:1,2,61,62,63,107,108,109,147;-880,-80:1,61,63,64,110;-883,-50:2,3,63;-877,-8:63,109,148;-894,-26:;-873,-31:62,106;-858,-1986:1,62;-850,-1970:1,61;-849,-1940:1,2,3,60;-851,-1904:1,2,3;-854,-1873:1,2,3;-854,-1840:1,2,3;-850,-1808:1,2,3,57,58;-849,-1777:1,2,3,57;-855,-1745:1,2,3,55,56;-852,-1711:1,2;-849,-1680:1,55;-854,-1652:1,54;-864,-1613:1;-850,-1582:1,53,54;-849,-1553:1,53;-850,-1526:53;-862,-1476:1,2;-855,-1453:1;-851,-1427:1;-863,-1404:;-854,-1222:1,2,49,50;-849,-1200:1,48,49,50;-844,-1172:1,47,48,49;-845,-1132:1,47,48,49,85;-847,-1109:46,47,48,84;-853,-1006:1;-859,-980:1;-863,-956:;-847,-903:1,45,46;",
+"-848,-886:44,45;-849,-848:1,2,45,47;-850,-815:1,45,47;-845,-796:44,46;-857,-745:1;-859,-724:2;-836,-712:1,2,3,44,45,46,47,76;-848,-688:1,2,3,43,44,45,46,47,75,76;-848,-657:1,2,3,43,44,45,46,47,74,75,76;-849,-625:1,2,3,43,44,45,46,47,74,75,76;-848,-593:1,2,4,43,44,45,46,47,74,75,76;-848,-561:1,3,43,44,45,46,48,74,75,76;-848,-528:2,43,44,45,47,74,75,77;-845,-490:2,3,4,45,47,48,75,77,124;-854,-507:42,43,45;-849,-464:1,2,43,45,46,73,76;-849,-433:1,42,44,45,74,75,127;-857,-410:43,44;-844,-396:1,44,45,74,76,126;-844,-376:43,44,73,75,128;-853,-358:1,43,44,45,76;-848,-337:1,2,3,43,44,78,79;-848,-304:1,2,3,42,43,44,78;-849,-273:1,2,3,42,43,45,47,77,79;-848,-240:1,2,3,42,44,46,47,80,82;-848,-209:1,2,3,43,45,46,47,79,81,83;-849,-177:1,2,3,42,44,45,46,47,80,82,84;-848,-144:1,2,43,44,45,46,81,83;-849,-113:1,43,44,45,82,84;-845,-81:1,45,83;-849,-49:2,43,44,46;-848,-13:44,46,85;-849,-30:42;-831,-1962:;-828,-1800:1;-828,-1786:;-829,-1679:;-821,-1578:1;-818,-1552:1;-823,-1526:;-830,-1190:1,2,3;-825,-1166:1,2;-819,-1136:1,37,38;-816,-1106:36,37,82;-829,-900:1,2,4;-825,-881:1,3;-823,-847:2;-818,-808:2,34;-820,-830:;-818,-793:;",
+"-818,-739:1,2,3;-820,-720:1,2,3,32;-817,-688:1,2,3,30,31,32;-816,-657:1,2,3,29,30,31,32;-817,-625:1,2,3,28,29,30,31,32;-816,-592:1,2,4,28,29,30,31,32;-816,-561:1,3,28,29,30,31,33;-816,-529:2,28,29,30,32,82;-817,-489:2,3,30,84;-815,-508:27,28,30,80;-816,-465:1,28,30,31,82,83;-816,-433:1,27,29,30,32,33,81,82,131;-816,-399:1,3,29,30,32,33,82,85;-816,-371:1,2,29,31,32,81,84,85;-818,-336:1,32,35;-816,-304:1,31,34,35,37;-819,-276:2,34,36;-806,-261:2,34,36,85;-821,-235:2,3,4,36,38,40;-809,-249:32,34;-817,-209:1,2,3,34,36,38,40;-816,-177:1,2,3,33,35,37,39,41;-816,-145:1,2,4,34,36,38,40,41;-817,-113:1,3,35,37,39;-818,-81:2,39;-819,-35:2,40,41;-817,-52:;-817,-17:39;-769,-1804:;-791,-1099:1,45,46,47;-777,-1078:45,46,94,95,96,146;-798,-803:;-784,-685:1,2,3;-784,-656:1,2,3;-784,-624:1,2,3;-784,-593:1,2,4;-784,-561:1,3;-784,-528:2;-786,-487:2,3,5,49,54;-784,-506:50;-785,-464:1,3,47,52,53,55;-784,-433:2,46,51,52,54,101,102,156;-786,-396:2,3,52,55,56;-773,-413:49,50,52,99,100,155;-785,-369:1,50,53,54;-780,-347:49,52,53;-792,-330:3;-770,-325:1,4,6,52,57,100;-780,-304:3,5,7,51,54,56,58;-798,-316:;",
+"-797,-293:2;-783,-271:2,4,6,49,51,55;-798,-286:;-782,-243:2,4,6;-796,-229:2;-778,-209:2,4,6;-797,-208:2;-776,-176:2,4,7;-795,-178:2;-779,-144:2,5,6;-797,-147:2;-781,-112:3,4,5;-796,-125:;-797,-81:;-778,-80:1,2;-782,-48:1;-785,-17:;-740,-2095:43,44,45,90;-742,-1993:1,45,90,145;-742,-1973:44,45,89;-740,-1909:45,47,48,91,148;-748,-1189:1,2,3,50,51,52,102;-747,-1168:1,2,3,49,50,51,52,101,102,159;-747,-1136:1,2,3,48,49,50,51,52,100,101,102,159;-746,-1103:1,2,3,48,49,50,51,52,100,101,102,159;-752,-1073:1,2,3,48,49,50,51,52,100,101,102,159;-748,-1042:1,2,3,48,49,50,51,52,100,101,102,159;-746,-1007:1,2,48,49,50,51,100,101,102,159;-746,-977:1,48,49,50,100,101;-748,-957:48,49,100;-742,-716:1,2,3,52,53,54,106,164;-742,-688:1,2,51,52,53,54,106,107,164;-744,-659:1,50,51,52,53,54,105;-740,-633:50,51,52,105,106,107;-740,-591:1,51,52,53,54,105,106,107,165;-741,-565:50,51,52,53,105,106,107,165;-746,-485:4,53;-766,-485:5;-747,-498:52;-763,-502:;-745,-465:49,51;-757,-470:;-766,-465:1;-753,-430:2,49,51,104,105,167;-766,-388:3,4;-750,-402:1,47,48,103,166;-745,-369:5,46,48,102,103;-764,-367:1;-763,-344:;-753,-330:5,48;",
+"-741,-323:2,46;-744,-349:43,44,98,100;-756,-305:4,44;-740,-303:45;-765,-315:;-746,-292:;-757,-284:44;-713,-2211:1,46,47;-715,-2201:45,46;-708,-2159:1,46,102,103,166;-717,-2124:1,2,45,46,47,102;-721,-2097:1,44,46;-722,-2075:44,45;-720,-1999:1,45,100,167;-722,-1969:2,45,46,103;-732,-1922:2;-707,-1949:43,44,45,99,100,101,102,166;-721,-1903:1,44,101,166;-716,-1887:42,44;-714,-1641:1,51,52,53,109,110,173;-715,-1627:50,51,108,109,173;-731,-1186:1,2,3,52,53;-721,-1168:1,2,3,51,52,53,109,110,175;-720,-1136:1,2,3,50,51,52,53,108,109,110,175;-720,-1105:1,2,3,49,50,51,52,53,108,109,110;-720,-1073:1,2,3,49,50,51,52,53,108,109,110,175;-721,-1041:1,2,49,50,51,52,53,108,109,110,175;-720,-1008:1,49,50,51,52,108,109,175;-721,-979:49,50,51,108;-718,-909:1,52;-720,-883:1,53;-716,-854:53;-721,-719:1,2,3,54,112,113,182;-721,-688:1,2,3,54,55,112,114;-721,-656:1,2,3,52,53,54,56,113;-720,-625:1,2,3,52,53,54,55,56,113,183;-720,-593:1,2,53,54,55,56,112,113,114,183;-720,-561:1,52,53,54,55,112,113,114,183;-713,-540:52,53,54,112,113;-719,-485:2,54,56;-719,-496:54;-718,-467:1,52,54,55;-720,-431:1,2,55,56,57,118;-720,-401:1,2,54,55,56,118,119,183;-720,-368:1,53,54,55,57,118,183;-714,-340:3,53,56,117;-729,-329:;-733,-338:;-726,-305:;-709,-299:1,51,54,56,121;",
+"-717,-272:50,55,120;-691,-2274:1;-680,-2255:1,55;-687,-2223:1,55;-695,-2193:1;-688,-2159:1,56,57,119,120,184;-688,-2129:1,54,55,56,119;-699,-2104:54;-689,-1998:1,2,3,55,56,122,123,186;-689,-1968:1,2,54,55,56;-689,-1937:1,55,56,57,58,59;-687,-1908:1,54,56,57,58,59,122,123,186;-687,-1870:1,55,57,121,122,186;-687,-1839:1,57,58,122,123;-682,-1820:56,57,121;-680,-1769:1,57,123,186;-682,-1757:56,58,121;-689,-1737:1,2,56,58;-684,-1712:1,57,58;-682,-1694:56,57;-688,-1643:1,2,57,58,59,122,123;-687,-1617:1,56,57,58,121;-686,-1597:56,57;-688,-1167:1,2,3,57,58,59,60,123,124,125,186;-689,-1137:1,2,3,56,57,58,59,60,123,124,186;-688,-1104:1,2,3,56,57,58,59,60,123,125;-689,-1072:1,2,3,56,57,58,59,60,124,125,186;-689,-1041:1,2,56,57,58,59,123,124,186;-689,-1008:1,56,58,123,124,186;-695,-984:56,57;-684,-941:2,57,58,124,127;-685,-902:2,58;-684,-928:55,56,57,122;-683,-893:56,57;-692,-847:1,57;-682,-830:56;-688,-719:1,2,57,58,61,126,128;-689,-688:1,56,58,60;-688,-657:1,57,59,60,61,130;-687,-623:1,2,3,56,58,59,60,129,130;-689,-592:1,2,59,60,61,128,129,130,187;-689,-561:1,57,58,59,60,128,129,188;-690,-537:57,58,59,128;-689,-489:2;-701,-496:;-693,-473:;-687,-459:62;-688,-429:1,63,127,129;-689,-401:1,59,62,63,127,129,187;-688,-368:2,62,63,128,188;",
+"-690,-334:3;-693,-348:60,61,63,126;-680,-326:1,64;-692,-304:2;-676,-305:63,128;-692,-276:65;-651,-2278:1,65,66,67,130;-651,-2254:1,64,65,128,129;-660,-2239:63,64;-649,-2221:1,2,3,62,63,64,65,66;-656,-2192:1,62,63,64,65,66;-656,-2161:1,62,64,65,128,187;-656,-2129:63,64,127;-655,-1997:1,66,67,68,69,130,131,132,188;-652,-1973:2,65,66,67,68,69,130,131;-670,-1955:1;-655,-1941:66,131;-669,-1922:1,2,3;-657,-1903:1,65,66,67,129,185;-657,-1873:1,63,64,65,128,129,130;-658,-1836:1,65,66,129,185;-655,-1813:63,64,65,128,129,185;-656,-1776:2,65,66,129;-664,-1736:2,3;-651,-1748:1,63,64,67,127;-657,-1713:1,2,65;-664,-1690:;-651,-1678:1,2,61,63,64,65,66,129;-656,-1648:1,62,63,64,65;-659,-1621:62,63,64;-653,-1194:1,2,3,66,67,68,129,182;-657,-1169:1,2,3,65,66,67,127,128,129,182;-657,-1136:1,2,3,64,65,66,68,127,128,129,182;-656,-1104:1,2,3,64,65,66,67,68,127,128,129;-656,-1073:1,2,64,66,67,68,127,128,129,182;-656,-1041:1,64,65,66,67,68,128,129;-657,-1012:64,65,66,127;-656,-961:1,67,70;-656,-945:1,66,69;-658,-909:1,67,68;-654,-882:68,69;-656,-841:1;-650,-825:;-654,-744:1,2,4,69,71,129;-657,-721:1,3,68,70,128;-658,-688:2;-645,-654:67,69,70,71,128,129,130,182;-663,-661:1;-657,-624:1,2,3,4,70,71,72,129;-657,-593:1,2,3,69,70,71,72,128,130;",
+"-657,-561:1,2,68,69,70,71,127,129,130;-669,-542:68;-642,-540:67,68,69,127,128;-647,-503:69,129,179;-666,-489:5;-655,-488:;-643,-486:1,4,5,67,69,125,127,175;-650,-462:3,4,5,66,67,68,126,127;-669,-464:;-667,-477:;-656,-432:1,2,63,64,65,66,123;-657,-400:1,64,65,66,124,126;-658,-370:2,5,64,65,123,125;-644,-355:65,67;-655,-333:3,5,65,69;-644,-346:66;-669,-333:;-656,-306:2,62,65;-647,-282:66;-662,-286:;-670,-280:;-624,-2276:1,2,3,64,65,122,123;-626,-2258:1,2,63,64,121;-629,-2224:1,64;-633,-2193:1,2,3;-626,-2159:1,2,64,66,123,124,163;-624,-2129:1,63,64,65,66,122,124;-618,-2101:1,62,63,64,65,122,123;-612,-2063:1,2,3,64,65;-619,-2028:1,2,3,63,64,65,66;-624,-2000:1,2,3,62,63,64,65,121;-625,-1969:1,2,3,62,63,64,120;-626,-1936:1,2,3,62,64,66;-624,-1904:1,2,3,64,65,66,119,120;-624,-1872:1,2,63,64,65,66,119;-624,-1840:1,62,63,64,120;-625,-1810:1,62,63,64;-625,-1774:1,64;-629,-1747:2,63;-613,-1738:1,63,64,119;-625,-1713:1,2,3,63;-627,-1679:1,2,3,64;-626,-1649:1,2,63,64;-627,-1617:1;-623,-1595:;-618,-1218:1,62;-626,-1197:1,2,3,62,63;-624,-1169:1,2,61,62,63,64,115,116,146;-625,-1136:1,60,62,63,64,116,146;-624,-1105:1,2,3,60,61,62,63,64,115,117;",
+"-625,-1073:1,2,3,60,61,62,64,116,117,146;-625,-1040:1,2,62,63,64,117;-624,-1009:1,60,61,62,63,115,116,117,146;-620,-988:61,62,115,116,146;-634,-944:3;-614,-900:3,63,64,65;-634,-904:3;-634,-927:;-621,-876:2,60,61,62,114,115;-634,-893:;-614,-848:1,58,59,60,112,113;-621,-824:58,59,60,112;-626,-743:2,60;-619,-715:2,3,4,60,61,62,113;-632,-726:58;-623,-688:1,2,58,59,61,111,113;-625,-657:1,57,58,59,60,62,110,112,113,140;-622,-627:57,58,59,61,111,112;-633,-613:1,3,59,61;-625,-592:1,58,60,61;-625,-561:1,57,59,60;-627,-539:56,58,59;-625,-505:60,110;-624,-489:1,2,3,58,60,61,108,111,137;-624,-464:1,2,57,59,60,61,107;-624,-433:1,56,58,59,60;-624,-400:1,57,58,59,61,64;-623,-371:58,60,63;-633,-354:2;-631,-325:3,4;-623,-347:;-625,-338:58;-626,-306:1;-617,-285:;-631,-280:;-593,-2276:1,58,59;-592,-2267:57,58;-593,-2216:1,58,59;-590,-2197:1,2,3,57,58;-592,-2158:1,2,59,60,61,99;-592,-2129:1,58,59,98;-594,-2102:1,59;-606,-2063:1;-606,-2035:1;-593,-1998:1,2,57;-593,-1971:1,56,57,58;-589,-1935:1,56,57;-594,-1906:1,3,55,56;-599,-1870:1,2,56;-595,-1843:1,56;",
+"-597,-1812:56;-606,-1764:;-593,-1740:1,56;-592,-1714:1,55,56;-595,-1694:;-592,-1673:1,55,87;-594,-1655:54,86;-603,-1219:1,2,3,56;-593,-1200:1,2,3,54,85;-593,-1168:1,2,54,55,56,84;-592,-1137:1,54,55,84,85,110;-593,-1105:1,2,3,54,55,83,85;-592,-1073:1,2,3,52,53,54,55,56,83,84,85,110;-593,-1041:1,2,3,52,53,54,55,83,85;-592,-1008:1,2,3,52,53,54,55,56,83,84,110;-592,-977:1,2,52,53,54,55,56,84,110;-590,-946:1,53,54,55,83,84,85,110;-584,-921:52,53,54,83,84,110;-601,-901:1,2,3;-595,-878:1,2,53,54,56,84;-592,-849:1,52,53,55,82;-588,-825:54;-605,-742:;-595,-717:1,2,3,53;-593,-689:1,2,4,52,54,55;-592,-656:1,3,51,53,54,81,82;-593,-625:2,50,52,53,80;-597,-588:2,3;-590,-604:50,51;-595,-561:1;-600,-542:;-592,-489:2,3,50,53,79,108;-594,-507:48,50;-597,-467:1,48,51;-602,-434:1,3,6;-601,-399:2,5;-584,-397:2;-600,-371:3;-585,-366:;-604,-327:2;-606,-350:;-602,-302:1;-603,-284:;-562,-2275:1;-563,-2263:;-560,-2218:1;-560,-2202:;-574,-2193:;-561,-2156:1,2,40;-564,-2129:1,39;",
+"-563,-2100:;-565,-1995:;-570,-1934:1;-572,-1914:;-562,-1860:1,35;-558,-1844:1,34;-561,-1819:;-552,-1736:2,3,4,33,34,35;-575,-1736:1;-558,-1713:1,2,31,32,33,59,94;-560,-1679:1,31,32;-552,-1652:;-570,-1197:1,2,32;-561,-1168:1,30,31,32,57;-560,-1136:1,29,30,31,32,56,57;-561,-1105:1,2,3,28,29,30,55,56,57,99;-560,-1072:1,2,3,28,29,30,31,32,56,99;-561,-1041:1,2,3,28,29,30,31,55,57;-560,-1009:1,2,3,28,29,30,31,32,56;-560,-976:1,2,28,30,31,55,56,57,99;-561,-944:1,29,30,31,56,57,99;-559,-918:28,30,55,56,99;-562,-869:1,3,30,31,58;-566,-852:1,2,30;-564,-822:;-574,-828:;-569,-688:2,3;-546,-690:28,29,30,56,57;-561,-655:1,28,29;-564,-632:28;-557,-513:2,28,29,58,60;-561,-492:3,29,58,99;-565,-511:27,56;-572,-470:;-569,-480:26;-547,-396:1,2,27,28,29,59,61;-546,-368:1,25,26,27,28,29,58,60;-547,-336:25,26,27,28,60,99;-542,-2151:;-544,-1839:;-535,-1739:1,2;-529,-1712:1,27,62,111;-542,-1693:;-536,-1161:1,2,3,27,28;-529,-1136:1,2,3,26,27,28,70;-529,-1105:1,2,25,26,27,69;-529,-1073:1,3,24,25,26,68,69,121;-534,-1041:1,2,3,24,28;-528,-1009:1,2,3,26,27,28,70;-528,-976:1,2,25,26,27,28,69,70;",
+"-529,-945:1,24,25,26,68,69;-528,-916:24,26,68,69,70,119;-531,-866:1,27,28,70;-528,-857:27;-522,-708:1,29,30;-530,-691:1,28,29;-536,-656:1;-529,-625:29;-524,-517:1,30,32;-524,-510:29,31,70;-529,-495:29,70;-524,-424:1,2,3,31,33,35,72,120;-528,-400:1,2,3,30,32,34;-530,-369:1,2,31,33;-529,-337:1,33,34,72,120;-540,-319:;-518,918:1,33,34,73,75;-518,933:32,33,72,74,122;-495,-1712:35,37,84,86;-483,-1350:40,41,89,91;-501,-1130:1,2,44,45;-497,-1104:1,43,44,45,96;-496,-1073:1,42,43,44,95,96;-484,-1044:41,42,43,94,95,96,145;-502,-1000:1,2,44,45;-497,-976:1,43,44;-497,-946:1,42,43;-498,-911:1,43,44,93,94;-487,-892:42,43,92,93,143;-497,-866:1,43;-495,-855:42;-485,-743:1,43,44,45,93;-487,-724:2,41,42,43,44,45,93;-504,-708:1,2,3;-500,-688:1,2,42;-499,-658:1,41,42,90,91,138;-502,-626:;-482,-625:40,41,89;-498,-517:2,41;-497,-498:41,88;-504,-510:;-494,-453:1,40,42,90;-494,-432:2,39,41,89,136;-488,-396:2,41,42,89,90,136;-510,-400:2;-493,-375:39,40,87,88,135;-511,-379:;-496,-333:1,39,87;-492,-318:38;-497,916:1,40,42,90;",
+"-498,937:39,41;-461,-1765:1,49,98,100;-462,-1749:49,97,99,100,144;-465,-1711:2,49,51;-458,-1675:2,49,51,52,99;-465,-1692:47,49;-452,-1653:1,47,49,50,97;-453,-1620:46,48,49;-453,-1381:1,2,3,50,51,99,100;-461,-1358:1,2,3,49,50,51,52;-463,-1329:1,2,49,50,51,52;-460,-1300:1,48,49,50,51;-451,-1267:1,48,49,50,98,100;-453,-1236:48,49,50,51;-469,-1098:1,2,3,53,54;-465,-1073:1,2,52,53,54,103;-464,-1042:1,51,52,53,102,103;-451,-1012:50,51,52,101,102,153;-477,-969:1;-477,-949:;-465,-903:1,50,51;-462,-886:1,49,50,100;-466,-853:49,50,99;-458,-784:1,2,3,50,51;-466,-751:1,2,3,49,50;-467,-721:1,2,3,51;-465,-688:1,2,49,50,96,97;-464,-657:1,48,49,95,96,146;-471,-631:47,48;-468,-520:;-464,-504:47,48,94;-474,-450:2,50,51,97;-454,-458:1,46,47,49;-464,-433:1,46,48,93,95;-464,-398:1,46,47,48,49,50,95,96,147;-463,-372:1,47,48,94,95,149;-465,-340:48;-457,854:1,49,50;-455,883:2,48,49,95,96,151;-465,914:2,3,49,50,51;-457,898:46,47,48,93,94,150;-463,942:1,48,49,50,95,97;-458,971:1,47,48,49,96,151;-452,998:46,47,48,95;-460,1075:1,2,3,48,49,50,51,95,96;-464,1103:1,2,3,47,48,49,50,51,95,96;-464,1135:1,2,3,47,48,49,50,51,95;-463,1168:1,2,47,48,49,50,51,95;-463,1199:1,47,48,49,50,94,95;-456,1222:47,48,49,93,94,95,145;",
+"-431,-1766:1,4,49,51,96;-432,-1745:1,3,48,50,51,95,145;-432,-1711:1,2,48,50;-430,-1678:2,3,49,50,51,95,97;-444,-1693:;-436,-1650:1,48,49;-442,-1625:;-420,-1596:48,49,96;-432,-1388:1,2,49,50,100;-434,-1362:1,48,49,98;-442,-1328:1,2;-438,-1294:1,49,50;-435,-1265:1,48,49,50,51,99;-427,-1232:1,48,49,50,99;-430,-1211:47,48,49;-420,-1158:1,49,50,52,102;-424,-1139:49,51,100,101;-437,-1066:1,2,51,52;-433,-1041:1,50,51,102;-433,-1009:49,50,101;-445,-902:1,2,3;-432,-880:1,2,3,49,50,100;-435,-848:1,2,48,49;-435,-818:1;-444,-788:;-434,-683:1,47,48,98;-433,-658:46,47,97;-431,-517:1,2,47,48,100,101;-434,-498:1,46,47;-440,-463:2;-420,-452:1,46,48;-433,-433:1,45,47;-434,-399:1,47,48,99,102;-435,-372:1,46,47,98,101;-441,-340:;-433,825:1,46;-441,849:1;-435,882:1,46,47,102,103;-432,912:1,46,48;-436,945:1,2,3,48,49;-433,975:1,2,3,47,48,102,103;-433,1007:1,2,3,46;-432,1043:1,2,3,47,48,49;-433,1071:1,2,3,46,47,48;-433,1103:1,2,3,46,47;-435,1136:1,2,3,45,46;-435,1168:1,2,47;-433,1200:1,45,46,47,97;-431,1229:44,45,46,96,97,151;-408,-1766:2,49;",
+"-390,-1762:1,2,3,46,47,48;-400,-1745:1,44,45,47,95;-400,-1713:1,43,46,47;-403,-1683:1,47;-400,-1647:1,48,49,50,97;-397,-1614:1,46,47,48,49,94,96,97;-412,-1598:46;-402,-1386:1,50;-404,-1369:49,50;-396,-1324:1,2,3,50;-400,-1296:1,2,3,49,51;-400,-1264:1,2,3,51,99;-403,-1231:1,2,51;-401,-1205:1,50;-399,-1165:1,52,53,101;-401,-1137:2,50,51,52;-389,-1102:52,53,100,150;-408,-1119:49,50;-405,-1035:1,52;-404,-1013:51;-400,-909:1,51,52,103;-408,-884:;-404,-676:1,51,52;-400,-659:50,51,105;-401,-516:1,53,54,108;-399,-500:52,53,106,159;-413,-453:2;-388,-424:2,3,53,54;-412,-434:;-400,-399:1,51,52;-401,-371:54;-400,825:1;-391,849:1,2,56,57,58;-398,882:1,55,56,57;-401,898:54,55,56;-391,908:55,56,105,153;-402,915:1,55,56,104,105;-396,950:1,55,56,152;-401,974:53,54,55,103;-415,1051:1,2;-413,1073:1;-414,1094:;-407,1208:1,2,52,53;-401,1232:1,51,52,106,107,154;-394,1250:50,51,105,106;-365,-1766:1,2;-368,-1744:1,2,50;-365,-1713:3,50;-383,-1724:;-382,-1708:;",
+"-378,-1693:;-357,-1668:1,2,3,47,48,101;-367,-1647:1,2,46,47,48,100,101;-369,-1616:1,45,46,47,48,49;-364,-1597:47,48,101,144;-354,-1482:1,48,49,50,102,103,144;-355,-1466:48,49,101,102;-370,-1384:1,49,50;-366,-1368:48,49;-377,-1323:2;-357,-1285:2,3,49,50,99;-380,-1308:;-368,-1263:1,47,48;-373,-1234:46,47;-358,-1223:1,2,3,47,48,49,50,98;-366,-1199:1,2,46,47,48,49,97;-370,-1169:1,46,47,48,49;-371,-1143:48;-369,-1101:1,48,98,99,135;-368,-1088:47,97;-383,-1020:;-367,-907:1,51,136;-359,-893:51,101;-369,-654:1,54,55,105;-368,-635:54,103;-357,-616:1,53,54,103,105;-357,-600:52,53,102,104;-369,-516:1,2,54,55,56;-368,-497:1,54,55,105,106,135;-356,-479:53,54,105;-370,-429:1,54;-380,-407:;-354,-394:1,53,54,55;-354,-371:2,51,52,53,54;-381,-368:;-356,-334:1,2,50,51,52;-362,-303:1,50,52,53,101;-360,-286:51,52,99,100;-373,854:1,2;-373,882:1;-374,899:;-368,916:1,2,49,50,97,98;-369,943:1,48,49,96,97,98,127;-370,970:47,48;-368,1233:1,54,55,56,102,103;-369,1251:53,54,55,102;-337,-1743:1;-341,-1715:;-333,-1675:1,53,54,55;-337,-1649:1,54;",
+"-334,-1622:53,54;-348,-1605:1;-336,-1591:53,96;-329,-1507:1,2,53,54;-336,-1488:1,53,95;-335,-1461:51,53;-344,-1381:1,2,53;-338,-1360:1,2,52,53;-332,-1328:1,2,51,52;-337,-1298:1,50,51;-349,-1275:49;-325,-1250:1,51,90;-335,-1230:1,2,50,88;-341,-1205:1,49;-350,-1183:;-337,-1133:1,2,50,51,52,88;-335,-1103:1,49,50,51;-327,-1083:48,50,86,87;-326,-1030:1,2,3,50,51,52;-332,-1007:1,2,49,50,51;-337,-978:1,48,49,50;-344,-943:1,52;-337,-912:1,50,51,52;-333,-884:1,48,49,50,51;-331,-848:1,2,48,49,50;-334,-817:1,50;-330,-795:49,50;-337,-649:1,2,3,50,51,53;-336,-625:1,2,49,50,52,54;-335,-594:1,48,49,51,53;-326,-561:1,2,3,48,50,52;-333,-526:1,2,49,51,52,53;-337,-498:1,50,51,52,81,102;-347,-479:50;-346,-427:1,2;-346,-400:1;-346,-368:1;-337,-338:1,48,49;-335,-300:1,47,48,49,80;-341,-283:47,48,79;-337,918:1,2,48,49,50,79;-336,943:1,47,48,49,78,79,102;-326,967:46,47,48,77,78;-336,1046:1,2,3,48,49,50;-334,1071:1,2,3,47,48,49,50;-333,1104:1,2,3,46,47,48,49,50;-335,1135:1,2,46,47,48,49,50;-329,1166:1,2,3,46,47,48,49,50;-331,1202:1,2,46,47,48,49;-337,1231:1,46,47,48;",
+"-344,1249:46,47;-308,-1709:1;-310,-1683:1;-315,-1646:1;-318,-1629:;-302,-1586:43;-307,-1507:1,2;-303,-1490:1,42;-306,-1458:41;-317,-1329:1;-317,-1307:;-290,-1252:1,2,39,40,41;-305,-1237:1,38,39;-295,-1198:37,39;-298,-1129:2,3,4;-314,-1127:1,39;-305,-1104:1,2,37,38;-304,-1074:1,2,36,37,38;-303,-1039:1,2,35,37;-309,-1010:1;-318,-989:;-295,-938:1,2,3,35,36;-304,-911:1,2,34,35;-308,-882:1,33;-316,-861:33;-312,-810:1;-316,-796:;-312,-650:1;-314,-622:2,4;-294,-627:2,29,30,31,32,50,52;-311,-592:2;-291,-594:28,29,30,48,50,51;-315,-565:;-319,-515:1;-305,-498:29,50,51,91;-306,-324:1,2,32,33;-304,-304:1,32;-304,-287:30,31;-312,917:1,2,32;-305,944:1,30,31,54,106;-303,967:29,30;-313,1049:1,2,3;-310,1072:1,2;-308,1104:1,3;-306,1136:1,3;-306,1168:1,2;-309,1199:1;-313,1227:;-272,-1587:26,27,28,56,60;-287,-1489:;",
+"-281,-1252:1,2;-279,-1233:1;-281,-1204:;-280,-1101:1;-277,-1075:;-285,-1034:;-284,-939:1;-284,-918:;-276,-642:1,2,3;-274,-624:1,2,20,23;-272,-592:1,19,21;-268,-564:1,18,20,21,23;-265,-526:1,2,3,21,22,23,62,63,127;-272,-496:1,2,21,22,23,61,62,63,127;-265,-467:1,19,20,21,61;-265,-431:1,19,20,21,61,62,63,127;-263,-411:19,21,128;-271,-323:1;-276,-309:;-274,946:1,24,76,144;-274,968:;-263,1279:;-236,-1666:1,2,3,30,31,33,160;-236,-1650:1,29,30,32,34,90,94;-237,-1614:1,28,29,30;-240,-1584:1,29,32,33,91,94;-233,-1564:28,31,32,93;-232,-970:1,37,38,39,103;-232,-944:36,37,38;-247,-611:2,44;-231,-624:41,107;-241,-592:1,41,42,43,107;-240,-562:1,40,41;-241,-529:1,39,40,41,42,43,106,107,173;-241,-496:1,2,39,40,41,42,43,106,107,173;-240,-465:1,39,40,41,42,105,107;-241,-433:1,39,40,41,105,106,173;-240,-395:41,108;-229,433:43,44,45,46,110,111,112,182;-229,506:1,46,47,48,111,112,113;-228,517:45,46,47,111,112,113,182;-226,554:44,45,46,47,111,112,113,182;-228,924:1,52,53,121;-239,942:51,52,119,120,190;-197,-1990:2,3,4,60,61,129,130,202;-201,-2002:;-200,-1967:1,2,58,59,61,127,128,201;-201,-1936:1,57,59,60,61,128;-199,-1909:58,59,60,127,128;-194,-1881:59,60,127,129;",
+"-201,-1741:1,61;-199,-1723:61;-207,-1672:1,3,61,130,131,202;-209,-1649:1,2,59,60,61,62,129;-211,-1612:3,4,62,64,131;-202,-1630:60,62;-194,-1622:60,128,200;-209,-1584:1,59,61,62,63,127;-207,-1555:61,62,127;-201,-1416:1,64,65,66,131,132,203;-196,-1401:63,64,65,130,131,132,203;-197,-1191:1,65,66,133,134;-200,-1170:64,65,132,133;-195,-999:65,66,133,134;-210,-974:1,2,64,65,68,132;-209,-945:1,65;-216,-927:64;-201,-872:1,64,66,67,132,133,205;-202,-854:63,65,66,131;-199,-835:1,65,66,132;-201,-822:64,65,130,131;-215,-619:1;-207,-592:1,64,65,131,132,133;-208,-561:1,63,64,65,66,67,132;-209,-528:1,2,63,65,66,67,132,133;-208,-496:1,63,64,65,66,67,131,132,133;-209,-465:1,63,65,66;-208,-433:1,2,63,65,67,132,202;-208,-400:1,64,65,66,67;-201,-373:1,64,66,131;-202,-349:63,65;-198,378:1,2,3,66,67,68,137,138,208;-206,402:1,2,3,65,66,67,68,136,137,138,208;-208,432:1,2,3,64,65,66,67,68,136,137,138;-204,462:1,2,3,64,65,66,67,68,136;-207,497:1,2,3,64,65,66,67,68,137;-208,527:1,2,3,64,65,66,67,68,136,137;-207,559:1,2,64,65,66,67,68,135,136,137,207;-200,590:1,64,65,66,67,68,135,136,137,207;-198,618:1,64,65,66,67,135,136,137,207;-196,644:64,65,66,135,136,137,207;-197,687:64,65,66,67,135,136,137,207;-198,851:1,67,68,69,138,139,209;-198,873:68,137,138,209;-207,923:1,68,69,139;-208,941:67,68,137,138;-202,1053:1,2,3;-206,1075:1,2,3,67,68,69,138,139;-208,1104:1,2,3,66,67,68,69,137,138;-208,1135:1,65,66,67,68,69;",
+"-200,1166:1,2,65,66,67,68,69,138;-199,1201:1,65,66,67,68,137,138;-198,1222:65,66,67,136,137;-196,1326:68;-177,-1992:1,2,3,69,70,142,143;-176,-1969:1,2,3,68,69,71,141,142,219;-176,-1936:1,2,3,67,68,69,70,71,143;-176,-1905:1,2,68,69,71,141;-176,-1872:1,68,69,70;-176,-1847:67,69,141;-170,-1765:1,2,69,70,71,142;-175,-1744:1,2,68,69,70,71,141,142,219;-175,-1712:1,67,68,69,70,140,141,142,219;-176,-1680:1,68,69,70,71,140,141,142,219;-173,-1651:2,4,5,67,68,69,70,140,141,142,219;-186,-1636:2;-175,-1614:2,3,67,68,69,140,141,218;-187,-1631:;-175,-1585:1,65,66,67,68,69,139,218;-177,-1553:1,66,67;-174,-1521:1,2,67,69;-166,-1490:1,65,66,67,139,140,219;-167,-1456:1,67,68,69,138,139,140;-174,-1420:1,2,66,67,68,69,138,139,140,220;-176,-1393:1,65,66,67,68,138,139,140,220;-170,-1375:65,66,67,138,139,220;-175,-1196:1,67,68,69,140;-179,-1175:66,67,68;-175,-1002:1,68;-176,-985:67,68;-179,-940:2,68;-179,-898:2,3,68,69;-164,-921:66,141;-177,-880:1,2,66,67,139;-176,-849:1,65,66,67,68,140,141,224;-176,-817:65,66,67,139,140;-165,-610:1,2,3,67;-176,-592:1,2,3,66,67,68;-176,-561:1,2,3,66,67;-177,-529:1,2,3,66,67,69;-177,-497:1,4,66,67,68,69;-176,-464:1,3,65,67,68,137,138;-176,-433:1,2,65,66,67,68,136,137,220;-174,-398:2,65,66,67,137;-186,-411:64;-180,-371:64;-172,-207:65,66,136;-175,371:1,2,3,71,72,73,142,143;-177,399:1,2,70,71,72,73,141,142;-176,431:1,69,70,71,72,141,143;",
+"-182,460:1,3,69,70,71;-180,498:1,2,3,71,72;-177,528:1,2,3,70,71,72,142;-176,559:1,2,3,69,70,71,72,141,142;-177,591:1,2,3,68,69,70,71,72,140,141,142,224;-176,623:1,2,3,68,69,70,71,72,140,141,142,224;-176,655:1,2,68,69,70,71,72,140,141,142,224;-176,687:1,68,69,70,71,140,141,142,224;-172,709:68,69,70,140,141;-174,825:1,70,71,142;-176,848:1,69,70,71,72,141,224;-176,879:1,69,70,71,72,140,141,142,225;-173,916:1,68,69,70,71,72,140,141;-176,941:68,69,70,71,142;-176,1072:1,2,3,71,72;-177,1103:1,2,3,70,71,142;-178,1135:1,2,3,72;-177,1168:1,2,71,72;-177,1200:1,70,71;-175,1228:69,70;-176,1308:1,70,145,229;-176,1328:1,69,70,71,72,144,145,146,229;-172,1354:68,69,70,71,144,145,229;-146,-1988:1,73,74,75,151;-144,-1969:1,72,73,74,150,151,233;-149,-1932:1,2,73;-144,-1904:1,72,73,74,75,149;-144,-1873:1,73,74,150,151,235;-148,-1848:72,73,149;-152,-1765:1,2,3,73;-145,-1744:1,2,3,72,73,74,149,150,151,234;-144,-1713:1,2,3,71,72,73,74,149,150,234;-145,-1680:1,2,3,70,71,72,73,74,149,150;-145,-1649:1,2,3,70,71,72,150,151;-145,-1617:1,2,3,72,74,150;-144,-1584:1,2,72,73,74,151,152;-144,-1552:1,71,72,73,74,150,151,153;-145,-1522:1,70,71,72,150,152,153,234;-144,-1488:1,2,3,71,72,73,74,152,234;-144,-1456:1,2,3,70,71,72,73,74,151;-144,-1425:1,2,70,71,72,73,74,153,154;-145,-1393:1,70,71,72,73,74,152,153,154,235;-142,-1370:70,71,72,152,153,235;-134,-1218:1,2,73,74,155,156;-146,-1201:1,72,73,154;-154,-1182:;-150,-1003:1;-152,-984:;-146,-911:73,75;-146,-876:1,3,73,75,76,156,159;",
+"-144,-848:1,2,72,74,75,155,158;-145,-817:1,71,73,74,157;-151,-797:72,73;-157,-610:1,2;-156,-594:1;-157,-568:;-150,-525:1,2,71;-147,-494:1,2,3,71,72;-144,-465:1,2,70,71,72;-144,-433:1,69,70,71,72,153;-145,-402:69,70,152;-145,-226:1,71,72,153;-143,-212:2,70,71,152,232;-144,-169:2,3,4,71,72,73,153;-144,-190:68;-140,-147:1,2,69,70,71,151,152,231;-138,-112:1,68,69,70,150,151,231;-138,-95:69;-145,368:1,2,3,71,72;-145,399:1,2,70,71,73,155;-144,431:1,69,70,71,72,73;-139,455:69,71,72,153,155;-152,537:1,2,3,72,73;-145,560:1,2,3,71,72,73;-144,592:1,2,3,70,71,72,73,154,155;-144,624:1,2,3,69,70,71,72,73,153,154,155;-144,655:1,2,69,70,71,72,73,153,154,155;-144,687:1,69,70,71,72,153,154;-143,716:69,70,71,153;-144,824:1,2,3,71,72,73,155;-144,847:1,2,70,71,72,73,153,154,156;-145,880:1,2,69,70,71,72,153,155;-146,910:1,2,69,70,71,154;-146,945:1,71,72,73;-140,967:70,71,72,155,156,234;-145,1073:1,72;-148,1100:71,72;-130,1161:72,73,74,75,157;-158,1202:1;-154,1230:;-142,1306:1,2,75,76,77,159,160;-144,1327:1,74,75,76,77,158,159,160,236;-144,1359:1,2,3,73,74,75,158,159,160,236;-140,1390:1,2,75;-138,1424:1,74,75,76,77,158;-137,1453:73,75,76,159,160,236;-121,-1986:1,2,3;-113,-1967:1,2,77,79,159,160;-113,-1936:1,77,78,160,161,162,163;-110,-1912:1,76,77,160;",
+"-112,-1872:1,76,77,78,161,162;-113,-1853:75,76,77,161;-112,-1744:1,2,3,77,78,79,161,162,163;-113,-1713:1,2,3,76,77,78,80,161,162,238;-113,-1681:1,2,3,76,77,78;-112,-1648:1,2,3,77,78,79,81,161;-111,-1617:1,2,3,76,77,78,80,81;-112,-1584:1,2,3,76,77,79,80,82;-112,-1552:1,2,3,76,78,79,81,163;-113,-1521:1,2,3,77,78,80,161,162;-113,-1488:1,2,80,81,83,162,163,238;-113,-1457:1,2,3,79,80,82,161;-113,-1424:1,2,3,78,81,82;-112,-1392:1,2,80,81,82,83,161,163,164;-111,-1362:1,79,80,81,82,162,163,164,238;-99,-1340:79,80,81,162,163,165,238;-111,-1220:1,82,83,166,167,240;-111,-1204:81,82,165,166,240;-106,-1002:1,82;-100,-978:1,81,82,84,168;-98,-944:1,81,82,83;-111,-910:2,81,82,166;-112,-874:2,3,83,86;-119,-895:79,80;-113,-849:1,84;-121,-824:83;-106,-559:1,83,84,85,166;-107,-531:82,83,84,165,166;-121,-460:1,2,3,84;-113,-432:1,2,83;-112,-401:1,82;-110,-380:;-116,-226:1,2,3;-114,-210:1,2,3,81,161;-114,-177:1,2,81;-113,-144:1,81,82,83,160,161,162;-112,-114:79,80,81,82,160,161,162,241;-100,313:1,83,84,85,86,163,165;-100,333:82,83,84,85,163,164,165,243;-124,373:1;-118,402:1,84;-110,431:1,83;-115,465:1,82,83,84,85,165;-109,484:82,83,163,164,243;-119,563:1,2,3;-116,594:1,2,3,83,84;-113,623:1,2,3,82,83,84,85;-113,656:1,2,81,82,83,84;-115,686:1,82,83;-116,713:;",
+"-108,824:1,2,3,82,83,84,86,162,163,242;-112,848:1,2,81,82,83,85;-113,879:1,81,82,84;-117,906:81,83;-110,956:1,2,84,85,86,163,164,243;-111,974:1,82,83,84,85,162,163;-100,993:82,83,84,162;-123,1068:;-115,1111:1,86;-110,1137:1,3,85;-116,1165:1,2,84;-103,1190:85;-120,1186:82;-103,1236:1,82,83,84,85,162,241;-101,1253:83,84,161;-115,1307:1,2,3,84,85,86;-112,1328:1,2,3,83,84,85,86,161,162;-113,1359:1,2,82,83,84,160,161,238;-112,1392:1,83,84,160,161,162;-115,1418:1,82,83,84,160;-113,1458:1,2,84,85,160,161,237;-109,1485:1,82,83,84,160;-106,1505:82,83;-69,-1988:1,2,3,83,84,160,236;-79,-1969:1,2,3,82,83,84,159;-80,-1936:1,2,3,83,84,85,86,87,161;-81,-1904:1,2,83,85,86,160,236;-81,-1873:1,82,84,85;-82,-1855:84;-75,-1764:1,2,3,84,85,86,160;-80,-1745:1,2,83,84,85,86,161;-80,-1713:1,82,83,84,85,86,159,160,161,237;-80,-1680:1,2,82,83,84,85,159;-85,-1653:1,83,84,159;-93,-1620:2;-66,-1608:83,84,160;-90,-1585:1;-87,-1548:2,83;-69,-1514:83;-81,-1527:81,82,157;-81,-1488:1,2,4,82,83,84,157,158,234;-80,-1457:1,2,3,4,80,81,82,83,85,157,158,159;-74,-1425:2,3,4,81,82,84,157,158,159,234;-94,-1425:1;-81,-1393:1,2,3,79,80,82,83,84;-80,-1361:1,2,79,81,82,83,85,157,158,233;-77,-1331:1,80,81,82,84,156,157,233;-71,-1306:80,81,83;-79,-1224:1,84,85,157,158,159,235;-81,-1204:82,83,84,157,158;",
+"-92,-998:1;-86,-969:1,2,86;-80,-944:1,85;-86,-920:84;-66,-900:84,85;-84,-883:84;-66,-875:82,83;-70,-846:83,84,159,160,237;-93,-850:;-87,-554:1,2,84;-81,-528:1,82,83,163;-72,-510:81,82;-93,-426:;-79,-227:1,81,82;-78,-208:1,2,3,80,82,160;-78,-176:1,2,79,80,81,82,159,241;-80,-144:1,2,3,78,79,80,81;-81,-112:1,2,80,81,161;-80,-81:1,78,79,80,81;-78,-59:79,80,159;-69,285:1,3,80,82,159;-79,304:1,79,80,159,240;-81,335:1,79,80,81,82,158,159,160;-78,364:78,79,80,158,159;-94,427:;-79,473:1,2,81,82,83,160,161,240;-79,494:1,79,80,81,159,160;-72,513:79,80,81;-93,603:1;-93,613:;-92,665:1;-91,676:;-75,789:1,2,79,80,81,82,160;-80,815:1,78,79,80,81,159,160,161;-90,842:2,78;-68,891:2,3,4,79,80,81,82,158,159,160,161;-95,872:;-73,914:1,2,3,77,78,79,80,81,158,159,160;-79,944:1,2,77,78,79,80,158,159;-82,975:1,77,78,79,158;-86,996:77;-70,1053:1,2,78,79;-70,1067:1,77,78,79,80,156;-65,1094:78,79,156,157,158,232;-95,1139:;-70,1178:1,2,3,78,156;-79,1201:1,2,78,157;-81,1232:1,78,157;-86,1252:77,156;-80,1308:1,2,3,77,79;",
+"-81,1328:1,2,3,76,77,78,79;-81,1359:1,2,3,76,77,154,155;-81,1392:1,2,3,75,76,77,78,79;-80,1424:1,2,76,77,78,79,154;-80,1456:1,75,76,77,153;-82,1486:75,76;-47,-1990:1,77,78,153,154,235;-53,-1977:77;-60,-1954:2;-52,-1926:2,77;-60,-1949:;-48,-1907:1,75,151,233;-61,-1869:;-49,-1767:1,76,153;-50,-1742:1,2,3,76,77,78;-48,-1712:1,2,74,76,77,151,153;-48,-1680:1,75,76,77,152,154,237;-44,-1653:1,74,76,153;-46,-1613:1,76;-43,-1596:75,76;-46,-1542:1,2,3,76,77,152,153,238;-49,-1520:1,2,3,75,76,77,78,153;-48,-1489:1,2,4,76,77,78,151,152,153,239;-49,-1457:1,2,3,75,76,151;-49,-1424:1,2,74,75,76,77,78,152,153,239;-38,-1393:2,3,74,76,77,78,152,153,239;-57,-1392:1,4;-48,-1359:1,3,74,75,76,77,150,151,152,238;-49,-1329:1,2,73,74,75,76,150,151,153;-43,-1296:2,3,4,73,74,75,76,77,151,153;-61,-1309:72;-43,-1263:1,2,73,74,75,76,149,151,152,236;-48,-1232:1,72,73,74,75,150,151;-48,-1203:72,73,74;-34,-1147:74,75,152,237;-52,-998:1,2;-51,-975:1,75;-52,-949:74,76;-45,-905:1,3,76,77;-49,-883:1,76;-48,-846:1,76,77,78,154,155;-45,-823:75,76,77,153,154,155,239;-53,-520:1,81;-43,-504:80,162;-55,-203:1;-50,-176:1,2,79,161,162;-49,-144:1,3,78,79,160;-51,-113:1,2,80;-49,-81:1,79,80;-54,-61:79;",
+"-49,283:1,79,80,161;-48,305:1,2,3,78,79,81,160,161;-49,336:1,2,77,79,80,81;-48,367:1,78,79,80,159,160;-34,387:77,78,79,159,160;-39,436:1,2,3,78,79,80,81,158,160;-47,465:1,2,77,79,80,158,159,160,254;-51,493:1,78,79,158,159;-59,514:77;-38,694:1,79,80,81,82,163;-40,717:1,78,80,81,161,162,163;-45,755:1,79,80,161;-55,783:1,2,3;-51,818:1,2,3,79,80,81,82;-46,847:1,2,3,78,79,80,81,82;-48,880:1,2,3,77,79,80,81,82;-49,911:1,2,78,79,80,81;-50,943:1,78,79,80;-58,965:78,79;-48,1051:1,79,81;-47,1069:1,78,79,155;-48,1103:1,77,79,80,81,153,154;-43,1132:1,77,78,79,80,81;-47,1168:1,77,78,79,80,81;-47,1200:1,77,78,79,80;-48,1233:77,78,79;-56,1308:1;-50,1329:1;-50,1360:1,77,78;-61,1393:1;-53,1426:1,2,77;-49,1455:1,76;-38,1474:75;-14,-1995:1,75,76,77,157,158;-13,-1979:74,75,76,157;-5,-1924:1,76,77,78,158,159,268;-16,-1906:1,75,76,157,158,268;-10,-1869:1,75,76,77,157,159;-6,-1851:74,75,76,157;-24,-1767:1;-18,-1744:1,76;-18,-1712:1,77,78,79,162;-17,-1681:1,75,76,77,78,160,161,164;-19,-1653:77,161,270;-31,-1607:1;-16,-1583:1,2,77,78;-15,-1551:1,76,77,78,162,163,271;-16,-1521:1,75,76,161,162,164;-17,-1488:1,2,3,74,76,77,161,163,271;-17,-1457:1,2,3,74,75,76,77,78,162;",
+"-16,-1425:1,2,3,75,76,77,78,163,271;-16,-1392:1,2,74,75,76,77,78,162,163,271;-16,-1361:1,74,76,77,79,162,163,271;-16,-1329:1,74,75,76,78,162;-18,-1295:1,2,3,76,78,79,163;-17,-1264:1,2,75,77,78,162,163,270;-17,-1233:1,74,76,77,78,161;-20,-1208:77;-12,-1158:1,77,78;-17,-1149:77,162;-3,-1013:78,79;-29,-978:;-11,-966:1,78,163;-15,-950:77,78;-12,-905:1,78;-30,-890:;-17,-845:1,2,78,79,80,164;-16,-817:1,77,78,79,163,268;-9,-797:76,77,78,162;-5,-711:1,2,3,78,79,80,162,163,164;-14,-687:1,77,78,79,163,164,267;-13,-659:1,76,77,78,79,162,163,267;-8,-632:76,77,78,162,163;-17,-493:81,82,168,269;-17,-173:1,82,84;-14,-144:1,82,83,84,169,171;-10,-117:82,170;-29,-100:1;-24,-82:;-25,287:1,2,82,83;-18,305:1,2,81,82;-16,335:1,80,81;-25,370:1,2,81,82;-16,400:1,80,81,82,176;-16,431:1,79,80,174,175;-16,463:1,2,78,79,80,81,175,176,283;-14,492:1,78,79,80,174,175,176,283;-6,519:80;-10,658:1,3,82,83,84,176;-14,690:1,2,82,83,84,176,177,178;-17,720:1,81,82,83,176;-17,742:80,81,82;-31,828:1;-30,835:;-25,856:1,2,3;-24,880:1,2;-25,911:1;-26,934:;-28,1053:1,3;-21,1078:1,2,3,75;",
+"-17,1103:1,74,75,174;-19,1136:1,2,3;-18,1167:1,2;-18,1199:1;-21,1227:;-21,1371:1;-11,1381:70;-32,1451:;26,-2020:1,2,82,83,190,191;16,-2000:1,81,82,190;14,-1976:80,81;16,-1933:1,2,3,82,83,84,191,192,193,305;16,-1905:1,2,81,82,83,191,192,193,305;15,-1872:1,80,81,82,83,191,193;17,-1850:81,82,191,192,305;27,-1764:1,84,86;15,-1745:83,85;29,-1731:1,2,3,81,83,85,86,191,193;17,-1710:1,2,3,80,84,85,192,193,305;15,-1681:1,83,84,85,86,88,191,306;18,-1653:1,84,86,193,195;28,-1630:83,85,86,192;14,-1549:1,2,3,86,87,89,195;15,-1521:1,2,85,86,194;16,-1488:1,87,89,195,196,309;16,-1457:1,84,86,87,88,89,196;15,-1424:1,2,3,87,89,195,196,309;16,-1393:1,2,4,85,86,87,88,194,195,196,309;15,-1361:1,3,85,86,87,194,195,309;10,-1329:2,85,86;8,-1288:2,3;10,-1309:;15,-1264:1,85,86,193,194,306;14,-1236:1,83,84,85,192,193,306;15,-1213:85;17,-1168:1,85;16,-1147:84,85,192;26,-1029:1,85,87,192;18,-1007:2,85,86;1,-1019:;16,-971:1,85,87;15,-946:1,2,84,86;14,-911:1;23,-887:85;10,-839:1,2,85,86;15,-817:1,85,189,190;17,-797:83,84;17,-719:1,2,3,84,85,87,189;15,-688:1,2,83,85,86,87,189,190,302;16,-657:1,3,84,85,86,188,189;",
+"18,-627:1,83,84,85,86,188;22,-593:1,2,3,83,85,86,87;18,-561:1,2,3,84,85,86;19,-530:1,2,84,87;16,-496:1,87,188,301;10,-478:;10,-172:1,88;15,-144:1,2,87,88,89,194;15,-113:1,2,87,88;13,-82:1,86;19,-59:;2,313:1;1,322:;13,402:1,2,3,95;15,431:1,2,3,94,95,97;16,464:1,2,95,96,97,203,204;16,494:1,94,95,96,202,203,204;17,523:93,94,95,202;27,594:1,95,96,204,205,318;25,632:1,2,3,95,96,97,203,204;16,655:1,2,3,93,94,95,96,203;15,687:1,2,93,94,95,96;14,720:1,93,95;11,741:94;15,1077:1,99,100;15,1097:99;16,1392:106,219;16,1808:1,2,3,109,110,111,223,224,341;15,1840:1,2,3,108,109,110,111,222,223,224,341;16,1871:1,2,3,107,108,109,110,111,222,223,224,341;15,1903:1,2,3,107,108,109,110,111,222,223,224,341;16,1935:1,2,3,107,108,109,110,111,222,223,224,341;16,1967:1,2,107,108,109,110,111,222,223,224,341;16,1999:1,107,108,109,110,222,223,224,341;16,2032:107,108,109,222,223,341;53,-2190:1,2,3,109,110,111,223,224;51,-2159:1,2,108,109,110,222,223,224,343;50,-2129:1,107,108,109,222,223,343;53,-2107:107,108,109,222;52,-2062:1,2,109,110,222,223,224,343;48,-2033:1,108,109,222,343;40,-2006:107;56,-1965:1,2,3,108,109,110,111,112,222,223,224,343;48,-1936:1,2,3,108,109,110,111,112,222,223,224,343;48,-1904:1,2,108,109,110,111,112,223,343;48,-1872:1,108,109,110,111,112,223,224,343;48,-1843:108,109,110,222,223,224,343;63,-1808:108,109,110,111,223,224,343;58,-1763:2,5,110,111,112,223,224,343;37,-1764:2;",
+"51,-1743:2,108,109,110,111,221,222,342;35,-1757:;47,-1712:1,106,107,108,109,220,221,223,341;49,-1686:106,107,108,220,222;40,-1667:2,3;34,-1673:;46,-1646:1,107,109;50,-1623:106,108;49,-1550:1,108,109,220;40,-1521:2,107;57,-1518:1,108,109,110,222;47,-1487:1,108,109,110,221,222,223,339;48,-1456:1,2,3,107,108,109,110,221,222,223,339;48,-1424:1,2,106,107,108,109,110,222,223,339;48,-1392:1,106,107,108,109,222,223,339;47,-1366:106,107,108,221,222;58,-1282:1,2,3,108,109;48,-1264:1,2,107,108,109,221,338;48,-1233:1,106,107,108,221;50,-1201:1,106,108;46,-1170:1,107,108,220;35,-1149:106,107;48,-1037:2,107,219;42,-1008:;36,-1023:;38,-965:2;61,-966:1,104;45,-955:104,105;37,-878:;54,-842:1,105,106,218,219,334;47,-818:103,104,105,217;45,-741:1,105,106;49,-723:1,104,105,106;48,-687:1,2,103,104,105,216,217;46,-658:1,102,103,104;39,-632:102;37,-612:1;37,-594:1;34,-573:;58,-515:2,102,103;34,-537:;48,-499:101,214,329;55,-398:1,101,102,103,216;54,-376:100,101,102;52,-171:1,102,103,106,216,217,329;47,-142:1,2,3,105;47,-113:1,2,105,106;51,-81:1,105,107,216,218,220;55,-53:104,105,106,217;54,55:1,106,107,220,328;",
+"58,74:106,107,108,219,220,221,328;61,122:1,105,106,107,108,219,220,221;56,142:1,104,105,106,107,108,220;62,177:1,104,105,106,107,108,219,220,221,328;56,208:105,106,107,219,221;56,279:1,2,107,108,109,221,222,329;55,304:1,106,107,220,221,222,330;55,331:107,108,220,222;43,406:1,2,110;46,430:1,2,3,109,110;48,464:1,2,108,109,110;48,495:1,107,108,109;50,520:106,107,108;46,596:1,109,110,223,224,333;47,623:1,107,108,109,222;45,656:1,2,108;43,686:1;37,711:;58,851:1,2,3,109,110,111,112,225,226,227;58,879:1,2,108,109,110,111,112,225,226,227,336;57,913:1,108,109,110,111,112,225,226;59,936:108,109,110,111,112,226,227,336;59,1053:1,4,112,113,115;49,1072:1,3,111,112,228,231;37,1094:;55,1114:2,3,4,111,113,228,230;56,1093:108,109,111,228;52,1135:1,2,109,111,226,228;52,1167:1,111,113;55,1192:111,112,228,229,338;60,1327:1,112,113,114,115,231;60,1353:111,112,113,114;49,1393:113,231;60,1432:1,113,114,116;60,1447:111,112,113,115,233;61,1474:112,114,231,232,340;47,1808:1,2,3,114,115,116,232,233,340;48,1839:1,2,3,113,114,115,116,231,232,233,340;48,1872:1,2,3,112,113,114,115,116,231,232,233,340;48,1903:1,2,3,112,113,114,115,116,231,232,233,340;48,1935:1,2,3,112,113,114,115,116,231,232,233,340;47,1967:1,2,112,113,114,115,116,231,232,233,340;47,1999:1,112,113,114,115,231,232,233,340;48,2031:112,113,114,231,232,340;77,-2188:1,2,114,115,116;79,-2161:1,113,114,115,116,234,235,342;79,-2129:1,112,113,114,115,116,233,234;89,-2097:1,112,113,114,115,116,233,235;80,-2065:1,112,113,114,115,233,234,235,344;78,-2039:112,113,114,233,234;",
+"90,-2017:1,2,3,113,114,234;83,-1999:1,2,3,112,113,114,343;80,-1968:1,2,111,112,113,114,115,232,233,234,344;79,-1937:1,112,113,114,232,233,234,344;79,-1905:1,111,112,113,114,232,233,234,344;79,-1871:1,2,3,113,114,115,232,233,344;79,-1841:1,2,3,111,113,114,115,232,233,234,344;80,-1809:1,2,3,113,114,115,232,233,234,344;81,-1776:1,2,3,112,113,114,115,232,233,234,344;79,-1745:1,2,111,112,113,114,232,233;79,-1712:1,111,113,115,233,344;77,-1685:112,114,232;93,-1671:2,112,114,232,233;77,-1643:2,3,4;92,-1662:110,112,230,231,342;78,-1616:1,2;80,-1584:1,112,231,342;78,-1554:;80,-1519:1,114,115,116,232;79,-1489:1,2,3,113,114,115,230,231,232,342;80,-1456:1,2,3,112,113,114,230,231;79,-1425:1,2,112,114,231;79,-1393:1,113,114,115,231,232;79,-1368:113,114,230;70,-1282:1;79,-1263:1,113,230,340;77,-1234:113;83,-1193:1,113,229,340;72,-1180:112;80,-1042:112,113,228,229;80,-971:1,113,114;80,-957:112,113,228;65,-947:;88,-874:1,2,112,113,114,115,229,230;80,-848:1,111,112,113,114,228,229,230,347;77,-823:111,112,113,228,229,347;77,-717:1,2,113;78,-689:1,113;70,-669:;93,-631:112,229;94,-590:111,112,227,228,346;68,-515:1;80,-498:113,228,346;75,-417:1,2,115;79,-402:1,114;66,-378:;90,-196:1,2,4,114,115,116,226,227;80,-176:1,3,113,114,225,226;87,-149:112,113,114;83,-132:2,3;",
+"65,-157:;81,-113:1,3,112,116,224;79,-80:1,2,113,115;77,-49:1,114;83,-28:114;81,54:1,2,3,114,115,116,222,223;80,80:1,2,3,113,114,115,221,222,223,340;80,112:1,2,3,112,113,114,115,116,221,222,340;80,143:1,2,3,113,114,115,116,221,223;79,175:1,2,112,113,114,115,116,222,223,340;79,208:1,112,113,114,115,116,221;86,236:1,112,113,114,115,116;82,275:1,2,3,112,113,114,115,116,222,224;80,303:1,2,112,113,114,115,116,221,223,225;80,336:1,112,113,114,115,116,222,224,225;84,363:1,112,113,114,115,223,224,225,342;89,402:1,112,113,114,223,224,225,342;89,424:112,113,114,223;68,468:1,2;75,497:1;78,525:114,224,342;90,568:1,2,114,115,116,224,225,342;81,594:1,113,114,115,223,224,225,342;77,618:112,113,114,223;89,662:1,2,114,115,116,223,224,225,342;88,687:1,113,114,115,223,224,225,342;91,708:112,113,114,223,224,342;82,819:1,2,3,115,116,117,118,225,227;80,848:1,2,3,114,115,116,117,118,225,226,227;80,880:1,2,3,114,116,117,118,225,226,343;79,911:1,2,3,115,116,227;80,943:1,2,115,116,117,119,226,227,343;82,975:1,115,116,118,225;87,998:114,115,117;79,1049:1,117,227;77,1073:2,117;82,1113:2,117,119,121,228;78,1092:115,117;81,1131:1,115,117;86,1173:1,2,114,116,118,119,120,227,345;80,1199:1,115,117,118,119,227,228;84,1218:116,117,118,226;81,1305:1,119,120,227;77,1326:1,3,119;78,1361:1,2,3,119;78,1392:1,2,4,119;78,1425:1,2,3,119,120;78,1457:2,119,120,228;93,1443:118;81,1480:117,118,225,226;",
+"80,1807:1,2,3,118,119,120,226,227,342;79,1840:1,2,3,117,118,119,120,225,226,227,342;79,1871:1,2,3,116,117,118,119,120,225,226,227,342;80,1904:1,2,3,116,117,118,119,120,225,226,227,342;80,1936:1,2,3,116,117,118,119,120,225,226,227,342;80,1967:1,2,116,117,118,119,120,225,226,227,342;80,1999:1,116,117,118,119,225,226,227,342;80,2032:116,117,118,225,226,342;109,-2182:1,2,3,120,121,230;111,-2160:1,2,3,120,121,228,231;112,-2129:1,2,3,118,119,120,227;111,-2097:1,2,3,118,119,120,121,122,231;112,-2064:1,2,3,119,120,121,229,230,231,342;111,-2033:1,2,3,118,119,120,121,122,229;112,-2001:1,2,3,120,121,122,232;112,-1969:1,2,3,119,120,121,122,229,231,232;111,-1937:1,2,3,118,119,120,121,122,231,232,342;112,-1905:1,2,118,119,120,121,122,230,231,232,342;112,-1873:1,3,119,120,121,122,230,231,232,342;112,-1841:1,2,3,118,119,120,121,122,230,231,232,342;111,-1808:1,2,3,118,119,120,121,122,230,231,232;112,-1776:1,2,4,118,119,120,121,230,231;111,-1745:1,3,118,119,120,230;111,-1713:2,118,120,231,232;113,-1676:2,3,120,121,122,230,232;101,-1692:118;116,-1652:1,119,120,121,229,230,231,339;116,-1617:3,118,119,230,339;113,-1585:118,119,229,230,339;114,-1571:2,3,4;106,-1598:115;109,-1552:1,2,3;110,-1520:1,2,117,118,119;111,-1489:1,116,117,118,227,228,229,337;113,-1460:1,115,116,117,227,228,337;111,-1426:1,115,116,117;110,-1389:1,117,118,227;111,-1371:116,117;112,-1266:117,227,336;98,-1239:;111,-1201:116,227,336;111,-1034:1,116,117,233;119,-1020:115,116,232,341;111,-970:1,116,341;105,-956:;118,-899:1,2,3,116,117,118,234;112,-880:1,2,115,116,117,118,232;111,-849:1,114,115,116,234,235;112,-820:114,115,116,233,234,342;109,-708:1,117;",
+"111,-696:116;112,-623:1,116,117,235;111,-594:115,116,233,234,344;113,-515:2,3,4;118,-531:1,115;112,-496:1,2,115,233,342;115,-467:1;110,-433:1;100,-400:1;100,-380:;113,-201:1,2,3,112,113,114;111,-176:1,2,111,112,113,229;109,-144:1,3,110,112;111,-110:2,3,112,113,228,230,341;125,-124:110,111,229;106,-78:2;125,-88:108,109,110,225,227;113,-63:;99,-29:;110,56:1,2,3,108,109,110,227;111,80:1,2,108,109,110,226,227,338;112,111:1,3,107,108,109,225,226,227,338;111,143:1,106,107,108,109,110,225;111,176:1,2,108,109,110,226,228;112,207:1,107,108,109,228,338;104,237:1,2,3,106;110,274:1,2,3,108,110,112;112,304:1,2,3,107,109,111,112;111,336:1,2,106,108,110,111,112,229;112,367:1,3,107,109,110,111,112,226,228,229,339;112,399:1,108,109,110,111,112,227,228,229,339;113,431:1,109,110,111,227,228,229,339;121,459:1,108,109,110,111,227,228,229,339;126,486:108,109,110,227,228,339;112,527:110,228,339;112,566:1,2,110,111,112,228,229,339;111,592:1,109,110,111,112,227,228,229,339;115,617:1,108,109,110,227,228,339;112,656:1,2,109,110,111,112,228,229,339;111,687:1,108,109,110,111,227,228,339;112,713:108,109,110,227,228,339;120,763:1,2,110,111,112,228;116,785:1,109,110,111,227,228;111,815:1,108,109,110,226,227,337;112,847:1,108,109,110,111,226,228;110,878:1,2,3,108,109,110,226,227,337;105,913:1,2,4,111,112;112,944:1,3,110,111,112,227,229;110,973:1,2,108,110;124,1007:108,109,110,227,228;",
+"101,998:;115,1046:1,3,109,110,228,229;110,1070:2,108,109,227;110,1112:2,4,5,109,111;103,1090:106;108,1134:2,3,4,107,109;123,1143:107,227;110,1168:1,2,3,109,227,334;109,1202:1,2,3,109,110,228;109,1226:1,2,3,109;109,1268:1,2;109,1299:1,108;112,1319:108;112,1365:1,2,108,226;111,1393:1,108;113,1416:1,108;112,1458:1,108,109;111,1479:107,108,224;112,1807:1,2,3,108,109,110,224,225,326;111,1839:1,2,3,107,108,109,110,223,224,225,326;112,1872:1,2,3,106,107,108,109,110,223,224,225,326;112,1903:1,2,3,106,107,108,109,110,223,224,225,326;112,1935:1,2,3,106,107,108,109,110,223,224,225,326;111,1968:1,2,106,107,108,109,110,223,224,225,326;111,2000:1,106,107,108,109,223,224,225,326;112,2031:106,107,108,223,224,326;152,-2246:1,108,109,110,225;150,-2222:1,2,3,107,108,109,111,112,223,224,225;147,-2192:1,2,106,107,108,110,111,224,324;142,-2160:1,106,107,108,109,111;142,-2129:1,110;138,-2087:1,2,110,112;143,-2064:1,109,110,111,113,222,223;146,-2038:108,109,110,112,221,222,223,321;142,-1998:1,2,3,110,112,113;144,-1968:1,2,3,109,111,112,113,223;144,-1936:1,2,3,108,110,111,112,222,223,322;143,-1905:1,2,3,109,110,111,113,221,222,223,322;143,-1873:1,2,3,109,110,111,112,113,221,222,223;143,-1840:1,2,3,109,110,111,112,113,221,222;144,-1809:1,2,3,109,110,111,112,221;143,-1777:1,2,3,109,110,111;140,-1743:1,2,111,112,113;144,-1712:1,110,111,112,113;144,-1680:1,110,111,219,220;143,-1649:1,2,3,109,110,111,112,219,220,221;143,-1616:1,2,111,112,113,219,220,221;145,-1587:1,110,111,112,113,220,221;156,-1553:1,3,109,110,111,112,113,219,220,221;146,-1517:1,2,109,110,111,112,219,220,221;",
+"144,-1488:1,109,110,111,112,219,220;142,-1458:1,109,110,111,220;142,-1422:1,2,111;140,-1394:1,111;141,-1366:;143,-1267:110,219,220;144,-1202:111,112,220,221;141,-1029:1,2,3,116,117;146,-1010:1,2,3,115,116,225;144,-976:1,2,114,116,117,223,225;149,-943:1,2,117,118,119,226;146,-912:1,116,117,118,119,225,226,307;141,-883:1,115,116,117,224;140,-847:1,118,119,120;144,-819:1,117,118,226,227;158,-795:116,117,118,225;128,-697:;144,-617:1,118,119,227,229;144,-596:117,118,226,228;131,-526:1;143,-496:1,118,227,309;153,-479:;137,-208:1;138,-172:1,116,117;143,-146:1,115,116;142,-110:1,116,118,228,229;143,-85:114,115,117;132,60:1,2,3;143,81:1,2,118,119,120,230,231,310;143,111:1,117,118,229,230,231,310;145,133:1,116,118;144,176:1,2,117,118,120,121,229;144,207:1,116,117,119,120,230,310;152,226:116,118,119,229;134,280:2;151,275:2,118,119,120,229,230,309;132,302:2,4;150,304:1,116,117,118,119,227,228,229,308;143,336:1,2,3,117,120;143,368:1,2,3,115,118,119,120,229,230,309;143,399:1,2,3,117,118,119,120,228,229,230,309;144,431:1,2,116,117,118,119,120,228,229,230,309;143,463:1,116,117,118,119,228,229,230,309;145,494:1,116,117,118,228,229;144,528:1,118,229,309;145,562:1,2,3,118,119,120,229,230,309;143,591:1,2,3,117,118,119,120,228,229,230,309;144,624:1,2,3,116,117,118,119,120,228,230;144,656:1,2,3,116,118,119,120,229,230;143,688:1,2,3,117,118,119,228,229;",
+"143,717:1,2,3,116,117,118,229;144,754:1,2;143,784:1,117,118,119;143,816:1,116,117,118,119,227,228;143,849:1,117,118,119,227,228;143,875:115,116,117,226,227;153,925:1,2,3,117,118,119,120,227;144,944:1,2,3,116,117,119,226;144,975:1,2,3,115,116,118;143,1007:1,2,3,117,118;143,1041:1,2,3,4,5,119,120;144,1071:1,2,3,4,5,118,119,121,226;144,1103:1,2,3,4,117,119,120;143,1139:3,120;131,1123:;155,1123:116,117,224;144,1167:118,225;144,1208:1,118,119,225;145,1219:117,118,224;143,1309:1,2,3,118,119;146,1326:1,2,3,117,118;145,1361:1,2,3,116,117;144,1392:1,2,3,115,116,117,119;145,1424:1,2,117,118;145,1456:1,116,117;143,1479:115,116;144,1808:1,2,3,116,117,118,218,219,281;144,1840:1,2,3,115,116,117,118,217,218,219,281;143,1871:1,2,3,114,115,116,117,118,217,218,219,281;144,1904:1,2,3,114,115,116,117,118,217,218,219,281;144,1936:1,2,3,114,115,116,117,118,217,218,219,281;144,1968:1,2,114,115,116,117,118,217,218,219,281;144,1999:1,114,115,116,117,217,218,219,281;143,2031:114,115,116,217,218,281;177,-2246:1,2,4,5,116,117,118;176,-2225:1,3,4,115,116,117,118;175,-2192:2,3,114,116,117,216,217;165,-2147:3;166,-2175:113,114;185,-2175:112,113;170,-2128:;167,-2083:1,2,4,113,114;174,-2063:1,3,112,113,114,212;176,-2033:2,111,112,113,114,211,212;163,-1988:2,3,4;182,-2012:109,110,111,112,209,210,211,276;171,-1965:1,2,3,112,113;175,-1936:1,2,3,111,112,113,211,212,276;176,-1904:1,2,110,111,112,113,210,211;176,-1872:1,2,109,110,111,112,210;",
+"175,-1840:1,109,110,111;170,-1813:1,109,110;169,-1774:1,110;178,-1745:1,109;173,-1708:1,2,3,109,110;175,-1680:1,2,3,107,109,110,111;176,-1649:1,2,3,108,109,110,111;175,-1617:1,2,3,107,108,109;175,-1584:1,2,108,109,110,111;176,-1552:1,107,108,109,110,111;176,-1521:1,107,108,109,110,111;174,-1493:1,107,108,109;175,-1456:1,109;174,-1421:1,109;176,-1395:109;176,-1263:1,2,3,109,110,111,195,197;180,-1233:1,2,108,109,110,111,196,197,267;176,-1200:1,107,108,109,110,111,195;181,-1173:1,107,108,109,110,195;189,-1133:1,2,109,196;186,-1105:1,108,109,111;188,-1082:107,108,109,194;187,-1033:2,109,111;167,-1026:1;173,-1016:107,109;175,-995:1,107,109,192;175,-982:106,108,190;168,-933:1,2,3,109,110;175,-912:1,2,108,109,110,190,191;176,-881:1,106,107,108,109,189,190,191;180,-861:106,107,108,189,190;164,-836:1,2,110;175,-816:1,108,109,110;180,-790:1,107,108,109;190,-763:106,107,108,188;178,-621:1,108,109,111,189;175,-594:107,110;179,-521:1;174,-500:109,191;177,-169:1,2,4,113;174,-144:1,3,113,114,115;176,-114:1,2,112,113,114,195;182,-80:2,111,112,113,114,193,194;163,-90:;184,-50:1,110,111,112;187,-31:110,111;175,86:1,2,3,111,112,113,114,191,192;175,111:1,2,4,110,111,112,113,191,192,193,273;175,143:1,3,4,111,112,191,192;169,175:2,3,110;",
+"189,178:111,112,113,191,192;174,209:1,111,191,192;176,227:110,111,190,191;174,279:1,2,3,111,112,113,191;175,304:1,2,110,111,112,113,190,191,192;176,335:1,109,110,111,112,190,191,192;182,357:109,110,111,190,191;173,374:1,2,3,111,112,113,191,192;176,399:1,2,3,110,111,112,113,190,191,192;176,432:1,2,109,110,111,112,113,190,191,192;176,464:1,109,110,111,112,190,191;176,490:109,110,111,190;176,527:111,191;175,566:1,2,111,112,191,192;176,592:1,110,111,112,190,191,192,269;170,618:1,109,110,111;175,657:1,2,111,112;174,686:1,110,111;174,716:111;163,798:1,2,3,112;173,818:1,2,3,110,111,112;176,848:1,2,3,109,110,111,112;176,879:1,2,4,108,110,111,112;178,913:1,109,110,111;174,944:1,2,4,108,110,111,112;181,974:3,109,110,111;162,975:1;163,1006:;187,994:106,107,108;170,1046:1,108,109;176,1071:1,108;175,1109:1,108,109;174,1134:2,4,108;161,1143:;176,1168:1,2,106,107,108;177,1201:1,106,107;174,1220:105,106;164,1330:1;164,1354:1;174,1394:1,104;163,1430:1;164,1455:;176,1807:1,2,3,102,103,104,165,166;176,1839:1,2,3,101,102,103,104,164,165,166;176,1871:1,2,3,100,101,102,103,104,164,165,166;175,1904:1,2,3,100,101,102,103,104,164,165,166;176,1935:1,2,3,100,101,102,103,104,164,165,166;176,1968:1,2,100,101,102,103,104,164,165,166;175,2000:1,100,101,102,103,164,165,166;176,2031:100,101,102,164,165;",
+"200,-2245:1,2,3;205,-2223:1,2;207,-2192:1,100,101;217,-2173:99,100,164,241;197,-2052:1,2,3,100,101;206,-2031:1,2,99,100,101,166;208,-2001:1,98,99,100,165,242;212,-1981:97,98,99;208,-1935:1,2,3,99,100,101,165,242;208,-1905:1,2,98,99,100;207,-1872:1;204,-1843:98;204,-1738:1,2,3;205,-1712:1,2,3;202,-1681:1,2,3;203,-1649:1,2;202,-1616:1;199,-1588:1;197,-1550:1;198,-1518:1;203,-1490:1;206,-1456:1;204,-1423:1;195,-1404:;207,-1265:1,2,3,86,87,89;207,-1233:1,87,88,157,158,236;206,-1201:1,85,86,87,157;197,-1174:1,87;198,-1134:1;207,-1104:1,2,4,86;204,-1074:1,3,85;203,-1038:2;211,-1000:2,84,85,154,155;197,-1020:;204,-984:82,83,152;213,-931:1,2,3,83,84;208,-912:1,2,3,82,83,84;208,-881:1,2,81,82,83,84;209,-849:1,80,81,82,83;214,-821:80,81,82;199,-804:1,2;204,-783:1;208,-754:80,81,150,151;213,-643:1,81,82,83,153;207,-628:1,2,80,81,152,153;216,-596:80,81,151;193,-596:;207,-499:82;214,-390:1,83,84,85,158;209,-368:1,2,83,84,85,158;",
+"211,-337:1,81,82,83,84,156,157,159;215,-314:81,82,83,156,158;196,-175:;203,-131:1,2,3;206,-111:1,2,81,82;204,-83:1,80,81;196,-50:;215,57:1,2,3,80,81,82;208,80:1,2,79,80,81,82,162;208,112:1,78,79,80,81,161,162;207,140:78,79,80,160,161;208,180:1,2,80,81,82;208,208:1,79,80,81;209,227:78,79,80;208,279:1,80,81,82;207,304:1,2,80,81,82;208,335:1,78,79,80,81;208,360:78,79,80;207,378:1,2,3,80,81,82;208,400:1,2,3,79,80,81,82;207,431:1,2,78,79,80,81;205,462:1,78,79,80;198,488:78,79;205,529:80;207,566:1,2,80,81,82,159;208,591:1,79,80,81,157,158,159,244;209,613:78,79,80,157,158,244;200,663:1,2;206,687:1;201,713:;197,822:1;197,844:;194,884:1,2,3;197,913:1,2,3;201,945:1,2;200,975:1;196,994:;200,1052:1;200,1070:;205,1107:1,2,3;205,1136:1,2;206,1168:1;201,1194:;201,1398:;207,1807:1,2,3,63,64,65;207,1840:1,2,3,62,63,64,65;208,1871:1,2,3,61,62,63,64,65;208,1903:1,2,3,61,62,63,64,65;208,1935:1,2,3,61,62,63,64,65;208,1968:1,2,61,62,63,64,65;",
+"208,1999:1,61,62,63,64;207,2032:61,62,63;236,-2178:1,64,65;240,-2168:63,64,140,141;228,-2020:1,2,67,68;239,-1999:1,66,67,143,144;238,-1983:65,66,142;234,-1953:1,66,67;238,-1939:1,65,66,142,238;226,-1905:;241,-1284:1,2,3,72,73,150;240,-1265:1,2,3,71,72,149,249;240,-1232:1,2,70,71,148,149,150;239,-1200:1,69,71,72;228,-1183:;225,-1104:;238,-1001:1,70,71,150;240,-983:69,70,148,149,248;235,-911:1,2,3;235,-879:1,2,70;235,-851:1;230,-822:;238,-744:1,70,71,151;247,-728:69,70,150,151,248;228,-646:1,2;238,-623:1,71,72;236,-600:70,71;253,-548:1,71,73,153;244,-523:1,71,72,153;237,-496:1,71;239,-473:73;237,-392:1,2,3,73,75,76,156;239,-369:1,2,72,74,75,77,155;239,-337:1,71,73,74,76,156;236,-312:73,75;240,-111:1,80,159,253;226,-93:;238,50:1,2,3;238,80:1,2,83;239,111:1,81,82,83;240,142:80,81;238,186:1,2;238,207:1;235,228:;228,280:1,2,3;235,305:1,2;236,336:1;238,365:;227,381:1,2,3;233,400:1,2;",
+"232,429:1;226,451:;248,500:1,77,79,163;237,524:78;240,570:1,2,78,80,165;240,591:1,77,78,79,163,164,165;241,615:76,77,78,163,164,251;240,1808:1,2,3;240,1839:1,2,3;239,1871:1,2,3;240,1904:1,2,3;239,1935:1,2,3;239,1968:1,2;239,1999:1;240,2032:;278,-2218:1,2,77,78,79,174;275,-2191:1,76,77,78,172,173;270,-2170:75,76,77,172;280,-2120:1,2,77,78,79,173,174,268;276,-2095:1,76,77,78,172,173,174,268;271,-2064:75,76,77,172,173,268;270,-1992:1,77,78,79;276,-1973:1,76,77,78,173,268;273,-1934:1,76,77,172,173,268;271,-1916:76;275,-1520:1,2,3,78,79,80,178,179,275;275,-1489:1,2,3,77,78,79,80,177,178,179,275;276,-1457:1,2,3,76,77,78,79,80,177,178,179,275;276,-1424:1,2,3,76,77,78,79,80,177,178,179,275;274,-1392:1,2,76,77,78,79,80,177,178,179,275;274,-1361:1,76,77,78,79,177,178,179,275;277,-1338:76,77,78,177,178,275;270,-1262:1,78,178,275;272,-1233:1,77,78,79,80,177;272,-1200:1,78,178;281,-1177:78,79,177,274;267,-999:1,79,80,81;273,-980:78,79,80,178,179,275;280,-901:1,3,80,81,82;273,-881:1,79,80,81;275,-848:1,78,79,80,81;278,-829:78,79,80;269,-740:1,2,3,81,82,179;272,-721:1,2,79,80,81,178;274,-690:1,78,79,80;273,-670:78,79;262,-617:1;273,-598:81;272,-548:1,2,81,82;271,-528:1,81,82;",
+"274,-504:80,81,177;283,-484:1,80,82,83;286,-469:79,81,82,176;257,-474:;276,-387:2,3,5,83;286,-411:79,80,174,175;271,-369:1,81;271,-337:1,2,80,81;283,-315:80,81,174,175,270;260,-319:78;279,-231:1,2,81,82,83,174;276,-208:1,3,79,80,81,82,84,174;274,-181:1,2,79,80,81,174;279,-143:2,81,83;265,-158:;273,-114:1,79,81,173,267;283,-84:78,81,172,174;284,-38:81,83;281,82:1,84,85,174,175;284,100:83,84,85,174,270;263,123:1,2,3;268,144:1,2;275,173:1,84,85,174;282,194:83,84,172,269;281,277:1,2,84,85,86,173,174;280,305:1,83,84,85,86,172,173,174;282,326:82,83,84,85,172,173,268;286,358:83,84,172,173,268;285,390:84,85,173,174,268;281,439:1,2,85,86,87,172,173,174,268;273,464:1,83,84,85,86,172,173,268;269,489:83,84,85,172;274,570:1,2,86,87,88,173,174;271,592:1,84,85,86,87,88;273,619:84,85,86,173,174;280,666:1,2,86,87,88,172,173,174;275,688:1,85,86,87,172,173,174,267;276,718:84,85,86,172,173,174,267;284,796:1,87,88,89,174,175,268;283,813:86,87,88,173,174,175,268;285,875:86,87,88,175,269;285,916:88,89,175,269;300,-2219:1,2,96,97;303,-2193:1,95,96;301,-2171:94,95;304,-2126:1,2,95,96,97,98,190,191,192;304,-2096:1,94,95,96,97,190,191,192,291;303,-2065:94,95,96,190,191,291;291,-1990:1,98;303,-1968:1,96,97,191,192,291;",
+"304,-1938:1,94,95,96,97,99,190,191,291;315,-1905:94,95,96,98,196;314,-1874:97,194;304,-1521:1,2,3,100,101,102,197,198,293;304,-1489:1,2,3,99,100,101,102,196,197,198,293;303,-1457:1,2,3,98,99,100,101,102,196,197,198,293;304,-1425:1,2,3,98,99,100,101,102,196,197,198,293;304,-1393:1,2,98,99,100,101,102,196,197,198,293;303,-1361:1,98,99,100,101,196,197,198,293;303,-1340:98,99,100,196,197,293;304,-1258:1,100,101,197,198,293;300,-1237:1,100;297,-1195:1,100,101;304,-1170:1,99,196,292;313,-1139:99,197;291,-995:1;302,-973:1,99,100,196,292;306,-954:98,99,195;295,-900:1,2,3;302,-880:1,2,98;301,-849:1,98;291,-831:;314,-740:1,2,98,99,100;302,-722:1,2,97,98;296,-688:1,4;295,-658:2,3,4;309,-650:1;303,-626:1,96;299,-592:1,3;300,-560:1,2,95;303,-528:1,95;301,-498:2,3,96;316,-484:1,2,94,96;302,-465:1,93,95;301,-432:1,2,4,96;305,-402:1,3,4,94,95;308,-368:2,3,4,93,94;289,-372:;304,-335:1,2,3,91,93,94,95;305,-306:1,2,3,93,94,189;306,-273:1,2,92,93,95;304,-240:1,93,94,95;303,-209:1,92,93,94;301,-179:1,2,92,93;293,-143:2;309,-144:1,92;304,-113:1,2,3,91,92,93,186;304,-81:1,2,3,4,92,93;301,-49:1,2,3,90,92;300,-17:2,3,4;",
+"290,-29:;300,16:1,2,3;304,48:1,2,3,91;304,79:1,2,89,90,91,185,186;306,111:1,87,88,89,90,184,185,186,283;310,141:1,2,87,88,89,184,185,186,283;303,179:1,89,90,185;309,200:88,89,184,185;304,279:1,2,3,89,90,91;304,303:1,2,88,89,90,91,185;304,335:1,87,88,89,90,91,184,185;306,363:2,87,88,89,90,183,185;291,382:1,2,89,90;305,399:1,2,3,86,87,88,89,90,183,184;304,432:1,2,86,87,88,89,90,182,183,184;304,464:1,86,87,88,89,182,183,184,282;298,484:86,87,182;316,541:1,2,88,89,183;304,561:1,2,3,87,88;301,592:1,2,3;301,624:1,2,3,87,88,89;305,656:1,2,86,87,88,89,182;304,687:1,85,86,87,88,89,181,182;304,719:1,85,86,87,88,89,180,181,182;312,750:1,3,87,88,89,180,181;307,787:1,2,85,86,87,88,89,181,182;303,815:1,85,86,87,88,89,180,181,277;304,848:1,85,86,87,88,180,182;305,878:1,86,87,181,277;303,912:1,85,86,87,181,277;295,932:85;309,981:1,87,180,182;313,1002:86,87;317,1148:90,185,186,280;311,1176:1,91;316,1198:1,90,91,187;316,1228:89,90,186,283;311,1488:96,97,193;325,-2210:1;328,-2194:;336,-2150:1,2,3,95,96,97;336,-2129:1,2,94,95,96,97,196;336,-2097:1,93,94,95,96,194,195,196,292;335,-2065:93,94,95,194,195,292;344,-1989:1,2,3,95,96,97,195,196,292;336,-1967:1,2,4,94,95,96,98,194,195,196;335,-1937:1,3,93,94,95,195;332,-1904:2,93,99;347,-1903:97;335,-1878:97,98,194,291;",
+"348,-1862:98;332,-1860:1;332,-1853:;336,-1520:1,2,3,97,98,99,193,194,289;336,-1488:1,2,3,96,97,98,99,192,193,194,289;336,-1457:1,2,3,95,96,97,98,99,192,193,194,289;336,-1425:1,2,3,95,96,97,98,99,192,193,194,289;336,-1392:1,2,95,96,97,98,99,192,193,194,289;335,-1360:1,95,96,97,98,192,193,194,289;337,-1338:95,96,97,192,193;336,-1260:1,97,98,193,289;334,-1243:96,97,192;335,-1167:1,97,193,290;335,-1137:1,96,97;338,-1113:96,97,193,291;336,-971:1,97,98,193,291;332,-956:96;340,-872:1,98,99,100,101,193,194,195,292;343,-851:1,97,98,99,100,193,194,195,292;349,-827:98,99,193,194,292;332,-741:1,2;335,-722:1,99;338,-702:;321,-621:;340,-552:1,3,98,99,196,294;338,-530:2,97,98,195;336,-489:2;336,-507:;331,-476:;327,-397:1;325,-373:;341,-331:1,2,95,96,97,193;334,-306:1,94,96;324,-282:;324,-237:1,2;326,-209:1;323,-189:;325,-134:1,2;335,-111:1,94,191;335,-90:92,93,94;322,-59:;344,60:1,195;336,80:1,2,96,194;335,112:1,94,95,96,97,98,193,194,195,291;336,143:1,95,96,97,98,193,195,291;337,177:1,94,96,97,193;335,202:95,96;327,282:1,2,3;334,304:1,2,3,97;335,336:1,2,3,95,96;",
+"335,367:1,2,3,94,95,96,97;335,399:1,2,3,93,95,96,97;335,432:1,2,94,95,96,97,195;336,463:1,93,94,95,96,192,194,195,290;342,484:93,94,95,193,194,290;333,540:1,95,96,194;338,554:94,95,193,194,290;323,637:1,2,3;331,657:1,2,3,95,96;335,688:1,2,94,95,96;336,719:1,93,94,95;332,749:1,2,3,92,93,94;334,785:1,2,3,94,95,96,191;335,815:1,2,93,94,190,191;335,848:1,92,93,94,95;335,879:1,94,95,190;335,912:1,94,96,190,191,287;345,943:1,94,95,191;334,975:1,93,94,189;336,1006:94;348,1086:1,96,97;345,1098:95,96,190,191,192,288;343,1115:1,2;338,1137:1,95,96,190,192,287;341,1159:94,95,192,288;334,1202:1,96,98,194;336,1229:96,97,192,193,194,289;347,1269:1,95,96,97,192,193,195;344,1282:95,96,192,194;347,1337:1,96,97,194;348,1351:95,96;345,1399:1,97,194,195;343,1423:95,96,97,193;339,1466:1,97;329,1478:96;355,-2146:1,2,3,102;365,-2127:1,2,100,101,102,198;368,-2096:1,99,100,101,196,197,198,289;368,-2065:98,99,100,196,197,289;367,-1991:1,2,100,101,197,198,289;365,-1971:1,3,99,100,196;368,-1937:2,100,198;368,-1896:;372,-1913:98,99,195,196,288;380,-1891:3,98,99,100,101,195,196,287;353,-1904:;355,-1891:1;369,-1876:2,95,96,97,192,193,194,285;353,-1864:;380,-1849:93,96;",
+"367,-1521:1,2,3,96,97,98,192,193,283;368,-1488:1,2,3,95,96,97,98,191,192,193,283;368,-1456:1,2,3,94,95,96,97,98,191,192,193,283;368,-1425:1,2,3,94,95,96,97,98,191,192,193,283;367,-1393:1,2,94,95,96,97,98,191,192,193,283;367,-1361:1,94,95,96,97,191,192,193,283;365,-1337:94,95,96,191;368,-1261:1,96,192;362,-1246:95,191;367,-1165:1,2,96,97,193,194,195;368,-1136:1,95,96,97;368,-1112:95,96,192,193,194;366,-971:1,96,97,194,195;370,-957:96;381,-931:1,2,3,95,96,97,192,193,194,276;375,-910:1,2,3,93,94,95,96,97,192,193,194,276;368,-880:1,2,93,94,95,96,97,192,193,194,276;367,-849:1,93,94,95,96,192,193,194,276;368,-826:93,94,95,192,193,276;367,-747:1;367,-722:1,95;368,-696:;369,-557:1,97,98,99,196,279;367,-536:96,97,98;381,-516:1,97,98;381,-505:96,97,195;371,-359:1,98,99,100;367,-340:1,97,98;361,-309:;383,-277:97,98,196,197,280;380,-165:1,2,98,99,198,280;370,-140:1,3,98,99,197,280;367,-112:1,2,96,97,98,99,198;359,-78:2,98;381,-94:97,195,196;380,-53:97,196,279;382,-5:97,196;377,50:1,2,3,97,98;368,80:1,2,3,97,98,99,100,196;367,112:1,2,97,98,99,100,194,195,196;368,143:1,96,97,98,99,194,195,196;364,172:1,96,97,98,194;358,198:;382,300:97,98,99,194,195,196,273;356,341:1;361,357:;361,400:1;359,433:1,2,101;367,464:1,97,99,100,195,196;369,488:98,99,194,195,273;",
+"367,561:1,2,99,100,101,196,197;369,590:1,98,99,100,101,195,196,197;380,619:97,98,99,100,195,196;359,688:1;362,721:1;360,741:;361,791:1,2,97,98;368,815:1,96,97,194;365,841:1,96;366,881:1,96,193,194,268;368,912:1,95,96,97,98,192,193;368,946:1,2,96,97,98,194,195,268;369,975:1,94,95,96,97,98,193,195;368,1007:1,95,96,97,193,194,195,268;374,1038:1,94,95,96;375,1072:2,96,97,98;355,1085:1;368,1103:1,94,95,96,98,192;368,1136:1,2,3,4,94,95,97,192,194;368,1167:1,2,3,4,94,96,97,195;380,1185:93,95,96,192;367,1204:1,2,3,97;367,1232:1,2,96,97,98,100,191;368,1263:1,94,97,99;374,1287:96,97,98;368,1333:1,98,191;367,1357:98,190;379,1373:1,2,97,98,99,190;370,1394:1,97,98,188,189,190;367,1416:1,96,97,189;363,1456:;401,-2289:1,2,97,98,99,189,190,259;401,-2257:1,96,97,98,99,188,189,190,259;409,-2229:1,95,96,97,98,99,188,189,190,259;411,-2190:1,2,3,95,96,97,98,99,188,189,190,259;406,-2160:1,2,3,95,96,97,98,99,188,189,190,259;402,-2127:1,2,95,96,97,98,99,188,189,190,259;400,-2096:1,95,96,97,98,188,189,190,259;400,-2065:95,96,97,188,189,259;399,-1992:1,97,98,99,189,190;401,-1973:1,96,97,188,189,190;396,-1933:1,2,4,97;400,-1905:1,2,95,96,97,98,99,188,189,190;400,-1873:1,2,95,96,97,98,188,189;407,-1853:95,96,97;387,-1849:;400,-1520:1,2,3,96,97,98,187,188,252;400,-1488:1,2,3,95,96,97,98,186,187,188,252;400,-1457:1,2,3,94,95,96,97,98,186,187,188,252;399,-1424:1,2,3,94,95,96,97,98,186,187,188,252;",
+"400,-1393:1,2,94,95,96,97,98,186,187,188,252;399,-1361:1,94,95,96,97,186,187,188,252;392,-1342:94,95,96;398,-1261:1,96,97,98;410,-1239:95,96,97;400,-1164:1,2,97,98,99,100;400,-1137:1,96,97,98,99;396,-1114:95,96,98;396,-966:1,2,3,98,99,100,182;400,-945:1,2,3,97,98,99,100,181,182;400,-913:1,2,3,96,97,98,99,100,180,181,182;399,-880:1,2,96,97,98,99,100,180,181,182,244;400,-848:1,96,97,98,99,180,181,182,244,245;400,-825:96,97,98,180,181;403,-746:1,2,98,99,100,181,245;401,-721:1,97,98,99,180,181;406,-700:96,97,98;406,-649:1,98,99,182;406,-627:97,98,181;404,-578:1,99,182;400,-561:1,98,180,181;392,-526:1;401,-505:98;411,-432:98;392,-361:1,2;397,-336:1;404,-304:1,99,100,183;398,-278:98,99,182;400,-171:1,2,3,99,101;400,-144:1,2,98,99,100,182,183;399,-112:1,97,98,99,100,101,236;401,-81:1,98,99,100,101,181;400,-49:1,2,3,97,98,99,182;401,-15:1,2,99;398,15:1,97;391,45:1;393,83:1,2,3,97,98,99;399,112:1,2,96,97,98,99;399,144:1,95,96,97,98;398,172:95,96,97;401,285:1,2,97,98,99,175;399,303:1,96,97,98,99,175,176,228;406,333:1,2,95,96,97,98,99,174,175,176,228;406,367:1,3,95,96,97,98,99,174,175,176,228;405,399:2,95,96,97,174,175,176,228;403,446:2,98,99;399,418:94;400,464:1,96,97,98,175;401,492:95,96,97,173,174,175,227;398,562:1,2,3,97,98,99;",
+"400,592:1,2,96,97,98;399,623:1,95,96,97;405,644:95,97;396,819:1,97,98,99;403,845:1,2,96,97,98,100,173;402,882:1,95,96,97,100,172;399,911:1,2,3,95,96,97,99,173;399,945:1,2,3,98,99,100,172;400,976:1,2,95,97,98,99,100,171,172,173;399,1007:1,96,97,98,171,172;398,1027:96,98;392,1085:1,2,3,98,100;399,1104:1,2,97,99;396,1138:2,3,97,99,101;409,1128:95,97;400,1168:1,95,97,99;398,1186:94,96,98;409,1210:2,96,98;388,1211:1;398,1228:1,94,96;393,1267:2;392,1304:2;392,1282:;396,1331:1,93;400,1359:1,92;398,1391:1,91,92;400,1421:1,92;407,1444:91,92;431,-2289:1,2,3,92,93,94,162,163;431,-2256:1,2,3,91,92,93,94,161,162,163;432,-2224:1,2,3,90,91,92,93,94,161,162,163;431,-2193:1,2,3,90,91,92,93,94,161,162,163;432,-2161:1,2,3,90,91,92,93,94,161,162,163;431,-2129:1,2,90,91,92,93,94,161,162,163;432,-2096:1,90,91,92,93,161,162,163;432,-2064:90,91,92,161,162;430,-1990:1,2,3,92,93,94;431,-1969:1,2,3,91,92,93;431,-1937:1,2,3,90,91,92;430,-1903:1,2,92,93;431,-1873:1,91,92;428,-1851:90;432,-1520:1,2,3,91,92,93,156,157;431,-1489:1,2,3,90,91,92,93,155,156,157;432,-1456:1,2,3,89,90,91,92,93,155,156,157;431,-1424:1,2,3,89,90,91,92,93,155,156,157;432,-1393:1,2,89,90,91,92,93,155,156,157;431,-1360:1,89,90,91,92,155,156,157;432,-1342:89,90,91,155,156;420,-1253:1,2,3;",
+"424,-1231:1,2;433,-1201:1,3;432,-1167:2;418,-1125:2;427,-1147:;421,-1117:;422,-962:1,2,3,84,85;430,-943:1,2,3,83,84,85;431,-913:1,2,3,82,83,84,85,147;432,-880:1,2,81,82,83,84,85,146,147,148;432,-849:1,81,82,83,84,145,146,147;433,-825:81,82,83,145,146;432,-747:1,2,83,84,85,147;431,-721:1,82,83,84;435,-690:1,83,85;432,-652:1,83;432,-627:82,83;440,-583:1,2,83,84;432,-562:1,82,83,143;442,-541:;430,-505:83;418,-424:;438,-396:1,82,83;437,-370:1,82,84;442,-343:83,141;430,-295:1,83,84;434,-279:82,83;432,-171:1,2,3,83,84,85;431,-145:1,2,83,84;432,-112:1,82,83,84,137,138,166;422,-85:1,83;430,-49:1,82,83;421,-25:81,82;419,92:1,2,3;427,112:1,2;423,141:1;419,163:;434,285:1,2,3,78,79,80,132;432,304:1,2,3,77,78,79,80,131,132;431,335:1,2,3,76,78,79,80,130,131;431,367:1,2,76,77,78,79,80,130,131,132;432,399:1,76,77,78,79,130,131,132;437,420:76,77,78,130,131;429,469:1,2,78,80;432,495:1,76,77,78,79,80,130,131,132;438,519:76,77,78,130,131;419,571:1,2,3;427,592:1,2;428,623:1;423,644:;",
+"427,824:1,2,4;431,848:1,3,75,76,77;432,879:1,2,73,75,76;427,918:2,3,4,75,76;442,900:73,74;432,944:1,2,3,73,74,76;432,975:1,2,72,73,74,75;430,1006:1,72,73,74;423,1025:72,73;431,1104:2,74,75,118;431,1143:2,4;428,1126:;428,1166:2;432,1212:2,75;431,1186:;428,1223:;420,1357:;421,1397:;427,1422:1;425,1445:;463,-2288:1,2,3,70,71,72;464,-2256:1,2,3,69,70,71,72;463,-2224:1,2,3,68,69,70,71,72;464,-2193:1,2,3,68,69,70,71,72;464,-2161:1,2,3,68,69,70,71,72;464,-2128:1,2,68,69,70,71,72;463,-2096:1,68,69,70,71;463,-2065:68,69,70;453,-1992:1,2;458,-1966:1;456,-1946:;454,-1896:1;453,-1884:;464,-1521:1,2,3,65,66,67;464,-1488:1,2,3,64,65,66,67;464,-1457:1,2,3,63,64,65,66,67;463,-1424:1,2,3,63,64,65,66,67;463,-1392:1,2,63,64,65,66,67;464,-1360:1,63,64,65,66;463,-1342:63,64,65;451,-934:1,2,3,65;460,-910:1,2,3,64,65;463,-881:1,2,63,64;463,-849:1,62,63,64;458,-826:61,62,63;463,-748:1,2,64;457,-720:1;456,-688:1;460,-652:1;461,-626:;",
+"462,-584:1,61,62;460,-565:61;472,-516:1;464,-505:;463,-398:1,2,59;453,-379:;470,-381:57;457,-331:1,57,58;465,-302:1,57;454,-278:55,56;458,-171:1,3;460,-144:1,3,56;463,-112:1,2,54,55,56,83,85;462,-82:1,53,54,82;453,-59:;453,285:1,2,54,55;463,304:1,2,3,53,54;464,336:1,2,3,52,53,54,55;464,368:1,2,3,51,52,53,54,55;463,399:1,2,3,51,52,53,54,55;464,431:1,2,3,51,52,53,54,55;464,464:1,2,51,52,53,54,55;463,496:1,51,52,53,54;464,527:1,51,52,53;459,546:51,52;462,828:1,2;462,845:1;455,877:1;453,915:1,3;459,946:1,2;460,977:1;452,995:;475,1082:2,45,46;454,1086:1;467,1097:1,43,44;477,1133:42,43,44,45,46;474,1181:1,44,45,67;472,1196:2,43,44,65;452,1212:;464,1227:;495,-2289:1,2,3;496,-2257:1,2,3;495,-2225:1,2,3;495,-2193:1,2,3;496,-2161:1,2,3;496,-2129:1,2;495,-2097:1;496,-2064:;495,-1520:1,2,3;496,-1489:1,2,3;",
+"496,-1457:1,2,3;495,-1424:1,2,3;496,-1392:1,2;496,-1361:1;499,-1338:;483,-887:;482,-859:;481,-839:;509,-772:1,2,24,25,46;494,-751:1,23,24;494,-727:;498,-583:1,24,25,46,47;498,-570:23,24,45,46;483,-392:;483,-324:1;482,-313:;495,-107:1,2,29,61;496,-82:1,27,28,30,31;509,-63:28,30,60,62;484,311:1;484,331:1;485,374:1;484,400:1,2,3;487,429:1,2;487,465:1;485,493:1;486,526:;488,1081:1,2,3;487,1103:1,2,3;487,1136:1,2;493,1169:1,22,23;491,1191:21,22,53;537,-809:1,22;523,-786:21;535,-616:1,2,21,22,23,54,55,81;530,-591:1,20,21,22,23,24,53,54,81;529,-567:20,22,53;538,-514:1,23,26,55;533,-496:1,24,25;537,-478:26;541,-323:1,30,31,32,59;542,-312:28,29,30,31,57,58,86;541,-195:1,31,32,33,58,86;541,-181:30,31,32,58,59,86;539,-130:1,31,33,58;525,-115:2,32,57;536,-101:1,30,33,58,60;526,-81:1,29,31,32;529,-51:1,30,32,57,85;540,-29:29,31,58;",
+"536,1110:1,31,32,58,60;535,1134:1,30,32,33,34,59,60,85;532,1171:1,31,32,33,58,59;526,1185:30,31,58;550,-821:;567,-642:1,2,3,33,60;560,-624:1,2,3,32,34,59,60,86;560,-593:1,2,31,32,33,34,58,59,60,86;560,-561:1,30,31,32,33,58;559,-539:30,31,32,58;559,-515:3,32;566,-485:4,31,59,85;554,-492:3,30,58,84;562,-505:29,57,83;569,-457:3,29,30,57,58;562,-473:28,55,82;569,-423:2,28,83;567,-439:26,27,54,55;568,-401:27,55,83;555,-355:1,2,3,30;559,-336:1,2,28,29,57;560,-305:1,28,54,56,83;557,-287:27;563,-202:1,2,4,27,55,56,82;558,-175:1,3,27,28,29,54,55,56,82;563,-145:2,25,26,27,28,55,56;560,-107:3,28,30;556,-126:24,25,26;559,-69:2,27,54,55;561,-89:25,27;560,-50:25,27,52;563,1074:1,2,3,27,28,53,54,80;560,1104:1,2,3,26,27,28,29,54;561,1136:1,2,26,27,28,52,53,80;558,1166:1,25,26,27,52;555,1186:25;562,1231:1,27,28,52,53,80;568,1249:26,27;590,-623:1,2,3,27,28,29,54,55,82;592,-592:1,2,26,27,28,30,53,54,55;591,-561:1,25,26,27,29,53,54;596,-532:1,25,26,28,53;592,-496:1,27,28,30,53,54,55,83;592,-464:1,28,29,30,55,57;592,-433:1,27,28,56;592,-401:1,28,31,56;600,-366:1,28,30,56,57;598,-343:26,27,29,55,56;589,-329:1,27,29,56;591,-305:26,28,55,80;",
+"591,-202:1,2,3,28,29,55,80;591,-177:1,2,27,28,29,30,54,55;591,-145:1,27,28,29,30,54;597,-116:2,26,28,29,30,55,80;580,-101:2;595,-78:2,26,27,28;578,-90:;589,-57:24,25,26;590,1074:1,2,3,26,27,28,52,53,54,77;593,1103:1,2,25,26,27,52,53,54,77;591,1135:1,24,25,26,52,53,78;584,1158:24;599,1181:1,2,25,26,27;596,1201:1,24,25,26,51,52,53,77;591,1228:24,25,51,52;624,-618:1,4,27,28,55,56;623,-592:1,3,27,28,55,56,83;623,-560:2,25,26,27,54;633,-520:2,27,29,55,57;618,-533:1,24,25;624,-496:1,25,26,27,53,56;624,-463:1,26,27,29;623,-433:1,26,27,28;624,-401:1,26,28;621,-365:2,28,29,54;623,-326:2,28,29;624,-343:26,27,51;624,-307:27,51,52,79;623,-201:1,2,27,28,29,52,53;624,-177:1,26,27,29,53;624,-147:1,27,51,52,79;624,-112:1,2,25,26,27,51,79;620,-82:1,25,27,51;620,-57:;624,1073:1,2,26,27,28,29,51,52,77;624,1104:1,25,26,27,28,29,50,51,52,53,77;623,1130:25,26,27,50,52,53;625,1172:1,2,27,28,51,52,77;624,1200:1,25,26,27,28,52,77;625,1228:25,26,27;669,-853:28,52;669,-837:27,52;654,-621:1,2,28,29,30,57;656,-592:1,27,28,29,55,56,77;649,-565:26,27,28;655,-522:1,28,30;655,-496:1,28,29,30;655,-473:29;647,-457:2;650,-423:2;",
+"645,-439:;649,-401:;658,-364:1,25,26,27,53;656,-337:1,25;654,-307:23,24,25,51,52;654,-198:1,2,3,25,26,27,52,53;656,-176:1,2,3,24,25,26,27,51,52;656,-145:1,2,23,24,25,26,27,52,53;657,-114:1,23,24,25,26,51,52;659,-93:23,24,25;648,1054:1,2,3,26;654,1073:1,2,3,24,25,26,27,50,51;655,1104:1,2,23,24,25,26,27,49,50,51;656,1135:1,3,22,23,25,26,27;656,1168:1,2,24,25,26,50,51;655,1199:1,24,25,49,50;650,1230:23;692,-875:1,2,24;687,-848:1,23,24,25,26;691,-820:25;690,-616:1,2,27,28,29,30,49,50;686,-594:1,26,27,28,49;675,-574:26;688,-526:1,2,28,29;688,-496:2,28;675,-508:;679,-474:26;684,-368:1,2,27,29;687,-336:1,27,28;685,-313:26,27;688,-198:1,27,28,29;687,-177:1,26,27;687,-144:1,26,27,28;686,-113:1,25,26,27;686,-84:25;686,1079:1,2,26,27,28;688,1104:1,2,25,26,27;695,1122:24,25,26;676,1136:1,2;687,1169:1,25,26,27;688,1197:24,25,26;706,-871:;713,-852:;713,-837:1,2;706,-818:;720,-828:;734,-677:1,2,3,21,22,23,30,31;727,-654:1,2,20,21,22,30;716,-624:1,2,20,21;719,-593:1,21,22;",
+"726,-572:20,21;712,-523:1;710,-501:;716,-387:1,20;719,-379:18,19;709,-333:1;710,-316:;718,-204:1;719,-176:1;718,-145:1;713,-123:;717,1082:1,2;717,1102:1;711,1121:;718,1171:1,2;715,1199:1;718,1227:;756,-717:1,2,8,9,10,17,18,29;752,-688:1,7,8,9;745,-663:7,8;741,-589:1;739,-572:;756,-387:1,9,10,11,19,20,34;755,-377:8,9,18,19,20,34;766,-6:;790,-738:1,2,9,10,21,33;781,-724:1,8,9,19,20;770,-698:;792,-485:1,2,10,11,12,25,26,39;792,-466:1,3,9,10,11,12,24,25,26,39;792,-432:1,2,3,8,9,10,11,12,24,25,26;785,-399:1,2,8,9,10,11,12,24,25,26;785,-370:1,8,9,10,11,24,25;793,-347:8,9,10,24;816,-740:1,11,12,24,25,39;816,-729:10,11,23;829,-613:14,15,27;830,-581:14,15,26,27,39;819,-492:1,2,3,15,16,17,29,30;816,-465:1,2,3,14,15,16,28,29,41;815,-433:1,2,3,13,14,15,16,17;815,-400:1,2,3,14,15,16;815,-369:1,2,14,15;817,-340:1,13;825,-317:;849,-742:1,13,14,28;843,-733:12,13,27;855,-683:2,13,14,27;862,-645:2,3,12,13,15,16;855,-668:11,12,25;",
+"852,-621:1,10,11,13,14;848,-593:1,10,12,13,15,25,39;837,-576:11,12,24;848,-496:1,14,15,16,27;848,-465:1,13,14,15,25,26,27,40;833,-443:;840,-401:1;835,-382:;880,-743:1,15;883,-734:14;880,-685:1,14,26,27;875,-660:2;893,-618:2,13,14,15,26,28;873,-621:1,3;879,-592:1,2,12,26,27,38;893,-567:10,11,12,25,26,27;879,-573:;874,-491:1,2,12,13,14;880,-464:1,10,11,12,13,14,25,26;883,-435:10,12,13,25,27;884,-361:1,2,13,15,28;886,-338:1,12,13,14,27,35;886,-307:12,13,27,35;909,-750:;911,-689:12,13;912,-620:1,2,3,13,14,16;912,-593:1,2,3,12,13,14,15,16,25,26,36;912,-561:1,2,3,12,13,14,15,16;915,-527:1,2,12,13,14,15,16;912,-496:1,12,13,14,15;911,-465:1,12,13,14;907,-432:1,12;920,-409:14,22,32;913,-366:1,14,15,16,21,23;912,-337:1,12,14,15,22,23;913,-307:13,14,21,22,32;947,-712:1;939,-693:;950,-642:1,2,3,12,13,14;944,-624:1,2,11,12,13,22,23,32;942,-594:1,11,12,21,22,32;935,-566:1,10;934,-523:1,2;939,-496:1;937,-469:;954,-419:1,2,3,8,9,18,19;944,-401:1,2,3,7,8,17,18,19;943,-369:1,2,6,7,8,9,10,17;944,-337:1,8,9,19;942,-308:6,7,8,17,18;",
+"977,-648:1,10,11,21;976,-624:1,9,10,11,20,27;976,-599:8,9,10,20;975,-425:1,10,11;975,-400:1,9,10,11,12;978,-368:1,8,10,11;975,-334:1,10,11;977,-309:8,9,10;1021,-718:1,10,11,17,18,30;1021,-696:11,18;1003,-644:1,11,12;1007,-625:1,10,11,17,18,30;1008,-596:10,16;995,-422:1,2,3;1000,-398:1,2;1007,-369:1;1006,-337:1;1004,-305:;1039,-740:1,7,8,9,20;1040,-721:1,6,7,8,19,33;1039,-691:5,6,7,18;1037,-620:1,7,8,9,20,21;1040,-595:1,7;1047,-562:1,5,6,7,19,20,33;1051,-539:5,7,19;1061,-740:1,2,14;1070,-719:1,12,13,25,26,27,37;1070,-700:11,12,25;1072,-616:1,2,13,14,15,27;1072,-592:1,12,13,14,15,26,27;1072,-561:1,11,12,13,14,25,26;1073,-531:11,12,13,26,39;1078,-452:1,2,3,13,14,15;1073,-432:1,2,3,12,13,14,15,26,27;1078,-402:1,2,11,12,13,14,15,25,27;1080,-370:1,11,12,13,14,25,26,27,40;1084,-336:1,11,12,13,14,26,40;1081,-311:11,12,13;1104,-720:1,2,13,14,16,25,40;1104,-689:1,12,13,14,15,27;1111,-670:13,14,24,26;1101,-613:1,2,3,14,15;1104,-593:1,2,13,14,15;1103,-561:1,12,13,14,15,27;1103,-533:11,12,13,26,40;1100,-453:1,2,3,15;1103,-432:1,13,14,15;1102,-401:1,2,13;1103,-369:1,11,12,13,14,26,27,41;1104,-337:1,11,13,27,41;",
+"1103,-308:12;1128,-738:1,2,3,12;1135,-720:1,2,11,14,26;1136,-688:1,10,11,13;1135,-662:10,12;1126,-593:1,2;1131,-557:1,13,14,15;1137,-531:1,12,13,14,15,27,40;1146,-507:12,13,14,26,27;1125,-421:1,2,16;1134,-399:1,14,15,16,29;1136,-369:1,13,14,15,16,28,29,41;1135,-338:12,13,14,15,27,28,29;1168,-719:1,15,16,17;1170,-688:2,14,15,29;1182,-646:2,15,16,17,27;1154,-670:12;1178,-625:1,14,15,26,27,28,37;1181,-593:13,14,15,16,26,27,28;1173,-555:1,2,13,14,15,16,28;1168,-529:1,12,13,14,15,16,27,28;1166,-498:1,14;1178,-470:14,26,27;1182,-428:13,14,15;1162,-389:1,2,3,14,15,16,28;1167,-369:1,2,14,15,16,27;1167,-336:1,13,14,15,26;1167,-317:12,13,14;1196,-720:1;1193,-686:1,13;1202,-656:1,2,3,12,13,15,23,24;1200,-625:1,2,3,11,12,13,14,22,23;1199,-593:1,2,3,11,12,13,14,15;1200,-561:1,2,3,13,14;1199,-529:1,2,13;1200,-497:1,13,14,15;1200,-465:1,12,13,15,20;1200,-432:1,11,12,13,18;1200,-403:1,11,13;1199,-368:1,2,13;1197,-338:1,12;1191,-315:11;1221,-677:1,12;1231,-655:1,10,11;1232,-624:1,9,10;1225,-597:1,9;1219,-559:1;1218,-536:;1222,-485:1,2;1230,-463:1,6,7;",
+"1232,-433:1,5,6;1233,-409:6;1218,-369:;1253,-649:1;1250,-627:;1255,-454:1;1264,-433:1,3,19;1266,-404:1,2,3;1277,-376:1,3,19;1293,-428:1,2,3,15,16,17;1296,-401:1,2,14,15,16,34,35,36,57;1296,-369:1,13,14,15,34;1299,-338:13,14,15;1295,2319:1,2,3,15,35,57;1295,2351:1,2,3;1295,2383:1,2,3;1295,2415:1,2,3;1295,2447:1,2,3;1295,2480:1,2;1295,2511:1;1295,2544:15,39,58;1334,-551:1,17,18,40,41,42,60;1330,-528:1,15,16,17,18,40,41;1333,-506:17,41,42;1327,-422:1,2,3,20;1327,-400:1,2,20,21,42,43,61;1328,-369:1,19,20,41,42,61;1327,-337:19,20;1328,2317:20,42,61;1326,2352:1,2,3,23;1329,2384:1,2,3,21,22,41,42;1329,2416:1,2,18,20,21,41;1329,2447:1,19,20,22;1329,2479:1,23,24;1329,2509:22,23;1328,2545:24,43,63;1369,-612:1,2,3,24,25,26,43;1366,-592:1,2,3,23,24,25,26,42,43;1360,-560:1,2,3,22,23,24,25,26,43,44,61;1360,-529:1,2,22,23,24,42,43,61;1360,-498:1,22,23,24,42,43,44,61;1366,-467:24;1364,-453:1;1364,-434:23,41;1359,-420:1,2,3,22,24,41,42,59;1361,-399:1,2,21,22,23,24,40,41,42;1360,-369:1,20,21,22,23,40,41,42;1360,-338:20,22,40;1359,2319:2,22,41,58;1365,2352:2,3,22,23,41,42,58;",
+"1346,2347:;1359,2383:1,20,21,39,58;1354,2410:19,20;1367,2423:1,2,5,20,22,39,57;1363,2447:1,4,19,20,21,23,38,40;1365,2477:3,18,20,22,40;1348,2491:1;1357,2511:;1372,2498:17,19,36,37;1360,2544:17,19,37,39,57;1393,-621:1,2,19,21;1391,-593:1,18,19,20,21,38;1391,-561:1,17,18,19,20,21,37;1392,-529:1,18,19,20,37,38,54;1390,-495:1,2,19,20,21,37;1392,-464:1,2,3,17,18,19,20,21,37,38,54;1391,-432:1,2,3,17,18,19,20,21,36,37,54;1391,-401:1,2,17,18,19,20,21,36,54;1392,-368:1,17,18,19,20;1390,-342:17,18,19;1392,2319:19,36,52;1391,2353:1,2,19,20,36,38;1392,2382:1,2,18,19,35;1392,2417:1,19,37,39;1392,2446:1,18,19,36,38,53;1391,2480:2,19,20,38;1396,2521:2,20,22,40;1394,2501:16,17,18,36;1391,2544:18,20,38,52;1410,-616:1;1416,-588:1,2,3,20;1423,-560:1,2,3,18,19,36;1423,-528:1,2,3,17,18,19,20,35;1423,-497:1,2,3,16,17,18,19;1423,-465:1,2,3,17,18,19,20,34,35;1423,-433:1,2,18,19,34,35;1423,-401:1,18,35,46;1419,-370:1;1418,-343:;1423,2318:17,33,44;1424,2353:1,2,3,17,19,35;1424,2382:1,2,16,18,20,34,35;1422,2417:1,18,20,21;1425,2447:1,17,19,20,34;1424,2480:1,16,18,19;1423,2502:17,18;1417,2521:2;1437,2518:18,31,32;1423,2544:18,32,42;1449,-553:1,3,18,19;",
+"1455,-528:1,17,18;1455,-496:1,16,17,18;1456,-465:1,16,17,18,19;1455,-433:1,2,15,16,17;1456,-401:1,16,17,28,41;1465,-380:15;1456,2317:2,16,27;1452,2352:2,4,19;1470,2346:16;1455,2383:2,16,17;1442,2427:2,3;1460,2412:1,12,14,15,16,17;1454,2448:1,2,15;1449,2479:;1469,2484:1,13,14,15;1457,2511:13,14;1456,2545:14,24;1479,-517:1,2;1481,-496:1;1486,-464:1;1484,-432:1;1487,-403:11,21,24;1487,2317:2,11;1491,2352:2,3,4;1473,2348:;1486,2384:1,2,3;1486,2415:1,2,3;1486,2447:1,2;1486,2479:1;1486,2510:;1487,2544:9,10;1533,-420:1,11,14,16;1521,-406:10,13;1520,2319:1,2,3;1521,2352:1,2,3;1520,2383:1,2,3;1520,2415:1,2,3;1521,2447:1,2,3;1521,2480:1,2;1521,2511:1;1520,2543:;1565,-453:3,9,17,18,27;1545,-420:3,5,6;1562,-425:3,8,9,10;1564,-445:6;1546,-401:2;1564,-400:1,5,6,7,8,15,16,18,26;1553,-368:1,2,6,7,14,15;1555,-338:1,4,5,6,7,9,14;1559,-305:6,8,17,26;",
+"1585,-462:8,9,17,18,28;1582,-427:1,2,3;1583,-400:1,2,9,12,17,20;1583,-369:1,7,9;1582,-346:8;1578,-328:2;1597,-331:1,7,9,10,17,18,19;1583,-306:9,17,18;1617,-483:1,9,10,11,20;1616,-467:1,8,9,18,19,26;1617,-432:1,4,7,8,9,12;1616,-401:3,8,11;1602,-371:;1620,-363:2,3,10,12,18;1616,-382:5,8;1616,-336:1,8,9,10,16;1614,-306:7,8,9;1644,-483:1,10,11,12;1647,-465:1,2,9,10,17,25;1638,-430:3;1657,-435:1,6,7,9,10,11,16,24;1659,-400:2,8,9,10;1638,-404:;1648,-368:1,6,7,8;1647,-337:1,6;1647,-313:;1689,-485:2,8,9,15,17,24;1668,-483:1,3;1678,-466:1,6,7,13,15,23;1678,-433:1,7,15;1672,-399:1;1679,-369:1,7;1683,-336:1,6,7,8,14,15,24;1681,-306:6,7,14;1711,-485:1,7,9,17;1712,-468:6,8,15,16,25;1713,-430:1,8,9,10,17;1715,-404:5,7,8,16,25;1711,-367:1,8,9,15;1711,-336:1,6,7,8,9,16,17;1710,-308:6,7,8,9;1744,-483:2,9,10,18,19,25;1732,-450:2,3,4;1744,-466:1,7,8,10,16,17,18,24;1744,-432:1,2,3,6,7,8,9,11;1744,-401:1,2,3,8,17;1744,-368:1,2,7,9,10;1743,-336:1,9,11,18;1741,-316:8;1731,-305:;",
+"1776,-484:1,2,9,10,11,16,17;1776,-464:1,8,9,10,15,16,17,23;1778,-437:1,7,8,9,15,16,23;1773,-398:2,9,17;1781,-360:3,9,10,16,17,23;1773,-374:1,7,8;1771,-330:2,8,9,16;1785,-343:6,7,13,14,21;1779,-317:7,13,14;1808,-484:1,2,7,8,9;1808,-465:1,6,7,8,14,23;1808,-438:5,6,7,13,14;1804,-388:1,7,8,9;1809,-368:1,2,6,7,8,9,13,14,15;1809,-337:1,5,6,7,8,9,13,14;1811,-308:5,6,7,8;1832,-482:1,2,9;1838,-463:1,7,8,15,16,17;1841,-435:1,7,8,15;1846,-395:1,2,3,7,8,9,15,16,17,24;1839,-368:1,2,3,5,6,7,8,15;1840,-336:1,2,5,6,7,15;1835,-307:1,5;1828,-287:;1872,-463:1,7,8,9,10,11,16;1871,-433:1,6,7,8,9;1871,-400:1,2,8,9,10,17,18,23;1871,-369:1,8,9,10,11,16;1873,-345:8,9,16,18;1884,-296:1,8,9,10,16,17,23;1884,-287:7,8,9,16;1892,-482:2,3,16;1914,-482:1,8,9,10,15;1903,-465:1,8;1903,-433:1,8,14,15,20;1904,-400:1,2,6,8,9,13,14;1903,-369:1,2,3,6,8,9,13,15;1903,-337:1,2,8,9;1904,-304:1,7,8,13,14;1904,-284:6,7,13;1936,-482:1,2,3,7,8,13;1936,-465:1,2,6,12;1936,-432:1,5,6,7,8,11,12,18;1936,-401:1,4,5,6,7,8,14;1935,-368:1,2,6;1936,-336:1,4,5,6,7,12;1934,-307:4,5,6;1966,-461:1,2,3,6;1967,-433:1,2,3,5,6,12;1965,-402:1,2,3,4;",
+"1965,-366:1,2,7,9;1966,-337:1,6,7,8;1960,-317:;1987,-454:1;1999,-429:1,6,7,8;2004,-404:5,6,11;2005,-361:2,6,7,12;1987,-356:2;2002,-336:4,5;1993,-350:;2023,-424:1;2028,-402:1,5;2025,-365:1,5,7;2034,-340:4,5,6,26,27,28,53;2077,-526:20,21,22,45,46,69;2077,-456:20,21,45,46,47,70;2066,-395:1,2,3,21,22,23,46,48,49,72;2064,-368:1,2,20,21,22,23,24,48,73;2064,-336:1,20,21,22,23,24,47,48,49;2070,-309:21,22,23,47,48;2068,2324:1,2,3,23,24,25,48,74;2067,2351:1,2,3,22,23,48,74;2068,2383:1,2,3,22,23,24,25,47,49;2068,2415:1,2,3,21,22,23,24,25,49;2068,2447:1,2,3,21,22,23,24,25,47;2068,2479:1,2,21,22,23,24,47,49;2067,2512:1,23,24,48,74;2068,2539:21,22,23,47,48,74;2102,-739:1,2,3,23,24;2098,-719:1,2,22,23,24,47,48;2098,-690:1,21,22,23,46,47,48,73;2105,-668:20,21,22,46,47,73;2104,-586:1,23;2103,-573:25;2096,-527:1,2,3,25,26,27,47,49,74;2096,-497:1,2,3,21,25,26,27,48,49,50,74;2096,-464:1,2,3,23,24,25,26,28,49,75;2096,-432:1,2,3,23,24,25,27,48,51;2095,-401:1,2,3,24,26,28,48,50;2096,-369:1,2,3,23,24,25,26,27,28,50,51;2096,-336:1,2,23,24,25,26,27,50;2096,-305:1,24,25,26;2101,-287:24,25;2095,2323:1,2,3,25,51,75;2096,2352:1,2,3,24,25,27,50,51,52,75;2096,2384:1,2,3,23,24,25,26,27,50;2095,2415:1,2,3,23,25;2095,2448:1,2,3,25,27;2096,2480:1,2,23,24,25,26,27,52;2096,2511:1,23,25,26,50,51,52,75;",
+"2095,2540:25,51,75;2127,-718:1,2,25,26,27,52;2127,-688:1,24,25,26,51,52,76;2129,-658:23,24,25,50,51,76;2141,-621:25,51,76;2129,-587:2,3,25,27,76;2137,-550:3,4,5,25,28,52,77;2136,-569:23,25,49;2117,-574:;2128,-528:1,2,3,22,24,25,26,49,50,76;2128,-497:1,2,4,21,23,24,25,26,48,49,51,76;2128,-464:1,3,23,24,25,27,48,50,76;2128,-432:2,22,23,24,26;2135,-387:2,26,27;2126,-403:1,21,22,24;2128,-368:1,24,25;2115,-340:1;2118,-306:;2127,2324:1,2,26,27,28,50,51,75;2128,2351:1,25,26,27,49,50,51,75;2129,2383:1,2,3,24,26,49,50,75;2127,2416:1,2,26,27;2127,2447:1,25,26;2128,2480:1,2,26,28,50,51,75;2127,2512:1,25,26,27,49,50,51,75;2127,2539:24,25,26,49,50,75;2151,-708:1,2,27,28;2159,-688:1,26,27,50,51;2160,-657:1,24,25,26,51;2160,-623:1,26,51,52,53;2159,-591:2,26;2159,-550:2,3,4,26,27,28,52,54,74;2161,-573:24,25,49,50,52;2160,-528:1,2,3,25,26,28,50,52,73;2160,-496:1,2,4,24,25,27,51,52,53,73;2158,-466:1,3,23,24,26,51,52,73;2154,-432:2;2171,-427:23,25,26,52,73;2153,-407:;2154,-388:1;2154,-373:;2170,-360:1,2,23,24,25,26,49,72;2168,-336:1,23,24,25,49,50,72;2168,-316:23,24,49;2159,2324:1,24,25,26,49,50,72;2160,2351:1,23,24,25,48,49,72;2160,2383:1,22,24,25,26,48,49;2159,2415:1,23,24;2159,2448:1,24,25;2160,2480:1,22,23,24,26,49,50;",
+"2160,2512:1,23,24,25,49,50,72;2160,2539:22,23,24,48,49,72;2200,-711:1,2,24,25,26,49,50;2190,-689:1,23,24,25,48,49;2189,-659:1,24,25;2190,-623:1,25,27,29;2192,-592:1,25,26,28;2192,-561:1,24,26,27;2192,-528:1,3,25,27,28,47,48,49;2191,-496:2,24,26,27,28,47,48,71;2200,-453:2,3,27,28,49,50;2192,-470:24,25,26,46,47,70;2191,-433:1,26,47,48,70;2193,-406:26,48,70;2192,-387:1,2,3,27,28,49;2192,-368:1,2,25,26,47;2191,-337:1,24,25,26,48,69;2190,-316:;2191,2324:1,25,26,48,49,69;2192,2351:1,24,25,48,49,69;2191,2383:1,23,24,25,47;2192,2415:1,25,26;2192,2448:1,24,25;2191,2480:1,25,26,27,49;2192,2512:1,25,26,47,48,69;2192,2539:24,25,47,48,69;2231,-739:1,2,3,25,26;2224,-719:1,2,24,25,26;2224,-689:1,23,24,25,26;2226,-657:22,23,24,25;2221,-625:;2217,-585:3;2209,-604:;2223,-550:2,3,4,22,23,24;2221,-567:;2223,-528:1,2,3,21,22,23,45;2224,-496:1,2,19,20,21,22,44,45;2224,-465:1,19,20,21,22,44;2224,-438:21,22,44;2223,-401:2,3,22,43,44;2236,-386:1,22,23;2224,-368:1,21,22,23,44;2224,-340:22,42,43,44;2223,2324:1,23,24,25,44;2224,2351:1,23,24,25,43,44,45;2224,2385:1,2,3,23,24,25,44,45;2224,2415:1,2,21,22,23,24,25,43,45;2224,2448:1,21,23,24,25,43,45;2224,2478:1,21,23,43,44;2223,2511:1,21,22,23,43,44,45;",
+"2223,2539:21,22,23,44;2249,-716:1,2,3;2252,-687:1,2;2247,-658:1;2248,-638:;2248,-555:1,3,25;2253,-527:1,22,24;2255,-497:1,21,23,24;2256,-470:23;2254,-453:1,2,23,24;2256,-433:1,22,23;2255,-408:21,22;2252,-387:1,2,3;2253,-368:1,2,21,22,23;2256,-337:1,20,21,22;2255,-316:20,21;2256,2323:1,2,3,21,22;2255,2352:1,2,3,20,21,22,23;2255,2383:1,2,3,19,21,22,23;2256,2415:1,2,3,20,21,22,23;2256,2447:1,2,3,19,20,21,22;2255,2479:1,2,19,20,21,23;2255,2511:1,19,20,21,22;2256,2540:20,21;2296,-649:1;2298,-634:21;2295,-591:1,3,21,22,23,29;2297,-563:2,21,22,23,28,30,36;2290,-519:2,21,28;2300,-540:19,20,27,28,35;2282,-494:1;2287,-470:;2279,-433:1;2280,-404:;2277,-354:1,2;2277,-336:1;2277,-316:;2283,2324:1,2,3;2284,2351:1,2,3;2283,2384:1,2,3;2283,2415:1,2,3;2283,2448:1,2,3;2283,2479:1,2;2284,2512:1;2283,2539:;2323,-651:1,6;2322,-628:1,7,8;2320,-591:1,2,3,8,9,16;2319,-560:1,2,7,8,9,10,16;2322,-530:1,6,7,8,9,14,15,16,28;",
+"2330,-505:6,7,8,14;2343,-649:3;2357,-644:1;2351,-628:;2344,-638:;2352,-590:1,2,6,7,8,9,19;2352,-560:1,5,6,7,8,9,19,20,21,34;2352,-528:1,5,6,7,8,20,21,34;2345,-505:5,7;2397,-712:12,13,26,27;2394,-655:1,2,3,11,12,13,14,15,26,27,28;2391,-621:1,11,12,13,26,27,41,42;2384,-592:1,2,11,13,14,15,26,27,28,42;2383,-561:1,2,11,12,13,14,27,28,42;2383,-529:1,11,12,13,26,27,42;2387,-509:11,13,26;2392,-389:2,14,15,16,27,28,29,30;2395,-407:13;2389,-369:1,13;2390,-337:1,11,12,13,28,29;2392,-310:11,12,13;2416,-717:1,2,3,14,15,16;2416,-689:1,2,3,13,14,15;2416,-656:1,2,3,12,13,14,15,16,29;2416,-625:1,2,3,12,13,14,15,16,28,29,30;2416,-593:1,2,12,13,14,15,16,27,29,30;2416,-561:1,12,13,14,28,29;2415,-529:1,12,13,14,29;2413,-508:12,13,28;2417,-428:1,13,14;2416,-401:1,2,3,12,13,14;2415,-369:1,2,3,14,15;2415,-336:1,2,15,16,17;2416,-309:1,16;2428,-285:15,16;2446,-718:1,2,3;2446,-688:1,2;2445,-656:1,2;2447,-624:1,13,14,15,16,17,22;2447,-593:1,13,15,16,17;2447,-561:1,12,14,15,16;2446,-531:14,15;2443,-426:1,15;2435,-412:;2437,-395:;2435,-378:;2435,-362:;2437,-348:;2439,-330:1;2441,-304:1;",
+"2444,-284:;2483,-645:2,9,10,33;2466,-611:2,3,4;2477,-633:7,8,19;2472,-588:1,2;2474,-562:1;2467,-537:;2481,-426:1,6;2492,-411:5;2522,-690:12;2512,-651:1,2,12;2507,-633:11;2525,-636:9,10,12;2511,-396:1,2,4;2512,-368:1,3;2512,-340:2,15;2526,-325:2,13,14,15,16,27;2509,-317:;2523,-300:1,11,12,13,14;2521,-285:11,12,13;2540,-707:1,13;2545,-687:1,2,12,13,14,15;2543,-656:1,2,3,11,12,13,14,36,69;2544,-635:10,11;2530,-635:;2550,-621:11;2557,-462:1,15;2557,-446:15,38;2547,-395:1,2,3,15;2544,-368:1,2,3,14;2544,-336:1,2,13,15,41;2542,-304:1,12,15;2542,-286:;2565,-684:1;2574,-659:1,2,24,25,56,57,89;2573,-638:;2562,-634:;2570,-551:2;2586,-550:1,22,23;2577,-537:22;2576,-487:1,22;2573,-464:1;2575,-442:23;2563,-371:;2584,-363:1,24,26;2578,-334:1,23,25,26;2579,-305:1,25,27,29;2583,-276:23,26,28;2588,2334:1,2,32,33,34,63,64;2586,2353:1,31,32,33,34,62,63,94;",
+"2586,2381:1,30,31,32,33,34,62,63,64;2588,2418:1,30,31,32,33,62,63,64,95;2588,2450:1,30,31,32,62,63,64;2586,2472:30,31,32,33,64;2590,2514:31,32,62,63,95;2618,-740:1,2,3,32,33,65;2616,-718:1,2,3,31,32,63,64,97;2611,-688:1,2,30,31,33,34;2608,-657:1,32,33,65;2615,-637:31,32;2610,-551:1,36,37;2608,-536:35,36,65;2604,-486:1;2608,-465:2;2609,-422:2,34,66;2598,-446:;2611,-413:32,33,63,64;2622,-378:32,33;2593,-360:2;2612,-336:2,32,33,34;2595,-333:1;2607,-304:1,31,32,61;2611,-273:2,29,30,31,60,95;2593,-262:2;2608,-252:28;2594,-253:;2621,-205:1,28,29,30;2618,-176:1,27,28,29,30,58,59,93;2611,-143:1,27,28,29,57,58,59,93;2614,-120:26,27,28,57;2612,2331:1,2,3,31,32,63;2608,2352:1,2,3,30,31,61,62,63,96;2607,2384:1,2,29,30,31,32,33,64,96;2607,2415:1,30,31,32,33,61,63;2608,2447:1,29,30,31,32,33,62,64;2609,2482:1,30,31,32,33,63,64,96;2608,2511:29,30,31,32,62,63,64,96;2635,-740:1,32,33,34,66;2640,-721:31,32,33,63,64,65,66,96;2644,-685:2;2628,-679:1;2639,-656:1,3,30,32,33;2653,-629:29,30,31,32,64,65;2634,-611:2,33;2639,-633:27;2638,-592:1,30,31;2641,-560:1,29,30;2630,-540:;2644,-425:1,2,30,31,32,65,66;2639,-401:1,29,30,31,65;",
+"2634,-373:1;2635,-334:1,2;2636,-305:1,31;2640,-275:29,30,64,65,97;2631,-206:1,2,3;2639,-175:1,2,4,30,31,32,65,66;2640,-144:1,3,29,30,31,64,65;2643,-116:2,28,29,30,32,64;2647,-72:2,30,31,32,64,65,98;2652,-95:30,64;2646,-54:28,29,30,63,64;2638,2331:1,2,3,31,32,33,66;2640,2351:1,2,3,30,31,32,64,65,66,98;2642,2385:1,2,3,29,30,31,33,64,65,98;2639,2416:1,2,3,29,32;2638,2448:1,2,3,31,32,33,34,66;2640,2480:1,2,32,33,34,64,65,66,99;2640,2511:1,30,31,32,33,64,65,99;2643,2533:30,31,32,64;2668,-740:1,2,34,35;2671,-721:1,31,32,33,34,64,65,98;2670,-692:2,30,31,32,33,63;2675,-675:1;2670,-656:1,32;2672,-625:1,32,33;2673,-592:1,31,33,64;2662,-569:30;2682,-492:1,34,36,37,68;2673,-464:1,2,33,35,36,67;2671,-432:1,32,34,35;2667,-413:33,34;2674,-291:1,2,3;2672,-271:1,2,35,36,37,68;2672,-242:1,35,36,67,68,100;2680,-209:1,2,3,33,34,35;2672,-175:1,2,34,35,36;2671,-145:1,34,35;2662,-120:2;2682,-100:1,2,34,35;2672,-80:1,33,34,67,68,99;2672,-51:34,35;2687,-25:34;2675,2331:1,2,34,35,67,68,99;2671,2352:1,33,34,35,36,66,67,99;2671,2379:32,33,34,67;2685,2417:32,34,35,36,66,69;2656,2420:;2676,2456:1,2,3,33,34,66,68,98;2672,2479:1,2,32,33,35,65,67,98;2672,2511:1,31,32,33,34,67,68,98;",
+"2666,2531:31,32,66;2694,-738:2,3,4,33,34,67;2714,-738:1,2,3,32,33;2703,-720:1,2,31,32,34,35,65,66;2706,-690:1,30,31,33,64,65,66,95;2705,-659:1,29,30,32;2706,-619:2,33,65,66,95;2691,-634:;2702,-597:31,32;2715,-550:1,3,32,35;2708,-525:2,31,33;2702,-488:2,3,34;2705,-504:32;2702,-465:1,32;2699,-435:;2713,-364:1,32;2712,-341:32;2705,-272:1,32,33,34,35,65;2703,-241:1,31,32,33,34,65;2693,-212:1;2695,-170:1,35;2701,-150:33;2704,-101:1,2,35;2704,-81:1,2,33,34,65,66,86;2703,-49:1,32,33;2700,-26:31,33,65;2702,2330:1,33,34,35,65,66,86;2703,2351:1,32,33,64,65,86;2703,2384:1,33,34,64;2701,2414:1,31,33;2702,2448:1,33,34,35,36,65,86;2704,2479:1,32,34,35,36,64,65,66,86;2704,2514:1,31,33,34,35,64,65,66;2709,2536:32,33,34,64,65;2735,-719:1,3,4,34,36;2735,-689:2,3,33,34,35,36,64,65;2728,-648:3,4;2723,-669:31;2745,-658:1,2,30,31,32,33,34,61,62,63;2736,-624:1,30,31,32,33,61,62,63,83;2738,-596:1,32;2731,-560:2,30;2749,-555:32,33;2729,-533:1;2725,-504:;2723,-487:;2745,-399:1,2,3,32,33,34,35;2736,-368:1,2,3,32,34,35;2735,-337:1,2,3,34;2737,-304:1,2,3,33;",
+"2732,-273:1,32;2734,-239:1,32,33;2734,-219:31,32;2746,-175:1,32,33,34;2742,-142:1,31,32,33;2739,-122:30,31,32;2737,-77:1,31,32,33,34,53,54;2737,-50:1,30,31,32,33,53;2737,-25:30,31,32,52;2737,2331:1,2,3,32,33,34,53,54;2736,2352:1,2,3,4,31,32,52,53,54;2733,2382:1,2,3,30,31,32,52;2735,2416:1,2,32,33,34,52,53,54;2737,2449:2,3,4,30,31,32,33,34,52,53,54;2724,2433:29;2735,2480:1,2,29,30,31,32,33,52,53;2736,2511:1,29,30,31,32,51;2734,2535:29,30,31;2765,-717:1,2,3,31,32;2768,-689:1,2,3,30,31;2768,-656:1,2,3,4,29,30,31,32;2767,-624:1,2,3,28,29,30,31,32,51,52,66;2769,-594:1,2,28,30;2780,-562:3,4,5,29,30,31,32;2762,-560:1;2757,-541:;2779,-527:1,2,3,26,27,28,29;2775,-495:1,2,26,27,28;2774,-465:1,26,27,28,49,63;2767,-432:1,26,28;2766,-404:1;2762,-375:;2754,-306:;2762,-236:1;2762,-222:;2762,-172:1,2;2767,-145:1;2765,-113:1;2765,-77:1,2,21;2767,-48:1,21,22;2763,-25:20;2768,2329:1,2,3,21,22,23;2767,2352:1,2,3,20,21,22,23;2768,2384:1,2,3,19,20,21,22,23;2768,2415:1,2,3,19,20,21,22,23;2768,2447:1,2,3,19,20,21,22,23;2767,2479:1,2,19,20,21,22;2768,2512:1,19,20,21;2766,2531:19,20;2790,-685:1;",
+"2789,-660:1;2798,-621:1,21,22,36,37,51;2786,-590:1,2;2787,-563:1;2787,-526:1;2789,-497:1;2798,-469:21,35,51;2788,-438:;2814,-206:;2790,-76:1,2;2791,-46:1;2790,-29:;2787,2330:1,2,3;2788,2352:1,2,3;2788,2383:1,2,3;2789,2416:1,2,3;2788,2447:1,2;2788,2480:1;2789,2511:;2845,-713:1,15,16,17,30,31;2842,-686:1,14,15,17,31;2844,-659:1,13,14,15,16,17,30,31,45;2833,-621:1,14,15,16,30,31,45;2835,-599:15,29,30,45;2841,-547:1,15,16;2839,-531:1,14,15,16,30,31,45;2842,-492:1,13,14,15,16,29,30,31,45;2834,-467:12,13,14,15,30,31,45;2820,-420:1,2,3;2821,-399:1,2,3;2823,-369:1,2;2824,-335:1,2,17;2831,-304:1,16;2839,-281:15;2863,-715:1,2,3,15,16,17;2864,-688:1,2,3,14,15,16,17,30,45;2863,-657:1,2,14,15,29,30,31;2864,-625:1,14,15,16,17,29,30,31,45;2865,-596:13,14,15,16,29,30,45;2863,-528:1,2,3,16,17,18,30,31,32,46;2863,-496:1,2,3,15,16,17,30,31,32;2864,-464:1,2,3,15,16,17,18,30,31,32,46;2866,-433:1,2,14,15,16,18,30,31,46;2866,-402:1,15,16,17,31,32,46;2872,-366:1,14,16,17,18,30,31,32,46;2871,-340:1,15,16,17,30,31,32,46;2875,-318:14,15,16,30,31,46;2860,-260:16;2849,-279:;2886,-712:1,3,17;",
+"2895,-688:1,2,3,15,17,30,31,46;2896,-657:1,2,14,15,16,17,29,30;2896,-625:1,2,14,15,16,17,29,30,31;2896,-593:1,13,14,15,29,30,46;2901,-562:1,2,3,13,14,15,16,17,29;2896,-528:1,2,3,13,14,15,16,30,31,46;2895,-496:1,2,3,13,14,15,16,17,29,31;2896,-465:1,2,3,13,14,15,16,30;2895,-433:1,2,3,13,14,15,30,31,46;2895,-400:1,2,3,15,16,17,30,46;2895,-369:1,2,14,15,30,31,46;2895,-337:1,13,14,15,16,30,31,46;2898,-309:13,14,15,29;2897,-263:15,30,46;2940,-717:1,3,15,16,17,31,32,46;2929,-685:1,14,15,16,30,31,32,46;2928,-656:1,2,3,13,14,15,16,30;2927,-624:1,2,3,13,14,15,16,32;2928,-593:1,2,3,15,17,30,31,46;2927,-561:1,2,3,13,14,15;2927,-528:1,2,15,16,31,32;2926,-497:1,14,15,16,17;2927,-464:1,15,16,17;2927,-431:1,14,15,16,31,32,46;2928,-400:1,13,14,15,16,17,31,32,46;2927,-368:1,2,13,14,15,16,17,30,31,32,46;2928,-336:1,14,15,16,30,31,32,46;2927,-311:13,14,15,30,31;2928,-264:15,31,46;2959,-715:1,2,16,17,18,31,32;2959,-688:1,14,15,16,17,30,31,32;2957,-661:1,14,15,16,30;2953,-618:1,16;2959,-593:1,15,16,30,31;2960,-560:1,14,15,16;2959,-528:1,16,17,32;2961,-507:15,16,31;2948,-460:1,2,3;2958,-431:1,2,3,16,17,18,31,32;2960,-401:1,2,3,15,16,17,18,30,31,43;2959,-368:1,2,15,16,17,18,30,31,44;2959,-337:1,14,15,16,17,31,32;2959,-311:14,15,16;2960,-265:16,31,45;3000,-738:1,2,3,16,17;2992,-720:1,2,15,16,17;2992,-689:1,14,15,16,17;2993,-659:1,13,14,15,16,17;2995,-620:1,14,15,16,17;2992,-593:1,13,14,15;",
+"2994,-561:1,13,15,16;2992,-528:1,14,15,17;2994,-503:15,27;3003,-459:1,2,3,15,16,17,26;2993,-431:1,2,14,15,16,17,25,28;2991,-401:1,13,14,15,17,27,29;2991,-369:1,13,15,16,26,28;2991,-337:1,13,14,15,16,27;2991,-313:13,15;2992,-266:15,29;3017,-715:1,2;3019,-689:1;3015,-659:1;3019,-626:1,3;3021,-591:1,2;3023,-560:1;3021,-531:1;3018,-496:1,2,3;3022,-463:1,2,3,11;3021,-434:1,2,10;3023,-400:1,2,12,14;3024,-368:1,2,11,13;3022,-338:1,10,12;3018,-310:11;3025,-266:14;3068,-581:1,2,3;3068,-560:1,2,4;3067,-529:1;3068,-498:2,3,5;3042,-451:;3068,-465:1,3;3067,-434:2;3043,-395:2;3070,-402:2;3042,-366:;3067,-368:1,2,3;3066,-335:1,2;3064,-303:1;3056,-272:;",
+}, {
+"-56,-8=1:;-56,-7=2:;-56,-6=3:;-56,-5=4:;-56,-4=5:aaaaaaaaaaaaaaaaaaaaabbbaaaaabbbaaaabbbbaaaabbbbaaaa0bbbaaaa0bbb;-56,-3=7:bbbbbaaabbbbbaaabbbbaaaabbbbaaaabbbbaaaabbbbaaaabbbbaaaabbbbaaaa;-56,-2=9:aaaa00bbaaaabbbbaaaabbbbaaaabbbbaaaabbbbaaaabbbbaaaa00bbaaaa00bb;-56,-1=11:aaa0bbbbaaa000bbaaaaabbbaaaaabbbaaaaabbbaaaaabbbaaaaaabbaaaaaaaa;-56,0=13:;-56,1=14:;-56,2=15:aaaaaaaaaaaaaaabaaaaaabbaaaaaabbaaaaaabbaaaaaaabaaaaaaabaaaaaaab;-56,3=17:aaaaaaa0aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaaabbaaaaaabb;-56,4=19:bbbbbbaabbbbbbaabbbbbaaabbbbbaaabbbbbaaabbbbbaaabbbbbaaabbbbbbaa;-56,5=21:aaaaaa00aaaaa000aaaabbbbaaaabbbbaaa0bbb0aaabbbb0aaabbbbbaaabbbbb;-56,6=23:bbbaaaaabbbbaaaabbbbaaaabbbb0aaabbbb00aabbbbaaaabbbbaaaabbbbaaaa;-56,7=25:aaaabbbbaaaaa0bbaaaaaa00aaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-55,-8=27:;-55,-7=28:;-55,-6=29:;-55,-5=30:;-55,-4=31:bbbbbbbbbbbbbbbbaabbbbbbaaaaabbbaaaaaabbaaaaaaaaaaaaaaaaaaaaaaaa;-55,-3=33:aaaaaaaaaaaaaabbaaaaacccaaaaacccaaaaaaccaaaaaaacaaaaaaa0aaaaaaaa;-55,-2=36:;-55,-1=37:aaaaacccaaaaacccaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaabbbbbbbbbbb;-55,0=40:;-55,1=41:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaababbbaaab0bbbbbbb;-55,2=43:;-55,3=44:aaaaaaaaaaaaaaaaaaaaabbbaaaaabbbaaaaabbbaaaaabbbaaaaa0bbaaaaa000;-55,4=46:aaaaaabbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaaaaaaaaaaaaaa;-55,5=48:aaaaaaaa00aaaaaab00aaaaabb0aaaaabbbaaaaabbbb0accbbbbbccc00000000;-55,6=51:;-55,7=52:bbbbbbbbbbbbbbbb00aaabbbaaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-54,-8=54:;-54,-7=55:;-54,-6=56:;-54,-5=57:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbaaaabbbb;-54,-4=59:bbb0aaaabbb0aaaabbb0aaaabbbaaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-54,-3=61:;-54,-2=62:aa000000aa00bbbbaaa0bbbbaaaabbbbaaaaa00baaaaabbbaaaaa0bbaaaaa0bb;-54,-1=64:0ccccbbbaccccbbba0000bbba000abbbaaaaabbbaaaaa0bbaaaaa00baaa00000;-54,0=67:aaaaaa00aaaaaa00aaaaaabbaaaaaabbaaaaaaabaaaaaaabaaaaaaabaaaaaaab;-54,1=69:bbbbbbbabbbbbb0abbbbbbaabbbbbbaabbbb0aaaaaa00aaaaaa0aaaaaaaaaaaa;-54,2=71:;-54,3=72:aaaaaaaa0aaaaaaabaaaaaaabaaaaaaabaaaaaaabaaaaaaabb0aaaaabbbbbaaa;-54,4=74:aaaaabbbaaaaabbbb00bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-54,5=76:a0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbaaaaabbbbaaaabbbbaaaaccccaaaa;-54,6=79:000aaaaaaaaaaaaaaaaaaaaaaaaaaaacaaaaacccaaaa0bccaaaaabbcaaaaaabb;-54,7=82:bbbbbbaabbbbbaaabbbbaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-53,-8=84:;-53,-7=85:;",
+"-53,-6=86:;-53,-5=87:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbb0aaaabbbbbaaa;-53,-4=89:aaaa0bbbaaaaabbbaaaaa0bbaaaaaa0baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-53,-3=91:aaaaaaaaaaaaaaaabaaaaaaabbaaaaaabbaaaaaabaaa00aabaaa0000baa00ccc;-53,-2=94:aaa00bbbaaa0000baaaa0000aaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-53,-1=96:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabbaaa000bba0000bbb0000bbbb;-53,0=98:0aaaaaaaaaaaaaaaaaaaaaabaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabb;-53,1=100:aaaaa0bbaaaaa00baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaaaaa;-53,2=102:acccbbbbaacccbbbaaccccbbdaacccbbdaaccccbdaacccccdaaaccccdaaacccc;-53,3=106:baaaadddb0aaaaddb0aaaaccbbaaacccbbaaacccbbaaacccbbaaacccbbaaaccc;-53,4=110:aabbbcccaabbbbccaaabbbbcaaaaabbcaaaaabbbaaaaaabbaaaaaaabaaaaaaa0;-53,5=113:b0bbbbb0b00bbbbab00bbbaab0bbbbaabbbbbaaabbbbbaaabbbbbbaabbbbbbba;-53,6=115:bbbbbbb0bbbbbbbbbbbbbbbb0bbbbbbba0bbbbbbaabbbbbbaaabbbbbaaabbbbb;-53,7=117:;-52,-8=118:;-52,-7=119:;-52,-6=120:;-52,-5=121:;-52,-4=122:;-52,-3=123:a0000aaaaa00aaaaaaaaaaabaaaaabbbaaaa0bbbaaaabbbbaaa00cccddddddcc;-52,-2=127:aaaaaaaaaaaaaaaaaaaaaaaabbb0aaaabb00aaaabb00aaaabbbaaaaabbbaaaaa;-52,-1=129:;-52,0=130:aaaaaaaaddbaaaaaddbaaaaadbbaaaabdbbb00bbdbbbbbbbdbbbbbbbdbbbcccc;-52,1=134:aaaaaaaaaaaaaaaaaaaabbbb00bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-52,2=136:aaaaaaa0aaaaaa00aaaaa0ccaaaaa0ccaaaaaaaabaaaaaaabbaaaaaabbbbbaaa;-52,3=139:ccccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0bbaaaa0bbbaaaa0bbbaaaa0bbb;-52,4=142:aaaa0cccaaaa0cccaaaa0cccaaaaacccaaaaaaccaaaaaaaaaaaaaaaabbbbbbbb;-52,5=145:bbbbbbbbbbbbb00bbbbbaaaabbbbaaaabbbbaaaabbbbaaaacbbbaaaaccbbaaaa;-52,6=148:ddccbbbbddccbbbbddccbbbbddcc0bbba00cccbbaaaacccbaaaaa0c0aaaaaaa0;-52,7=152:abbbbbbbaaabbbbbaaaabbbbaaaaa0bbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaa;-51,-8=154:;-51,-7=155:;-51,-6=156:;-51,-5=157:;-51,-4=158:aaaaaaabaaaaaaabaaaaaabbaabbbbbbaabbbbbbabbbbbbbbbbbbbbbbbbbbbbb;-51,-3=160:00aaaaaacccaaaaacccccaaaccccd00bcccdd0bbcceddbbbceee00bbeee0000b;-51,-2=165:;-51,-1=166:00aaaaaa00aaaaaa0baaaaaacbb0aaaacbbbaaabccbbb0bbcccbbbbb0cccbbbb;-51,0=169:0aaaabbbaaaaaabbaaaaabbbaaaabbbbaaabbbbbabbbbbbbbbbbbbbbbbbbbbbb;-51,1=171:cccccccaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbb00000bbb;-51,2=174:0bbbaa00bbbbaaa0bbbbaaaabbb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-51,3=176:0bbbbbbb0bbbbbbbaaaaaa0baaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-51,4=178:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aacccaaaaaccc0aaaabbb0aaaa;-51,5=181:bbbaaaaabbbaaaaabbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-51,6=183:aaaaaaaaaaaaaaaaaaaaaaaaa00aaaaaaaaaaaa0aaaaaa000aaaa0bb00000bbb;-51,7=185:aaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-50,-8=187:;-50,-7=188:;-50,-6=189:;-50,-5=190:;",
+"-50,-4=191:aaaaabbbaaaaabbbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-50,-3=193:;-50,-2=194:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaabaaaaaabbaaa0abbbaa0bbbbb;-50,-1=196:bbaaaaaabaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-50,0=198:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab00aaaabbbbaabbbbbb;-50,1=200:;-50,2=201:ddd0ccccaddd0cccaaaddccc0aaaddccbbaaaddcbbbaaaddbbbbbaadbbbb00a0;-50,3=205:;-50,4=206:;-50,5=207:;-50,6=208:aaaaa000aaaaa0bbaaaaa0bbaaaaaabb00aaaaa0000aaaaaccc0aaaaccc0aaaa;-50,7=211:bbb0aaa0bbb0aaa0bbb0aaa0bbb0caaacccccccacccccccccccccccccccccccc;-49,-8=214:;-49,-7=215:;-49,-6=216:;-49,-5=217:;-49,-4=218:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaaaabaaaaaaabaaaaaaa;-49,-3=220:;-49,-2=221:;-49,-1=222:;-49,0=223:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbaa0bbb0aaaa00aaaaaaaaaaaaaaaaaaaaaa;-49,1=225:;-49,2=226:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbabbbbbbbaabbbbbbaaaabbbb;-49,3=228:a0bbbb00aaa00bb0aaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-49,4=230:;-49,5=231:;-49,6=232:0000aaaab000aaaab000aaaabb0aaaaa00aaaaaaaaaaaaacaaaaaaacaaaaaa0c;-49,7=235:aaaabb0daaa0bb0daaa0bb0deeeebc0deeeccccccccccccccccccccccccccccc;-48,-8=240:;-48,-7=241:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaaaaaaaaaaaaaaaaaaaa0;-48,-6=243:aaaaacccaaaaaabbaaaaaabbaaaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-48,-5=246:aaaaaaa0aaaaaaa0aaaaaa00aaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabb;-48,-4=248:aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0baaaaaaabaaaaaaab;-48,-3=250:;-48,-2=251:;-48,-1=252:;-48,0=253:bbbbbbbbbbbbbbbbbbbbbbbb0bbbbbbbaa0bbbbbaaaabbbbaaaaabbbaaaaabbb;-48,1=255:aaaaabbbaaaaabbbaaaaabbbaaaa0bbbaaaa0bbbaaaa0bbbaaaaabbbaaaaabb0;-48,2=257:bbbbb0aabbbbb0aabbbbb0aabbbbbb0abbbbbb0abbbbbbbabbbbbbbbbbbbbbbb;-48,3=259:bbbbbbbbcbbbbbbbcccbbbbbacccbbbbaa0cbbbbaaa00000aaaa0000aaaaaaaa;-48,4=262:;-48,5=263:;-48,6=264:aaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaa00000aabbbbbb00bbbbbbbbbbbbbbbb;-48,7=266:bbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-47,-8=268:;-47,-7=269:bbbbbbbbbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-47,-6=271:0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab0aaaaaab0aaaaaabaaaaaaabaaaaaaa;-47,-5=273:;-47,-4=274:00aaaaaacc0aaaaacc0aaaaabbb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-47,-3=277:;",
+"-47,-2=278:bbbbbaaabbbbbbaabbbbbbaabbbbbb0abbbbbbaabbbbbaaabbbbbaaabbbbbaaa;-47,-1=280:aaaaaabbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-47,0=282:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabbaaaaaabb;-47,1=284:aaaaaabbaaaaabbbaaabbbbbaabbbbbbaabbbbbbaabbbbbbbbbbbbbbbbbbbbbb;-47,2=286:;-47,3=287:aaaaaaaaaaaaaaaaaaaaaaaaaaa00000abbbbb00bbbbbbb00bbbbbbb0bbbbbbb;-47,4=289:baaaaaaabaaaaaaabbaaaaaabbaaaaaabbbaaaaabbbbaaaabbbbaaaabbbbbaaa;-47,5=291:aaaaabbba0aaabbbaaaaabbbaaaaaabbaa0aaabbaa0aaabbaa0aaaabaa0aaaab;-47,6=293:bb00aaaabb00aaaabb00aaaabb00aaaab0aaaaaa0aaaaaaaaaaaaaaaaaaaaaaa;-47,7=295:bbbbbbbbbbaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-46,-8=297:;-46,-7=298:00aaabbb00aaabbbaaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-46,-6=300:;-46,-5=301:;-46,-4=302:bb00aaaab00aaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-46,-3=304:;-46,-2=305:;-46,-1=306:ccccbbbbc00bbbbb00bbbbbbd0bbbbbbaabbbbbbdaa0bbbbdaa00bbbdda000bb;-46,0=310:aaacc000aaaaa000aaaaa000aaaabb000aabbbb0bbbbbbbbbbbbbbbbbbbbbbbb;-46,1=313:;-46,2=314:;-46,3=315:;-46,4=316:0cccc000bcccaa00bb00aaaabbbbaaaabbbbaaaabbbbaaaabbbaaaaabbbaaaaa;-46,5=319:aaabbbbbaaabbbbbaaaabbbbaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabb;-46,6=321:aaaaaaccbaaaacccbbaaacccb0aaaaccb0aaaaccbaaaaaaabaaaaaaaaaaaaaa0;-46,7=324:;-45,-8=325:;-45,-7=326:0aaaccbb0aaacbbb0aaa0000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-45,-6=329:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbabbbbbbba;-45,-5=331:;-45,-4=332:;-45,-3=333:;-45,-2=334:;-45,-1=335:;-45,0=336:aaaaaaaaaaaaaaaa0aaaaaaa0aaaaaaa000aaaaa00aaaaab0aaaaaab0aaaaabb;-45,1=338:bbbbbb00bbbbbaccbbbbbaacbbbbaaacbbbbaaccbbbb0cccbbbbbcccbbbbbbcc;-45,2=341:;-45,3=342:;-45,4=343:000000cc0bbb000cbbbbb0a0bbbbbbaabbbbbbaabbbbbbaabbbbbbaabbbbbbaa;-45,5=346:;-45,6=347:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaaa000aaaaabbaaaaaabbaaaaaa;-45,7=349:aaabbbbbaaabbbbbaaaabbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-44,-8=351:;-44,-7=352:bbbbbbbbbbbbbbbbaaaaaabbaaaaaa0baaaaaaa0aaaaaaaaaaaaaaaaaaaaaaa0;-44,-6=354:bbbbbbaabbbbaaaa0baaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-44,-5=356:;-44,-4=357:;-44,-3=358:;-44,-2=359:;-44,-1=360:aaaaabbbaaaaaabbaaaaaabbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaccaaaaaacc;",
+"-44,0=363:aaaaaabbaaaaaabbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-44,1=365:;-44,2=366:bbbbbbbbaabbbbbbaabbbbbbaaabbbbbaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaa;-44,3=368:;-44,4=369:aaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaab0aaaaaabb0aaaaabbb0aaaabbbb00aa;-44,5=371:bbbb0000bbbb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000aaa;-44,6=373:0000bbbb0aa0bbbbaaa0bbb0aaaa000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-44,7=375:aaaaaaaaa0aaaaaabbbbaaabbbbbaaabbbbbaa0bbbbbbbbbbbbbbbbbbbbbbbbb;-43,-8=377:;-43,-7=378:cbbbbbbbcbbbbbbbcbbbbbbbc0000aaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-43,-6=381:;-43,-5=382:;-43,-4=383:;-43,-3=384:;-43,-2=385:;-43,-1=386:aaaaa000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbb;-43,0=388:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaabbbbbbbbbbbbbbbbbbbbbbbbbb;-43,1=390:bbbbbbbbabbbbbbbaaabbbbbaaa0bbbbaaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaa;-43,2=392:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaabbbbaaaaaabbaaaaaa0baaaaaaaa;-43,3=394:;-43,4=395:;-43,5=396:bbbbbbbbbbbbbbbbbbbbbbb0bbbbbb00bbbbbbaabbb0aaaabb00aaaab00aaaa0;-43,6=398:0bbaaaacbbbaaaac000aaaacaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaa0;-43,7=401:aaaaaaac0baaaaacbbbaaaaabbbbaaaabbbbbaaabbbbbb00bbbbbbbbbbbbbbbb;-42,-8=404:;-42,-7=405:bbbbbbbbbbbbbbbbbbbbbbb0abbbbbaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaa;-42,-6=407:;-42,-5=408:;-42,-4=409:;-42,-3=410:;-42,-2=411:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabb;-42,-1=413:bbbbbaaabbbbbaaabbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-42,0=415:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaabbbbaaaaabbbaaaaaabb;-42,1=417:aaaaaaccaaaaaa0caaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabbbbbbbbbbbbbbbb;-42,2=420:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbaaaaa0bbaaaaa;-42,3=422:bbbaaaaabbbaaaaabbbaaaaabbbbbaaabbbbbaaabbbbbaaabbbbbbaabbbbbb0a;-42,4=424:aaaaaaacaaaaaaacddaaaaccddddaac0bbddd000bbbbbbbbbbbbbbbbbbbbbbbb;-42,5=428:aaaaaaaaaaaaaaaa0aaaaaaabb0000bbbbbbbbbbbbbbbbbbbbbbbbbb000bbb00;-42,6=430:0ceeaaddcccaaaddccaaaaaacaaaaaaaaaaaaaaaaaaaaaaabbaaaaaabbaaaaaa;-42,7=435:0bbbaaddeebbaaddeeeaaa00aaaaaaaaaaaaaaaaaaaaaaa0cccccccccccccccc;-41,-8=440:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbb00a0bbbbbb;-41,-7=442:;-41,-6=443:;-41,-5=444:;-41,-4=445:;-41,-3=446:;-41,-2=447:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaabbbbaaaaabbb;-41,-1=449:;-41,0=450:;-41,1=451:;",
+"-41,2=452:;-41,3=453:;-41,4=454:;-41,5=455:bbaaaaaabb0aaaaab0caaaaacccaaaaaccccaaaaccccaaaacccccaaa00cccaaa;-41,6=458:deeaabbbddaaabbbceaaabbbceaaabbbceaaabbbceaaabbbceaaabbbceaaabbb;-41,7=463:00bbbaaa00bbbaaa00bbbaaabbbbbaaabbbbaaaabbaaaaaaaaaaaaaaaaaaaaaa;-40,-46=465:;-40,-45=466:;-40,-32=467:;-40,-31=468:;-40,-30=469:;-40,-29=470:;-40,-28=471:;-40,-27=472:;-40,-26=473:;-40,-25=474:;-40,-8=475:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000bbb0bbbbbbbbbbbbbbb;-40,-7=477:;-40,-6=478:;-40,-5=479:;-40,-4=480:db0cccccdbb0ccccdbbbbcccdbbbbaccdbbbbaacdbbbbaacdbbbbaa0dbbbbaa0;-40,-3=484:aabbb000aabbbcc0aabbccaaaaabcaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-40,-2=487:;-40,-1=488:bbbbbbbaaaabbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-39,-62=490:;-39,-61=491:;-39,-60=492:;-39,-59=493:;-39,-58=494:;-39,-57=495:;-39,-55=496:;-39,-54=497:;-39,-53=498:;-39,-52=499:;-39,-51=500:;-39,-50=501:;-39,-49=502:;-39,-48=503:;-39,-46=504:;-39,-45=505:;-39,-44=506:;-39,-42=507:;-39,-41=508:;-39,-40=509:00000000000000bb000000bb000000bb000000bb000000bb0000000000000aaa;-39,-39=511:;-39,-38=512:;-39,-37=513:;-39,-36=514:;-39,-35=515:;-39,-34=516:;",
+"-39,-32=517:;-39,-31=518:;-39,-30=519:;-39,-29=520:0000000b0000000b0000000b0000000baa00000baa00000ba000000ba000000b;-39,-28=522:;-39,-27=523:;-39,-26=524:;-39,-25=525:;-39,-8=526:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab0aaaaaabbbbbb0abbbbbb00;-39,-7=528:;-39,-6=529:bbbbbbbbbbbbbbbbbbbbbbbbbb00bbbbb00000bb00aaaa0b0aaaaaaa0aaaaaaa;-39,-5=531:;-39,-4=532:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabbaaaaabbb;-39,-3=534:;-39,-2=535:bbbbbb00bbbbbb00bbbbb0aabbbb0aaabbbbaaacbbaaaaacaaaaaaacaaaaaaac;-39,-1=538:;-38,-63=539:;-38,-62=540:;-38,-61=541:;-38,-60=542:;-38,-59=543:;-38,-58=544:;-38,-57=545:;-38,-56=546:;-38,-55=547:;-38,-54=548:;-38,-53=549:aaa00000aaa00000aa000000aa000000abb00000bbb00000bb00000000000000;-38,-52=551:;-38,-51=552:;-38,-49=553:;-38,-47=554:;-38,-46=555:;-38,-45=556:;-38,-44=557:;-38,-43=558:;-38,-42=559:aaaaaaa0000000bbbbbbbbbbbbbbbbbb0bbbbbbb0bbbbbbb0bbbbbbbbbbbbbbb;-38,-41=561:;-38,-40=562:;-38,-39=563:;-38,-38=564:aaaa0000aaaa00bbaaaa0bbbaaaa0bbba0aa0bbb00aa0bbb0aaa0bbbaaaa0bbb;-38,-37=566:bbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaa;-38,-36=568:bbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaa;-38,-35=570:aaaa0bbbaaaa0bbbaaaa0bbbaaaa00bbaaaaa000aaaaaaaaaaaaaaaaaaaaaaaa;-38,-34=572:;-38,-32=573:;-38,-31=574:;-38,-30=575:;-38,-29=576:;-38,-28=577:;-38,-27=578:;",
+"-38,-26=579:;-38,-8=580:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbaaabbbbbbaa;-38,-7=582:;-38,-6=583:;-38,-5=584:bbbb0aaabbb00aaabbb0aaaabbb0aaaa0b0aaaaa00aaaaaaaaaaaaaaaaaaaaaa;-38,-4=586:bbbbbbbbbbbbbbbbbbbbbbbbbb000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-38,-3=588:aaaaaaa0aaaaaa00aaaaaa00aaaaaa00aaaaabb0aaaaabbbaaaaabbbaaaaabbb;-38,-2=590:;-38,-1=591:aa0bbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-37,-58=593:;-37,-57=594:;-37,-56=595:;-37,-54=596:;-37,-52=597:;-37,-51=598:;-37,-50=599:;-37,-49=600:;-37,-48=601:;-37,-46=602:;-37,-45=603:;-37,-42=604:;-37,-41=605:;-37,-40=606:;-37,-39=607:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000aaaaaa000b0000bbbb;-37,-38=609:;-37,-37=610:;-37,-36=611:;-37,-35=612:bbbcccccbbbcccccbbbcccccbbb00ccc00000000aaaaaaaaaaaaaaaaaaaaaaaa;-37,-34=615:;-37,-33=616:;-37,-32=617:;-37,-31=618:;-37,-30=619:aaaaaabbaaaaaabbaaaaaabb0aaaaabb0000aa0b0000aa000000000000000000;-37,-29=621:;-37,-28=622:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbaaabbbbbbbbbbbbbbbbbbbbbbbb;-37,-27=624:;-37,-26=625:;-37,-8=626:;-37,-7=627:0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaabaaaaa00baaaaaa0b;-37,-6=629:;-37,-5=630:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbba;-37,-4=632:ccbbbbb0c00bbbb000aa000a0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-37,-3=635:00aaaaaa0bb0aaaabbb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-37,-2=637:;-37,-1=638:bbbbbbbbaabbbbbbaabbbbbbaabbbbbbaaaabbbbaaaaaaaaaaaaaaaaaaaaaaaa;-36,-58=640:;-36,-57=641:0bbbaaaabbb00aaabb000000b000000000000000000000000000000000000000;-36,-55=643:;-36,-54=644:;-36,-53=645:;",
+"-36,-51=646:;-36,-50=647:;-36,-49=648:;-36,-48=649:;-36,-46=650:;-36,-45=651:;-36,-42=652:;-36,-41=653:;-36,-40=654:;-36,-39=655:;-36,-38=656:;-36,-37=657:;-36,-36=658:;-36,-35=659:;-36,-34=660:;-36,-32=661:0000000000000000b00a0000bbbaa000bbbaaaaabbbaaaaabbbaaaaabbbaaaaa;-36,-31=663:;-36,-30=664:;-36,-29=665:;-36,-28=666:;-36,-27=667:;-36,-26=668:;-36,-8=669:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000a0bbbbbbbbbbbbbbbbbbbbbb;-36,-7=671:bbbbbbbbbbbbbbbb0dbbbbbbeddbbbbbedddd000edddddd0efccc0aaffccaaaa;-36,-6=677:000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaaaabbbb0aaa;-36,-5=679:aaaa0cccaaabb0ccaaabbb0caaabbb0caaabbb0caaabbb0caa0bbb0caaabbccc;-36,-4=682:bbb0aaaa000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-36,-3=684:bb000000bbaaaaaabbaaaaaabbaaaaaabbbbbbaabbbbbbbabbbbbbbabbbbbbba;-36,-2=686:aaaaaaabaaaabbbbaaaaccccaaaaaaacaaaaaaacaaaaaaacaaaaaaacaaaaaaac;-36,-1=689:bbbbbbbabbbaaaaabbbaaaaabbbaaaaabb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-35,-63=691:;-35,-62=692:;-35,-61=693:;-35,-60=694:;-35,-59=695:;-35,-58=696:;-35,-57=697:;-35,-55=698:;-35,-54=699:;-35,-53=700:;-35,-49=701:;-35,-48=702:;-35,-47=703:;-35,-46=704:;-35,-45=705:;-35,-43=706:;-35,-42=707:;-35,-41=708:;-35,-40=709:;-35,-39=710:;",
+"-35,-38=711:;-35,-37=712:;-35,-36=713:;-35,-35=714:0aaaaaa00aaaaaa000aaaa0000000000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-35,-34=716:;-35,-32=717:;-35,-31=718:;-35,-29=719:;-35,-28=720:;-35,-27=721:;-35,-8=722:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0b000bb00bbbbbbbbbbbbbbbbbbbbbbb;-35,-7=724:;-35,-6=725:bbbbaaaabbbaaaaabbaaaaaabbaaaac0bb0aaccdbb0aaccdbbbacccdbbbcc0dd;-35,-5=729:;-35,-4=730:;-35,-3=731:0aaaaaaab0aaaaaab0aaaaaab0aaaaaab0aaaaaabc0aaaaabc0aaaaabccaaaaa;-35,-2=734:dbbaaaaadbbaaaaacbbaaaaacbbaaaaacbbaaaaacbbaaaaacbbaaaaacbbaaaaa;-35,-1=738:aaabbbbbaaabbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-34,-63=740:;-34,-62=741:;-34,-60=742:;-34,-59=743:;-34,-58=744:;-34,-57=745:;-34,-55=746:;-34,-54=747:;-34,-53=748:;-34,-49=749:;-34,-48=750:;-34,-47=751:;-34,-46=752:;-34,-45=753:;-34,-44=754:;-34,-43=755:;-34,-42=756:;-34,-41=757:;-34,-40=758:;-34,-39=759:;-34,-38=760:;-34,-37=761:;-34,-36=762:;-34,-35=763:;-34,-34=764:;-34,-32=765:;-34,-31=766:;-34,-29=767:;-34,-28=768:;-34,-27=769:;-34,-8=770:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaab000baaabbbbbaaabbbb0aaa;-34,-7=772:aaaaabbbaaaaabbbaaaaabbbaaaaabbbaaaaabbcaaaaabccaaaaccc0000ccc00;",
+"-34,-6=775:ccaaabbbccaa0bbbcaaabbbbaaabbbbbbbbbbbb0bbbbbbb0bbbbbbb0bbbbbbb0;-34,-5=778:aaaaaabbaaaaaaabaaaaaaabaaaaaaacaaaaaaacaaaaaaacaaaaaaacaaaaaaac;-34,-4=781:aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaabbaaaaaabbaaaaaabb;-34,-3=783:aaaaaabbaaaaaabbaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-34,-2=785:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbaaaaabbbaaaaabbb;-34,-1=787:bb00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-33,-63=789:00000000000000000000000000000000000000000000000a00000aaabb00aaaa;-33,-62=791:;-33,-61=792:;-33,-55=793:;-33,-54=794:;-33,-53=795:;-33,-50=796:;-33,-49=797:;-33,-48=798:;-33,-47=799:;-33,-46=800:;-33,-45=801:;-33,-44=802:;-33,-43=803:;-33,-42=804:;-33,-41=805:;-33,-40=806:;-33,-39=807:;-33,-38=808:;-33,-37=809:;-33,-36=810:;-33,-29=811:;-33,-28=812:;-33,-27=813:;-33,-8=814:;-33,-7=815:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaabbbbbbbbbbbbbbbbbbbbbb;-33,-6=817:bbbaaaaabbaaaaaabaaaaaaabaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-33,-5=819:;-33,-4=820:;-33,-3=821:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaabbbaaaaabbbbaaaabbbbbaaa;-33,-2=823:bbbbbaaabbbbaaaabbbbaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-33,-1=825:;-32,-63=826:;-32,-62=827:;-32,-61=828:;-32,-59=829:;-32,-58=830:;-32,-57=831:;-32,-56=832:;-32,-55=833:;-32,-54=834:;-32,-53=835:;-32,-50=836:;-32,-49=837:;",
+"-32,-48=838:;-32,-47=839:;-32,-46=840:;-32,-45=841:;-32,-43=842:;-32,-42=843:;-32,-41=844:;-32,-37=845:;-32,-32=846:;-32,-31=847:;-32,-30=848:;-32,-29=849:;-32,-28=850:;-32,-27=851:000000000000000b0000000b000000bb00000bbba0000bbba0000bbba0000bbb;-32,-26=853:;-32,-24=854:;-32,-23=855:;-32,-22=856:;-32,-21=857:;-32,-20=858:00aaaaaa00aaaaaa00aaaaaa0000aaaa0000aaaa000000aa000000aabb000000;-32,-19=860:;-32,-18=861:;-32,-17=862:;-32,-16=863:ccccccccccccccccccccccccccc0ccccccc0b000ccc0baaaccc0baaacccbbaaa;-32,-15=866:aaaccbbbaa0ccbbbaaacccbbaaa0ccbbaaaac0bbaaaa00bbaaaa00bbaaaa00bb;-32,-14=869:;-32,-13=870:aaaaaaaaaaaaaaaaaaaaabbaaaabbbbbaabb000ba0000ccca000cccca000cccc;-32,-12=873:c000aaaac000aaaac0000aaacc000aaacc0000bbcccbbbbbcccbbb00ccccc000;-32,-11=876:aaa0bbbbaaa0bbbbaaaabbbbaaaa0bbbaaaa0bbbaaaa0bbbaaaa0bbbaaaaabbb;-32,-10=878:bbbb0aaabbbbaaaabbbbaaaabbbbaaaabbbbaaaa0000aaaa0000aaaa0000aaaa;-32,-9=880:aa000bbbaa000bbbaa000bb0aaa00bb0aaa00bb0aaa00000aaa00000aaa00000;-32,-8=882:aa000000aa000000aa000000aa000000aa0000bbaa00bbbbaa0bbbbbaaabbbbb;-32,-7=884:bbaaaaa0bbaaaa00baaaa000baaa0000aaa00000aaa00000aa00000000000000;-32,-6=886:;-32,-5=887:0000aaaa0000aaaa0000aaaab000aaaab000aaaab000aaaabb000aaabb0000aa;-32,-4=889:;-32,-3=890:aaaa0bbbaaaa0bbbaaa000bbaaaa00bbaaaa0000aaaa0000aaa000000a000000;-32,-2=892:;-32,-1=893:a0000bbbaa0000bbaaa000bbaaa0000baaaa0000aaaaa000aaaaaa00aaaaaaa0;-31,-63=895:;-31,-62=896:;-31,-61=897:;-31,-59=898:;-31,-58=899:;-31,-57=900:;-31,-56=901:;-31,-55=902:;-31,-54=903:;-31,-53=904:;-31,-49=905:;",
+"-31,-48=906:;-31,-46=907:;-31,-42=908:;-31,-41=909:;-31,-38=910:;-31,-37=911:;-31,-36=912:;-31,-35=913:;-31,-33=914:;-31,-32=915:;-31,-31=916:;-31,-30=917:;-31,-29=918:;-31,-28=919:;-31,-27=920:;-31,-26=921:;-31,-25=922:;-31,-24=923:00000000aa000000aa000000aa000000aa000000a00000000000000000000bbb;-31,-23=925:;-31,-22=926:;-31,-21=927:;-31,-20=928:;-31,-19=929:;-31,-18=930:;-31,-17=931:;-31,-16=932:cccccccccccccccccccccc0cccc0000a0000aaaab000aaaabbb0aaaabbbbaaaa;-31,-15=935:;-31,-14=936:;-31,-13=937:aaaaaaaab0aaaaaabb0aaaaa0bb0aaaa0000aaaa0000aaaaaaaaaaaaaaaaaaaa;-31,-12=939:aaaaaaaaaaaaaaaaaaaaaaaabbb0aaaabb00aaaa000aaaaa0aaaaaaaaaaaaaaa;-31,-11=941:;-31,-10=942:;-31,-9=943:;-31,-8=944:;-31,-7=945:;-31,-6=946:bbbbbbbbbbbbb0b00000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-31,-5=948:;-31,-4=949:;-31,-3=950:;-31,-2=951:00000aaabb000aaabbb00aaabbbb00aabbbb00aabbbb000abbbbb000bbbbb000;-31,-1=953:;-30,-62=954:;-30,-61=955:;-30,-59=956:;-30,-58=957:;-30,-57=958:;-30,-56=959:;-30,-55=960:;-30,-54=961:;-30,-53=962:;",
+"-30,-52=963:;-30,-49=964:;-30,-46=965:;-30,-45=966:;-30,-39=967:;-30,-38=968:;-30,-37=969:;-30,-36=970:;-30,-35=971:;-30,-34=972:;-30,-33=973:;-30,-32=974:;-30,-31=975:;-30,-30=976:;-30,-29=977:;-30,-27=978:;-30,-26=979:;-30,-25=980:;-30,-24=981:;-30,-23=982:;-30,-22=983:;-30,-21=984:;-30,-20=985:;-30,-19=986:;-30,-18=987:;-30,-17=988:;-30,-16=989:aaaaaaaaaaaaaaaaaaaaaaaabbbbb0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-30,-15=991:;-30,-14=992:;-30,-13=993:;-30,-12=994:;-30,-11=995:;-30,-10=996:;-30,-9=997:;-30,-8=998:aa0bbbbbaaa00bb0aaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaaaaa00;-30,-7=1000:aaaaa0bbaaaaa0bbaaaaa0bbaaaaa0bbaaaa0bbbaaa0bbbbaa0bbbbbabbbbbbb;-30,-6=1002:;-30,-5=1003:;-30,-4=1004:;-30,-3=1005:;-30,-2=1006:;-30,-1=1007:0000bbbb00000bb0aa000000aaa00000aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaa;-29,-62=1009:;-29,-59=1010:;-29,-58=1011:;-29,-57=1012:;-29,-55=1013:aa000000aa000000aaa00000aaa00000aaaa0000aaaaaa00aaaaaabbaaaaa0bb;-29,-54=1015:;-29,-53=1016:;-29,-52=1017:;",
+"-29,-50=1018:;-29,-49=1019:;-29,-46=1020:;-29,-45=1021:bbbbbbbb0bbbbbbb00bbbbbb00bbbbbb000bbb00000bb000000b000000000aaa;-29,-44=1023:;-29,-39=1024:;-29,-38=1025:;-29,-37=1026:;-29,-36=1027:;-29,-35=1028:;-29,-34=1029:;-29,-33=1030:;-29,-32=1031:;-29,-31=1032:;-29,-30=1033:;-29,-29=1034:;-29,-28=1035:;-29,-27=1036:;-29,-26=1037:;-29,-25=1038:;-29,-24=1039:;-29,-23=1040:;-29,-22=1041:;-29,-21=1042:;-29,-20=1043:;-29,-19=1044:;-29,-18=1045:;-29,-17=1046:;-29,-16=1047:bbbbbbbbbbbbbbbbbbb0000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-29,-15=1049:;-29,-14=1050:;-29,-13=1051:;-29,-12=1052:;-29,-11=1053:;-29,-10=1054:;-29,-9=1055:;-29,-8=1056:;-29,-7=1057:;-29,-6=1058:;-29,-5=1059:;-29,-4=1060:;-29,-3=1061:;-29,-2=1062:;-29,-1=1063:000bbbbb00000bbb000000bb0000000b0aa00000aaaaaaaaaaaaaaaaaaaaaaaa;-28,-63=1065:;-28,-62=1066:;-28,-58=1067:;-28,-57=1068:;-28,-56=1069:;-28,-55=1070:;",
+"-28,-54=1071:;-28,-53=1072:;-28,-52=1073:;-28,-51=1074:;-28,-50=1075:;-28,-49=1076:;-28,-48=1077:;-28,-47=1078:;-28,-46=1079:;-28,-45=1080:;-28,-44=1081:;-28,-39=1082:;-28,-38=1083:;-28,-37=1084:;-28,-36=1085:;-28,-34=1086:;-28,-32=1087:;-28,-31=1088:;-28,-30=1089:;-28,-28=1090:;-28,-27=1091:aaaaaa00aaaaaa0baaaaa00baaaaa0bbaaaaa0bbaaaaaabb00aaaa0b000aaaa0;-28,-26=1093:;-28,-25=1094:;-28,-24=1095:;-28,-23=1096:;-28,-22=1097:;-28,-21=1098:;-28,-20=1099:;-28,-19=1100:;-28,-18=1101:;-28,-17=1102:;-28,-16=1103:aaaaaaaaaaaaaaaa0aaa00aabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-28,-15=1105:;-28,-14=1106:;-28,-13=1107:;-28,-12=1108:;-28,-11=1109:;-28,-10=1110:;-28,-9=1111:;-28,-8=1112:;-28,-7=1113:;-28,-6=1114:;-28,-5=1115:;-28,-4=1116:;-28,-3=1117:;-28,-2=1118:;-28,-1=1119:bb0cccccbb000000bb000000b000aaaa0000aaaaaaa0aaaaaaa0aaaaaaaaaaaa;-27,-63=1122:;-27,-62=1123:;-27,-61=1124:;",
+"-27,-60=1125:;-27,-59=1126:;-27,-58=1127:;-27,-57=1128:;-27,-56=1129:;-27,-55=1130:;-27,-54=1131:;-27,-53=1132:;-27,-52=1133:;-27,-51=1134:;-27,-50=1135:;-27,-49=1136:;-27,-48=1137:;-27,-47=1138:;-27,-46=1139:;-27,-45=1140:;-27,-44=1141:;-27,-39=1142:;-27,-38=1143:;-27,-37=1144:;-27,-36=1145:;-27,-35=1146:;-27,-32=1147:;-27,-31=1148:;-27,-30=1149:;-27,-29=1150:;-27,-28=1151:;-27,-27=1152:;-27,-26=1153:;-27,-25=1154:;-27,-24=1155:;-27,-23=1156:aaa00000aaaa0000aaaa0000aaaa0000aa0000bbaa0000bbaa0000bbaa000bbb;-27,-22=1158:;-27,-21=1159:;-27,-20=1160:;-27,-19=1161:;-27,-18=1162:;-27,-17=1163:;-27,-16=1164:bbbbbbbbbbbbaa000bb0aaaabbb0aaaaabbaaaaaa00aaaaaaaaaaaaaaaaaaaaa;-27,-15=1166:;-27,-14=1167:;-27,-13=1168:aaaaaaa0aaaa00bbaa0bbbbbaabbbbbba0bbbbbb0bbbbbbb0bbbbbbb0bbbbbbb;-27,-12=1170:0aaaaaaa0aaaaaaa0aaaaaaa000aaaaabbb0aaaabbb00aa0bbbbb000bbbbbbbb;-27,-11=1172:;-27,-10=1173:;-27,-9=1174:;-27,-8=1175:;-27,-7=1176:;-27,-6=1177:;-27,-5=1178:;",
+"-27,-4=1179:;-27,-3=1180:;-27,-2=1181:;-27,-1=1182:bbbbbbaaaaa0bbaaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-26,-62=1184:;-26,-57=1185:;-26,-56=1186:;-26,-53=1187:;-26,-50=1188:;-26,-49=1189:;-26,-48=1190:;-26,-38=1191:;-26,-37=1192:;-26,-36=1193:;-26,-35=1194:;-26,-29=1195:;-26,-28=1196:;-26,-27=1197:;-26,-26=1198:bbbbbb000bbbbb000000000000000000aaaaaa00aaaaaaaaaaaaaaaaaaaaaaaa;-26,-25=1200:;-26,-24=1201:;-26,-23=1202:;-26,-22=1203:;-26,-21=1204:;-26,-20=1205:;-26,-19=1206:;-26,-18=1207:;-26,-17=1208:;-26,-16=1209:bbbbbbbbbbbbbbbba0bbbbbbaaab0a00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-26,-15=1211:;-26,-14=1212:;-26,-13=1213:;-26,-12=1214:;-26,-11=1215:;-26,-10=1216:;-26,-9=1217:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaa0baaaaa0bbaabbbbbb;-26,-8=1219:aabbbbbbaa0bbbbbaaa0bbbbaaaabbbbaaaa00bbaaaaaaaaaaaaaaaaaaaaaaaa;-26,-7=1221:;-26,-6=1222:;-26,-5=1223:;-26,-4=1224:;-26,-3=1225:;-26,-2=1226:bbbbb0bbbbbbbbbbbbbbbbb0bbbbbbbbbbbbbbbb0bbbbbbbaaabbbbaaaaaaaaa;-26,-1=1228:;-25,-57=1229:;-25,-35=1230:;-25,-34=1231:;-25,-26=1232:;-25,-22=1233:;-25,-21=1234:;",
+"-25,-20=1235:;-25,-19=1236:;-25,-18=1237:;-25,-17=1238:;-25,-16=1239:bbbbbbbbbbbbbbbbbbbbbbbb0bba0bbba0aaa000aaaaaaaaaaaaaaaaaaaaaaaa;-25,-15=1241:;-25,-14=1242:;-25,-13=1243:00000bbbaaaaa0bbaaaaaa0baaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-25,-12=1245:;-25,-11=1246:aaaaaaaa00aaaaaab000aaaabbb0aaaabbbbb000bbbbbb0cbbbbbb0cbbbbbbcc;-25,-10=1249:bb0aaaaabbaaaaaabaaaaaaa0aaaaaaa0aaaaaaac0aaaaaacc0aaaaacc0aaaaa;-25,-9=1252:bb0aaaaabb0aaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-25,-8=1254:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabb0aaaaabbb0aaaabbb0aaaa;-25,-7=1256:bb0aaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabb0aaaaabbbaaaaa;-25,-6=1258:bbbbaaaabbbbaaaabbbbaaaabbb0aaaabbb0aaaabbb0aaaabbb0aaaabbb0aaaa;-25,-5=1260:bbbaaaaabbbaaaaabb0aaaaabbaaaaaab0aaaaaab0aaaaaab0aaaaaabbaaaaaa;-25,-4=1262:bbbaaaaabbaaaaaab0aaaaaa0aaaaaaaaaaaaaaaaaaaaaaa0aaaaaaa0aaaaaaa;-25,-3=1264:aa0bbbbbaaabbbbbaa0bbbbbaa0bbbbbaa0bbbbbaa0bbbbbaa0bbbbbaa0bbbbb;-25,-2=1266:;-25,-1=1267:;-24,-66=1268:;-24,-63=1269:;-24,-62=1270:;-24,-60=1271:;-24,-38=1272:;-24,-37=1273:;-24,-36=1274:;-24,-35=1275:;-24,-34=1276:;-24,-33=1277:;-24,-32=1278:;-24,-31=1279:;-24,-30=1280:;-24,-23=1281:;-24,-22=1282:;-24,-21=1283:;-24,-20=1284:;-24,-19=1285:;-24,-18=1286:;-24,-16=1287:00000000ddd00000ddd0cc00dddccccc000cccc0bb0aaaaabb0aaaaabbaaaaaa;-24,-15=1291:ccbbaaaaccbbaaaaccbbaaaaccbbaaaaccbbaaaaccaaaaaaccaaaaaacc000000;-24,-14=1294:;-24,-13=1295:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0bbbbbbba0bbbbbbaa0bbbbbaa0bbbbb;-24,-12=1297:bb0aaaaabbb0aaaabbb0aaaabbb0aaaabbb0aaaabbb0aaaabbb0aaaabbb0aaaa;-24,-11=1299:aaa0ddddaaa0ddddaaaa0000aaa0bbbbaaabbbbbbbbbbbbbbbbbbbccbbbbcccc;-24,-10=1303:cccaaaaaccaaaaa0ccaaaabbcaaaa0bbaaaa00bbaaaa00bbaaaadd0baaaadddb;-24,-9=1307:;-23,-70=1308:;-23,-69=1309:;-23,-68=1310:;",
+"-23,-67=1311:;-23,-66=1312:;-23,-65=1313:;-23,-63=1314:;-23,-62=1315:;-23,-61=1316:000000bb0000000b0000000b00000000000000000000000000000000aaa00000;-23,-60=1318:;-23,-59=1319:;-23,-52=1320:;-23,-51=1321:;-23,-38=1322:;-23,-37=1323:;-23,-36=1324:;-23,-35=1325:;-23,-34=1326:;-23,-33=1327:;-23,-32=1328:;-23,-31=1329:;-23,-29=1330:;-23,-28=1331:;-23,-27=1332:;-23,-23=1333:;-23,-22=1334:;-23,-21=1335:;-23,-20=1336:;-23,-19=1337:;-23,-18=1338:;-23,-17=1339:;-23,-16=1340:000000000000000000000000bbbbbb0000bbbbbba0aaaaaaa0aaaaaaaaaaaaaa;-23,-15=1342:;-23,-14=1343:;-23,-13=1344:;-23,-12=1345:;-23,-11=1346:aaaaaaaa0000aaaaccc00aaacccbbaaaccbbbaa0bbbbaaaabbb0aaaabb0aaaa0;-23,-10=1349:0aaaaaabaaaaaa0baaaaaa0baaaaaabbaaaaa0bbaaaaa0bbaaaaabbbaaaabbbb;-23,-9=1351:;-22,-72=1352:;-22,-71=1353:;-22,-70=1354:;-22,-69=1355:;-22,-68=1356:;-22,-67=1357:;-22,-66=1358:;-22,-63=1359:;-22,-62=1360:;-22,-61=1361:;-22,-60=1362:;-22,-59=1363:;-22,-58=1364:;-22,-57=1365:;",
+"-22,-56=1366:;-22,-55=1367:000aaaaa000aaaaa0bbbb000bbbbb000bbbbb000bbbbbbbbbbbbbbbbbbbbbbbb;-22,-54=1369:;-22,-53=1370:;-22,-52=1371:;-22,-51=1372:;-22,-50=1373:;-22,-37=1374:;-22,-36=1375:;-22,-35=1376:;-22,-34=1377:;-22,-33=1378:;-22,-32=1379:;-22,-31=1380:;-22,-30=1381:;-22,-29=1382:00bbbbbb0000000000000000000000000000aaaa0000aaaaaaaaaaaaaaaaaaaa;-22,-28=1384:;-22,-27=1385:;-22,-26=1386:;-22,-23=1387:;-22,-22=1388:;-22,-21=1389:;-22,-20=1390:;-22,-19=1391:;-22,-18=1392:;-22,-17=1393:;-22,-16=1394:000000000000000000000000bbaaaaaabbaaaaaaaaaaaaa0aaaaaaa0aaaaaaa0;-22,-15=1396:aaaaaaaaaaaaaaaaaaaaabbbaaaabbbbaabbbbbbbbbbbbbbbbbbbbbbbbbbbbb0;-22,-14=1398:;-22,-13=1399:;-22,-12=1400:;-22,-11=1401:bbbbbbbbbbbbb0aabbbbaaaaaaaaaaaaaaaaaaacaaaaacccaaaaccc0aaaaccc0;-22,-10=1404:aaaaaaabaaaaaaabaaaaaa0baaaaa0bbaaaaabbbaaaaabbbaaaaaa0baaaaaaa0;-22,-9=1406:;-21,-72=1407:;-21,-71=1408:;-21,-70=1409:aaaaaaab000aabbb000bbbbb0000bbbb000bbbbb000bbbbb000bbbbb000bbbbb;-21,-69=1411:;-21,-68=1412:;-21,-67=1413:;-21,-63=1414:;-21,-62=1415:aaaaaaaaaaaaaaaa00aaaaaa000aaaaa000aaaaa000aaaaab0000aaabb0000aa;-21,-61=1417:aa0000aaaa000aaaaaaaaaaaaaaaaaaa00aaaaaa00000aaab0000000bbb00000;-21,-60=1419:;-21,-59=1420:;-21,-58=1421:;-21,-57=1422:;-21,-56=1423:;-21,-55=1424:bbbbbbbbbbbbbbbb0000bbbb0aaabbbbaaaabbbbaaaabbbbaaaabbbbaaaabbbb;-21,-54=1426:;",
+"-21,-53=1427:aaaabbbbaaaabbbbaaaabbbb0aaabbbb0000bbbb0bbbbbbb0bbbbbbbbbbbbbbb;-21,-52=1429:;-21,-51=1430:;-21,-38=1431:;-21,-37=1432:;-21,-36=1433:;-21,-35=1434:;-21,-34=1435:;-21,-33=1436:;-21,-32=1437:;-21,-31=1438:;-21,-30=1439:;-21,-29=1440:;-21,-28=1441:;-21,-27=1442:;-21,-26=1443:;-21,-24=1444:;-21,-23=1445:;-21,-22=1446:;-21,-21=1447:bbbbbbbabbbbbbbabbbbbbaabbbbbaaabbbbbaaabbb00aaabb000aaabb000aaa;-21,-20=1449:;-21,-19=1450:;-21,-18=1451:;-21,-17=1452:aaa0000baa00000b0000000b0000000b00000000000000000000000000000000;-21,-16=1454:000000000000aaaa00000aaa0bbccaaabbbcc0adbbbcccddbbbcccddbbbcccdd;-21,-15=1458:ccc00aaaccc0aaaabbcaaaaabb0aaaaabb0aaaaabb0aaaaa00aaaaaa0aaaaaaa;-21,-14=1461:;-21,-13=1462:;-21,-12=1463:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0baaaaabbb;-21,-11=1465:aaaa00bb00aaa0bb000aaabb0c0aaa00cc0aaaaaccaaaaaacaaaaaaa0aaaaaaa;-21,-10=1468:;-21,-9=1469:cbbb0aaac0bbaaaacc0aaaaa000000aa00000000000000000000000000000000;-20,-72=1472:;-20,-71=1473:;-20,-70=1474:;-20,-69=1475:;-20,-68=1476:;-20,-67=1477:;-20,-66=1478:;-20,-65=1479:;-20,-64=1480:;-20,-63=1481:;-20,-62=1482:;-20,-61=1483:;-20,-60=1484:;-20,-59=1485:;-20,-58=1486:;-20,-57=1487:;-20,-56=1488:;-20,-55=1489:aaaaaaaaaaaaaaaaaaaaaaabaaaaaabbaaaaabbbaaaa0bbbaaaa0bbbaaaa0bbb;",
+"-20,-54=1491:;-20,-53=1492:;-20,-52=1493:;-20,-51=1494:;-20,-50=1495:;-20,-39=1496:;-20,-38=1497:;-20,-37=1498:;-20,-36=1499:;-20,-35=1500:;-20,-34=1501:;-20,-33=1502:;-20,-32=1503:;-20,-31=1504:;-20,-30=1505:;-20,-29=1506:cccc0000000000000000000000000000bbbb0000bbbb000abbbb0aaabbbb0aaa;-20,-28=1509:bbbb0aaabbbb0aaa00000aaa00000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-20,-27=1511:;-20,-26=1512:;-20,-24=1513:;-20,-23=1514:bbbbbbbbbbbbb00abbbbaaaabbbaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaa;-20,-22=1516:;-20,-21=1517:;-20,-20=1518:aaaaaaaaaaaaaaaa0aaaaaaabaaaaaaabaaaaaaabaaaaaaabbbbaaaabbbbbaaa;-20,-19=1520:;-20,-18=1521:;-20,-17=1522:;-20,-16=1523:00000000aaaaaaaaaaaaaaaa00000bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-20,-15=1525:;-20,-14=1526:;-20,-13=1527:;-20,-12=1528:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab000aaaabbbb00aa;-20,-11=1530:bbbbbb00cccbbbb0cccccbbb00cccccbacccccccaa000cccaaaaa00caaaaaaa0;-20,-10=1533:;-20,-9=1534:bbbbaaaabbbbaaaabbbb0bb0bbbbbbbb00000000000000000000000000000000;-19,-72=1536:;-19,-71=1537:;-19,-70=1538:;-19,-69=1539:;-19,-68=1540:;-19,-67=1541:;-19,-66=1542:;-19,-65=1543:;-19,-64=1544:;-19,-63=1545:;-19,-62=1546:;-19,-61=1547:;-19,-60=1548:;-19,-59=1549:;-19,-58=1550:;",
+"-19,-57=1551:;-19,-56=1552:;-19,-55=1553:;-19,-54=1554:;-19,-53=1555:aaaaaaaaaaaaaaa00bbbb0000bbbb00bbbbb0bbbbbb0bbbbbbbbbbbbbbbbbbbb;-19,-52=1557:;-19,-39=1558:;-19,-38=1559:;-19,-37=1560:;-19,-36=1561:;-19,-35=1562:;-19,-34=1563:;-19,-33=1564:;-19,-32=1565:;-19,-31=1566:;-19,-30=1567:;-19,-29=1568:000aaaaa0000aaaa0000aaaa00000aaa00000aaabbbb0000bbbb0000bbbb0000;-19,-28=1570:;-19,-27=1571:;-19,-26=1572:;-19,-24=1573:;-19,-23=1574:;-19,-22=1575:;-19,-21=1576:;-19,-20=1577:;-19,-19=1578:bbbbbbb0aaabbbb0aaaaabb0aaaaaab0aaaaaaa0aaaaaaa0aaaaaaa0aaaaaaa0;-19,-18=1580:;-19,-17=1581:;-19,-16=1582:bbbbbbbbbbbbbbbbbbbbbb0a000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-19,-15=1584:;-19,-14=1585:;-19,-13=1586:aaa00000aaaabb00aaaa0bb0aaaa0bb0aaaa0bb0aaaaabbbaaaaabbbaaaaa0bb;-19,-12=1588:aaaaa0bbaaaaa0bbaaaaa0bbaaaaabb0aaaaabb0aaaa0bb0aaabbbb0aa0bbb00;-19,-11=1590:bb000000bb0000000000000000000000a0000000aa000000aaa00000aaa00000;-19,-10=1592:;-19,-9=1593:;-18,-72=1594:;-18,-71=1595:;-18,-70=1596:;-18,-69=1597:aaaaaaaaaaaaaaaa00aaaaaabbaaa000bbaa0000000000000000000000000000;-18,-68=1599:;-18,-67=1600:;-18,-66=1601:;-18,-63=1602:;-18,-61=1603:;-18,-60=1604:;-18,-59=1605:;-18,-58=1606:;-18,-57=1607:;-18,-55=1608:00000000000000000000000a0000000ab0000aaab0000aaab0aa0aaab0aaaaaa;",
+"-18,-54=1610:;-18,-53=1611:;-18,-52=1612:;-18,-38=1613:;-18,-37=1614:;-18,-36=1615:;-18,-35=1616:;-18,-34=1617:;-18,-33=1618:;-18,-32=1619:;-18,-31=1620:;-18,-30=1621:;-18,-29=1622:;-18,-28=1623:;-18,-27=1624:;-18,-26=1625:bbaaaaa0bbaaaaaabaaa0aaaaaaa0000aaaa0000aaaa0000aaaa000000000000;-18,-22=1627:aaaa0000aaaa000baaaa000baaaa000baaaa000baaaaa00baaaaa000aaaa0000;-18,-21=1629:;-18,-20=1630:;-18,-17=1631:;-18,-16=1632:bbbbbbbbbb00a000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-18,-15=1634:bbbbb00000000000aaa00000aa00000000000000000000000000000000000000;-18,-13=1636:;-18,-12=1637:;-18,-11=1638:;-17,-68=1639:;-17,-58=1640:;-17,-55=1641:;-17,-54=1642:;-17,-53=1643:;-17,-37=1644:;-17,-36=1645:;-17,-35=1646:;-17,-34=1647:;-17,-33=1648:;-17,-32=1649:;-17,-31=1650:;-17,-30=1651:;-17,-29=1652:;-17,-28=1653:;-17,-27=1654:;-17,-23=1655:;-17,-22=1656:;-17,-21=1657:;-17,-20=1658:;-17,-17=1659:;-17,-16=1660:aaaaaaaa00000aaabbbb0000bbbbbbbbbbbbbbbbbbbbbbbbbbbbb00000000000;-17,-14=1662:;-17,-13=1663:;-17,-12=1664:;",
+"-17,-11=1665:;-17,-10=1666:;-17,28=1667:;-17,29=1668:;-16,-54=1669:;-16,-43=1670:;-16,-36=1671:;-16,-35=1672:;-16,-34=1673:;-16,-33=1674:;-16,-32=1675:;-16,-31=1676:;-16,-30=1677:;-16,-29=1678:;-16,-28=1679:0000aaaa00000aaa00000aaa00000000000000000000000000000000bbbbbbbb;-16,-27=1681:;-16,-24=1682:;-16,-23=1683:0000aaaa0000aaaa0000aaaa0000aaaa00000aaa00000aaabbbbb0aabbbbb0aa;-16,-22=1685:;-16,-21=1686:;-16,-20=1687:aaaaaa00aaaaaa00aaaaa00baaaaa00baaaaa00baaaaaa00aaaaaa00aaaaaa00;-16,-17=1689:;-16,-16=1690:bbbbbbb0bbbaa00a00aaaaaaaaaaaaaaaaaaaaa0aaaaa0000000000000000000;-16,-15=1692:;-16,-14=1693:;-16,-13=1694:b0000000b0000000b000aaaab000aaaab000aaaab000aaaab000aaaab000aaaa;-16,-12=1696:b00aaaaabaaaaaaabaaaaaaa0aaaaaaa0aa0aaaa000000000000000000000000;-16,-11=1698:;-16,-10=1699:;-16,28=1700:;-16,29=1701:;-15,-56=1702:;-15,-55=1703:;-15,-54=1704:;-15,-53=1705:bbbbbbbbbbbbbbbbbbb00bbb00aaaaaa00aaaaaa000aaaaa000aaaaa0000aaaa;-15,-52=1707:;-15,-51=1708:;-15,-44=1709:;-15,-43=1710:;-15,-42=1711:;-15,-41=1712:;-15,-40=1713:;-15,-39=1714:;-15,-35=1715:;-15,-34=1716:;-15,-33=1717:;-15,-32=1718:;-15,-31=1719:;-15,-30=1720:;-15,-29=1721:;",
+"-15,-28=1722:;-15,-27=1723:;-15,-25=1724:;-15,-24=1725:;-15,-23=1726:;-15,-22=1727:;-15,-21=1728:;-15,-20=1729:;-15,-17=1730:;-15,-16=1731:;-15,-15=1732:00000000000000000000000b0000000b000000bb00000bbb000bbbbbaaaa000b;-15,-14=1734:;-15,-13=1735:;-15,-12=1736:;-15,-11=1737:;-15,26=1738:;-15,27=1739:;-15,28=1740:aaabbbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-15,29=1742:;-15,30=1743:;-15,31=1744:;-15,33=1745:;-15,34=1746:;-15,35=1747:;-15,36=1748:;-15,37=1749:;-15,38=1750:;-14,-56=1751:;-14,-55=1752:;-14,-54=1753:;-14,-53=1754:bbbbaaaabb0aaaaab00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-14,-52=1756:;-14,-51=1757:;-14,-50=1758:;-14,-44=1759:;-14,-43=1760:;-14,-42=1761:;-14,-41=1762:;-14,-40=1763:;-14,-39=1764:;-14,-38=1765:;-14,-37=1766:;-14,-36=1767:;-14,-34=1768:;-14,-33=1769:;-14,-32=1770:;-14,-29=1771:;-14,-28=1772:;-14,-27=1773:;-14,-26=1774:;",
+"-14,-25=1775:;-14,-22=1776:;-14,-21=1777:;-14,-17=1778:;-14,-16=1779:;-14,-15=1780:aaa00000aaa00000aaa00000aaaa0000aaaa0000aaaaaaabaaaaaaabaa000bbb;-14,-14=1782:;-14,-13=1783:;-14,-12=1784:;-14,-11=1785:;-14,25=1786:;-14,26=1787:;-14,27=1788:;-14,28=1789:;-14,29=1790:;-14,30=1791:;-14,31=1792:;-14,32=1793:;-14,33=1794:;-14,34=1795:;-14,35=1796:;-14,36=1797:;-14,37=1798:;-14,38=1799:;-13,-56=1800:0000000000000000000000000000000000000000aaaaa000aaaaa000aaaaabbb;-13,-55=1802:;-13,-54=1803:;-13,-53=1804:;-13,-52=1805:;-13,-51=1806:;-13,-50=1807:;-13,-44=1808:;-13,-43=1809:;-13,-42=1810:;-13,-41=1811:;-13,-40=1812:;-13,-39=1813:;-13,-38=1814:;-13,-37=1815:;-13,-36=1816:;-13,-35=1817:bbbb00000000000a00000aaa00000aaa00000aaa00000aaa00000aaa000000aa;-13,-33=1819:;-13,-32=1820:;-13,-29=1821:;-13,-28=1822:;-13,-22=1823:;-13,-21=1824:;-13,-17=1825:;-13,-16=1826:;-13,-15=1827:;",
+"-13,-14=1828:bbb00000bbb00000bbb0000abbb0000abbb0000abb00000abbb000aabbb00aaa;-13,-13=1830:;-13,-12=1831:;-13,25=1832:;-13,26=1833:;-13,27=1834:;-13,28=1835:aaaaaaaacccccbbbcccccbbbcccccbbbcccccccccccccccccccccccccccccccc;-13,29=1838:;-13,30=1839:;-13,32=1840:;-13,33=1841:;-13,34=1842:;-13,37=1843:;-13,38=1844:;-13,39=1845:;-12,-56=1846:;-12,-55=1847:;-12,-54=1848:bbaaaaaab0aaaaaab0aaaaaa00aaaaaac0aaaaaaccaaaaaac0aaaaaaaaaaaaaa;-12,-53=1851:aaaaa000aaaa0000a000000000000000000000000000000b000000bb00000bbb;-12,-52=1853:;-12,-51=1854:;-12,-50=1855:;-12,-47=1856:;-12,-46=1857:;-12,-44=1858:;-12,-43=1859:;-12,-42=1860:;-12,-41=1861:bbbb0000bbb00000b000000000000000000000000000000a00000aaa0000aaaa;-12,-40=1863:;-12,-39=1864:0aaaaaa000aaaaa000aaaa000aaaa00baaaaa0bbaaaa0bbbaaaabbbbaaaabbbb;-12,-38=1866:;-12,-37=1867:;-12,-36=1868:;-12,-35=1869:;-12,-34=1870:;-12,-32=1871:;-12,-29=1872:;-12,-28=1873:;-12,-21=1874:;-12,-20=1875:aaaaaaaaaaaaaaaa00aaaaa0000aa00b000000bb00000bbb00000bbb00000bbb;-12,-19=1877:;-12,-17=1878:;-12,-16=1879:;-12,-15=1880:;-12,-14=1881:;-12,-13=1882:aaa00000aa000000aa000000aa00000baa00000b0000000b0000000b0000000b;-12,-12=1884:0000000a0000000abb00000abb00000abb00000abb00000ab000000a0000000a;-12,-11=1886:;-12,-10=1887:;-12,-9=1888:;",
+"-12,26=1889:;-12,27=1890:;-12,28=1891:aaaaaaa0aabbbbb0aabbbbb0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;-12,29=1893:;-12,30=1894:;-12,38=1895:;-12,39=1896:;-11,-55=1897:;-11,-54=1898:;-11,-53=1899:;-11,-52=1900:;-11,-51=1901:aaaaaaaaaaaaaaaa0aaaaaaa00aaaaaab0aaaaa0bb00aaa0bbb00aa0bbb00aa0;-11,-50=1903:;-11,-48=1904:;-11,-47=1905:;-11,-46=1906:;-11,-44=1907:;-11,-43=1908:;-11,-42=1909:;-11,-41=1910:;-11,-40=1911:aaa00000aa000000aa000000a000000000000000000000000000000000000bbb;-11,-39=1913:;-11,-38=1914:;-11,-37=1915:;-11,-36=1916:;-11,-35=1917:;-11,-34=1918:;-11,-33=1919:;-11,-32=1920:;-11,-31=1921:;-11,-30=1922:;-11,-29=1923:;-11,-28=1924:;-11,-27=1925:;-11,-26=1926:;-11,-25=1927:;-11,-21=1928:;-11,-20=1929:;-11,-19=1930:;-11,-18=1931:;-11,-17=1932:;-11,-16=1933:;-11,-15=1934:;-11,-14=1935:;-11,-13=1936:;-11,-12=1937:;-11,-11=1938:;-11,-10=1939:;-11,-9=1940:;-11,28=1941:;",
+"-11,29=1942:;-11,30=1943:;-11,32=1944:;-11,33=1945:;-11,34=1946:;-11,35=1947:;-11,36=1948:;-11,37=1949:;-11,38=1950:;-11,39=1951:;-10,-54=1952:;-10,-53=1953:;-10,-52=1954:;-10,-51=1955:;-10,-50=1956:;-10,-48=1957:;-10,-47=1958:;-10,-46=1959:;-10,-42=1960:;-10,-41=1961:;-10,-40=1962:;-10,-39=1963:;-10,-38=1964:;-10,-36=1965:00000000000000000000000000000000bbbaaaaabbbaaaaabbb0aaa0bbbbaaa0;-10,-35=1967:;-10,-34=1968:;-10,-33=1969:;-10,-32=1970:;-10,-31=1971:;-10,-30=1972:;-10,-29=1973:;-10,-28=1974:;-10,-27=1975:;-10,-26=1976:;-10,-25=1977:;-10,-21=1978:;-10,-20=1979:aaa00bbbaa000bbbaaa00bbbaaa00bbbaaaa0bbbaaaa0bbbaaaaa0bbaaaaa0bb;-10,-19=1981:aaaaa0bbaaaaa0bbaaaaa0bbaaaaa0bbaaaaa00baaaaa00baaaaa00baaaaa00b;-10,-18=1983:;-10,-17=1984:;-10,-16=1985:;-10,-11=1986:;-10,-10=1987:;-10,-9=1988:;-10,28=1989:;-10,29=1990:;-10,30=1991:;-10,32=1992:;-10,33=1993:;-10,34=1994:;",
+"-10,35=1995:;-10,36=1996:;-10,37=1997:;-10,38=1998:;-9,-50=1999:;-9,-47=2000:;-9,-40=2001:;-9,-39=2002:;-9,-38=2003:;-9,-35=2004:;-9,-34=2005:;-9,-33=2006:;-9,-30=2007:;-9,-29=2008:;-9,-21=2009:;-9,-20=2010:;-9,-19=2011:;-9,-18=2012:;-9,-17=2013:;-9,-16=2014:;-9,-15=2015:;-9,-14=2016:;-9,-13=2017:;-9,-11=2018:;-9,-10=2019:;-9,29=2020:;-9,30=2021:;-9,39=2022:;-8,-53=2023:;-8,-52=2024:;-8,-51=2025:;-8,-50=2026:;-8,-49=2027:;-8,-31=2028:;-8,-30=2029:;-8,-20=2030:00000000000000bb000000bb00000bbb000bbbbb0000bbbbaaa000bbaaaaaaa0;-8,-19=2032:;-8,-18=2033:;-8,-17=2034:;-8,-16=2035:;-8,-15=2036:;-8,-14=2037:;-8,-13=2038:;-8,13=2039:;-8,15=2040:;-8,16=2041:;-8,17=2042:;-8,28=2043:;-8,29=2044:;-7,-63=2045:00000000000000000000bbb00000bbbb0000bbba00000baa00000aaa00000aaa;",
+"-7,-62=2047:;-7,-61=2048:;-7,-60=2049:;-7,-59=2050:;-7,-55=2051:;-7,-54=2052:;-7,-53=2053:;-7,-52=2054:;-7,-51=2055:aabbbbbbaa0abbbcaaaaaabcaaaaaaacaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaa;-7,-50=2058:;-7,-49=2059:;-7,-45=2060:;-7,-44=2061:;-7,-38=2062:;-7,-37=2063:;-7,-32=2064:;-7,-31=2065:;-7,-30=2066:;-7,-29=2067:;-7,-28=2068:;-7,-27=2069:000aaaaa000aaaaa000aaaaa0000aaaa000aaa00000aaa000000aabb000bbbbb;-7,-26=2071:;-7,-20=2072:;-7,-19=2073:;-7,-18=2074:;-7,-17=2075:;-7,-16=2076:;-7,-15=2077:;-7,-14=2078:;-7,-13=2079:;-7,-12=2080:;-7,-11=2081:;-7,11=2082:;-7,12=2083:;-7,13=2084:;-7,14=2085:;-7,15=2086:;-7,16=2087:;-7,17=2088:;-7,18=2089:;-7,19=2090:;-7,20=2091:;-7,21=2092:;-7,26=2093:;-7,27=2094:;-7,28=2095:;-7,29=2096:;-7,32=2097:;-7,33=2098:;-7,34=2099:;",
+"-7,35=2100:;-7,36=2101:;-7,37=2102:;-7,38=2103:;-7,41=2104:;-6,-63=2105:;-6,-62=2106:;-6,-61=2107:;-6,-60=2108:;-6,-59=2109:;-6,-58=2110:;-6,-56=2111:;-6,-55=2112:;-6,-54=2113:;-6,-53=2114:;-6,-52=2115:aaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaa000aaaaa00baaaaabbb0aaaabbbbaaaa;-6,-51=2117:bbb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-6,-50=2119:;-6,-49=2120:;-6,-48=2121:;-6,-47=2122:;-6,-46=2123:;-6,-45=2124:;-6,-44=2125:;-6,-43=2126:;-6,-38=2127:;-6,-37=2128:;-6,-32=2129:;-6,-31=2130:;-6,-30=2131:;-6,-29=2132:00000bbb000000bb0000000b0000000b0000000b00000000000000000aaaaa00;-6,-28=2134:;-6,-27=2135:;-6,-26=2136:;-6,-20=2137:;-6,-19=2138:;-6,-18=2139:;-6,-17=2140:;-6,-16=2141:;-6,-15=2142:;-6,-14=2143:;-6,-13=2144:bbbbbaaabbbbaaaabbbaaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-6,-12=2146:;-6,-7=2147:;-6,11=2148:;-6,12=2149:;-6,13=2150:;-6,14=2151:;-6,15=2152:;-6,16=2153:;",
+"-6,17=2154:;-6,18=2155:;-6,19=2156:;-6,20=2157:;-6,21=2158:;-6,22=2159:;-6,25=2160:;-6,26=2161:;-6,27=2162:;-6,28=2163:;-6,29=2164:;-6,33=2165:;-6,34=2166:;-6,35=2167:;-6,36=2168:;-6,37=2169:;-6,38=2170:;-6,40=2171:;-6,41=2172:;-6,42=2173:;-5,-63=2174:;-5,-62=2175:;-5,-61=2176:;-5,-60=2177:;-5,-59=2178:;-5,-58=2179:;-5,-56=2180:;-5,-55=2181:;-5,-54=2182:;-5,-53=2183:;-5,-52=2184:;-5,-51=2185:;-5,-50=2186:;-5,-49=2187:;-5,-48=2188:;-5,-47=2189:;-5,-46=2190:;-5,-45=2191:;-5,-44=2192:;-5,-43=2193:;-5,-39=2194:;-5,-38=2195:;-5,-37=2196:;-5,-32=2197:;-5,-31=2198:;-5,-29=2199:;-5,-28=2200:;-5,-27=2201:;-5,-26=2202:;-5,-25=2203:;",
+"-5,-20=2204:;-5,-19=2205:;-5,-18=2206:;-5,-17=2207:;-5,-16=2208:;-5,-15=2209:;-5,-14=2210:;-5,-13=2211:;-5,-8=2212:;-5,-7=2213:;-5,-6=2214:000bbb00000bb00000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-5,-5=2216:;-5,-4=2217:;-5,-3=2218:;-5,11=2219:;-5,12=2220:;-5,13=2221:;-5,14=2222:;-5,16=2223:;-5,17=2224:;-5,18=2225:;-5,19=2226:;-5,20=2227:;-5,21=2228:;-5,22=2229:;-5,25=2230:;-5,26=2231:;-5,27=2232:;-5,28=2233:;-5,29=2234:;-5,30=2235:;-5,33=2236:;-5,34=2237:;-5,36=2238:;-5,37=2239:;-5,38=2240:;-5,40=2241:;-5,41=2242:;-5,42=2243:;-5,43=2244:;-5,44=2245:;-5,45=2246:;-4,-63=2247:;-4,-62=2248:;-4,-61=2249:;-4,-60=2250:;-4,-59=2251:;-4,-58=2252:;-4,-55=2253:;-4,-54=2254:;",
+"-4,-53=2255:;-4,-52=2256:;-4,-51=2257:;-4,-50=2258:;-4,-49=2259:;-4,-48=2260:;-4,-47=2261:;-4,-46=2262:;-4,-45=2263:;-4,-44=2264:;-4,-43=2265:;-4,-42=2266:;-4,-39=2267:;-4,-38=2268:;-4,-32=2269:;-4,-31=2270:;-4,-30=2271:;-4,-29=2272:;-4,-28=2273:bbbb0000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;-4,-27=2275:;-4,-26=2276:;-4,-18=2277:;-4,-17=2278:;-4,-15=2279:;-4,-14=2280:;-4,-13=2281:;-4,-12=2282:;-4,-8=2283:;-4,-7=2284:;-4,-6=2285:;-4,-5=2286:;-4,-4=2287:;-4,9=2288:;-4,10=2289:;-4,11=2290:;-4,12=2291:;-4,13=2292:;-4,14=2293:;-4,15=2294:;-4,17=2295:;-4,18=2296:;-4,19=2297:;-4,20=2298:;-4,21=2299:;-4,22=2300:;-4,25=2301:;-4,26=2302:;-4,27=2303:;-4,28=2304:;-4,29=2305:;",
+"-4,30=2306:;-4,31=2307:;-4,33=2308:;-4,34=2309:;-4,35=2310:;-4,36=2311:;-4,37=2312:0bb0aaa00bb00aaa000000aa0000000a00000000000000000000000000000000;-4,38=2314:;-4,39=2315:;-4,40=2316:;-4,41=2317:;-4,42=2318:;-4,43=2319:;-4,44=2320:;-4,45=2321:;-4,46=2322:;-4,47=2323:;-3,-63=2324:;-3,-62=2325:;-3,-61=2326:;-3,-60=2327:;-3,-59=2328:;-3,-58=2329:;-3,-56=2330:;-3,-55=2331:;-3,-54=2332:;-3,-53=2333:;-3,-52=2334:;-3,-51=2335:aaa00000aaa00000aa000000aa000000aa00000baa00000ba000000ba000000b;-3,-50=2337:;-3,-49=2338:;-3,-48=2339:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00000aaa000000aa00000000;-3,-47=2341:;-3,-46=2342:;-3,-45=2343:bb0aaaaabb0aaaaabbaaaaaabbaaaaaabbaaaaaabb0aaaaabb0aaaaabbbaaaaa;-3,-44=2345:;-3,-43=2346:;-3,-42=2347:;-3,-41=2348:;-3,-39=2349:;-3,-38=2350:;-3,-32=2351:;-3,-31=2352:;-3,-30=2353:;-3,-29=2354:aaaaaaa0aaaaaaa0aaaaaa00aaaaa000aaaa0000aa00000b0000000b0000000b;-3,-28=2356:0aaaaa00aaaaaa00aaaaaaaaaaaaaaaaaaaaaa0baaaaa00baaaa000b00000000;-3,-27=2358:bb000000bb0000aabbb00aaabbb00aaabbb0aaaabb00aaaabb00aaaabb00000a;-3,-18=2360:;-3,-17=2361:;-3,-16=2362:;",
+"-3,-14=2363:;-3,-8=2364:;-3,-7=2365:;-3,-6=2366:;-3,-5=2367:;-3,-4=2368:;-3,-3=2369:;-3,-2=2370:;-3,8=2371:;-3,9=2372:;-3,10=2373:;-3,11=2374:;-3,13=2375:;-3,14=2376:;-3,15=2377:;-3,16=2378:;-3,18=2379:;-3,19=2380:;-3,20=2381:;-3,21=2382:;-3,24=2383:;-3,25=2384:;-3,26=2385:;-3,27=2386:b0000000b0000000b0000000b0000000b000000a0000000a000000aa00000aaa;-3,28=2388:;-3,29=2389:;-3,30=2390:;-3,31=2391:;-3,32=2392:;-3,33=2393:;-3,34=2394:;-3,35=2395:;-3,36=2396:;-3,37=2397:;-3,38=2398:;-3,39=2399:;-3,40=2400:;-3,41=2401:;-3,42=2402:;-3,43=2403:;-3,44=2404:;-3,45=2405:;-3,46=2406:;-2,-63=2407:;-2,-62=2408:aaaaaaaaaaaaaa00aaaaaa00aaaaa000000000000000000000000000bbb00000;-2,-61=2410:bbb00000bbb00000000000000000000000000000aaaaaa00aaaaaa00aaaaaaaa;-2,-60=2412:;-2,-59=2413:;-2,-56=2414:;-2,-55=2415:;",
+"-2,-54=2416:;-2,-53=2417:;-2,-52=2418:;-2,-51=2419:;-2,-50=2420:;-2,-49=2421:;-2,-48=2422:;-2,-47=2423:;-2,-46=2424:;-2,-45=2425:;-2,-44=2426:bbbbaaaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaabbbb0aaa;-2,-43=2428:;-2,-42=2429:;-2,-41=2430:bbbaa0aabb0aaaaab0aaaaaa0aaaaaaa0aaaaaaa000aaaaa0000aaaa000aaaaa;-2,-40=2432:;-2,-39=2433:;-2,-38=2434:;-2,-36=2435:;-2,-32=2436:;-2,-31=2437:;-2,-30=2438:;-2,-29=2439:;-2,-28=2440:;-2,-27=2441:;-2,-26=2442:;-2,-17=2443:;-2,-16=2444:;-2,-7=2445:;-2,-6=2446:;-2,-5=2447:;-2,-4=2448:;-2,-3=2449:;-2,-2=2450:;-2,8=2451:;-2,9=2452:;-2,10=2453:;-2,11=2454:;-2,12=2455:;-2,13=2456:;-2,14=2457:;-2,15=2458:;-2,16=2459:;-2,21=2460:;-2,22=2461:;-2,23=2462:;-2,24=2463:;-2,25=2464:;-2,26=2465:;-2,27=2466:;-2,28=2467:;",
+"-2,29=2468:;-2,30=2469:;-2,32=2470:;-2,33=2471:;-2,34=2472:;-2,35=2473:;-2,36=2474:;-2,37=2475:;-2,38=2476:;-2,40=2477:;-2,41=2478:;-2,42=2479:;-2,43=2480:;-2,44=2481:;-2,45=2482:;-2,46=2483:;-1,-63=2484:;-1,-62=2485:;-1,-61=2486:;-1,-60=2487:;-1,-59=2488:;-1,-58=2489:;-1,-56=2490:;-1,-55=2491:;-1,-54=2492:;-1,-53=2493:;-1,-52=2494:;-1,-51=2495:;-1,-50=2496:;-1,-49=2497:;-1,-48=2498:;-1,-47=2499:;-1,-46=2500:;-1,-45=2501:;-1,-44=2502:;-1,-43=2503:;-1,-42=2504:;-1,-41=2505:;-1,-40=2506:;-1,-39=2507:;-1,-38=2508:;-1,-37=2509:;-1,-36=2510:;-1,-32=2511:;-1,-31=2512:0000000000000000aa000000aaa00000aaa00000a00bbbbb00bbbbbb00bbbbbb;-1,-30=2514:;-1,-29=2515:;-1,-28=2516:;-1,-27=2517:;-1,-26=2518:;",
+"-1,-25=2519:;-1,-23=2520:;-1,-22=2521:;-1,-21=2522:;-1,-20=2523:;-1,-16=2524:;-1,-6=2525:;-1,-5=2526:;-1,-4=2527:000aaaaa00aaaaaa00aaaaaa00aaaaaa000aaaaa0000000abb00000abbb0000a;-1,-3=2529:;-1,8=2530:;-1,9=2531:;-1,10=2532:;-1,11=2533:;-1,12=2534:;-1,13=2535:;-1,14=2536:;-1,15=2537:;-1,16=2538:;-1,20=2539:;-1,21=2540:;-1,22=2541:;-1,23=2542:;-1,25=2543:;-1,26=2544:aa000000aa000000a0000000bb000000bbbb0000bbbbb000bbbbb000bbbbb000;-1,27=2546:;-1,28=2547:;-1,29=2548:;-1,32=2549:;-1,33=2550:;-1,34=2551:;-1,35=2552:;-1,36=2553:;-1,37=2554:;-1,38=2555:;-1,42=2556:;-1,43=2557:;-1,45=2558:;0,-64=2559:;0,-63=2560:;0,-62=2561:;0,-61=2562:;0,-60=2563:;0,-59=2564:;0,-58=2565:;0,-56=2566:;0,-55=2567:0000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaa0baaaa00bb;0,-54=2569:;0,-53=2570:;0,-52=2571:;",
+"0,-51=2572:;0,-49=2573:;0,-48=2574:;0,-47=2575:;0,-46=2576:;0,-45=2577:;0,-44=2578:;0,-43=2579:;0,-42=2580:;0,-41=2581:bbbbb000bbbbb00000000000aa000000aaa00000aaa00000aaaaa000aaaaaaa0;0,-40=2583:;0,-39=2584:;0,-38=2585:;0,-37=2586:;0,-36=2587:;0,-33=2588:;0,-32=2589:b000aaaab000aaaab000aaa0aaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaa0000aaaa;0,-31=2591:;0,-30=2592:;0,-29=2593:;0,-28=2594:;0,-27=2595:;0,-26=2596:;0,-25=2597:;0,-23=2598:;0,-22=2599:;0,-21=2600:;0,-20=2601:;0,-19=2602:;0,-18=2603:;0,-17=2604:;0,-16=2605:;0,-15=2606:;0,-6=2607:;0,-5=2608:;0,-4=2609:;0,-3=2610:;0,-2=2611:;0,9=2612:;0,10=2613:;0,12=2614:;0,13=2615:;0,14=2616:;0,15=2617:;0,16=2618:;0,18=2619:;0,19=2620:;0,20=2621:;0,21=2622:;0,22=2623:;",
+"0,23=2624:;0,33=2625:;0,34=2626:;0,43=2627:;0,56=2628:;0,57=2629:;0,58=2630:;0,59=2631:;0,60=2632:;0,61=2633:;0,62=2634:;0,63=2635:;1,-69=2636:;1,-68=2637:;1,-67=2638:;1,-66=2639:;1,-65=2640:;1,-64=2641:;1,-63=2642:;1,-62=2643:;1,-61=2644:;1,-60=2645:;1,-59=2646:;1,-58=2647:;1,-57=2648:;1,-56=2649:000000000000000000000000000000000000000000000000bbb000aabbb0aaaa;1,-55=2651:bbb0aaaabb0aaaaab0aaaaaa0aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaa0aaa;1,-54=2653:;1,-53=2654:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00aaaacc00aaaacc00aaaabbbbb000;1,-52=2657:;1,-51=2658:;1,-49=2659:;1,-48=2660:aaaaaa00aaaaabbbaaaa0bbbaaaabbbbaaaabbbbaaaabbbbaaaa0bbbaaaa0bbb;1,-47=2662:;1,-46=2663:;1,-45=2664:;1,-44=2665:;1,-43=2666:;1,-41=2667:;1,-40=2668:;1,-39=2669:;1,-38=2670:;1,-37=2671:;1,-36=2672:;1,-33=2673:;1,-32=2674:bbbaa000000aa000000aa000aaaaa000aaaaa000aaaaa000aaaa0000a0000000;1,-31=2676:00000000000000000000000000000000000000000aa000bbaaa000bbaaaa00bb;1,-30=2678:;1,-28=2679:;1,-27=2680:;",
+"1,-26=2681:;1,-24=2682:;1,-23=2683:;1,-22=2684:;1,-21=2685:;1,-20=2686:aaaaa000aaaaa000aaaaa000aaa00000aa000000aa000000bbb00000bbb00000;1,-19=2688:;1,-18=2689:;1,-17=2690:00000000bb000000bb0000000000000000000000000000000000000000000aaa;1,-16=2692:;1,-13=2693:;1,-12=2694:;1,-6=2695:;1,-5=2696:;1,-4=2697:;1,-3=2698:;1,-2=2699:;1,1=2700:;1,2=2701:;1,3=2702:;1,4=2703:;1,5=2704:;1,6=2705:;1,8=2706:;1,9=2707:;1,10=2708:;1,12=2709:;1,13=2710:;1,14=2711:;1,15=2712:;1,16=2713:;1,18=2714:;1,19=2715:;1,20=2716:;1,21=2717:;1,22=2718:;1,26=2719:;1,27=2720:;1,28=2721:;1,29=2722:;1,32=2723:;1,33=2724:;1,34=2725:aaaaccccaaaaccccaaa0ccccaa000000000000000000bbbb000bbbbb00bbbbbb;1,35=2728:;1,36=2729:;1,37=2730:;1,41=2731:;1,42=2732:;1,43=2733:;1,44=2734:;",
+"1,45=2735:;1,46=2736:;1,56=2737:;1,57=2738:;1,58=2739:;1,59=2740:;1,60=2741:;1,61=2742:;1,62=2743:;1,63=2744:;2,-69=2745:;2,-68=2746:;2,-67=2747:;2,-66=2748:;2,-65=2749:;2,-64=2750:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000aaaaa0000000000000000bbbb;2,-63=2752:;2,-62=2753:;2,-61=2754:;2,-60=2755:;2,-59=2756:;2,-58=2757:;2,-57=2758:;2,-56=2759:;2,-55=2760:;2,-54=2761:;2,-53=2762:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaa00baaaaa0bbaaaaa0bb000000bb;2,-52=2764:000000bb0000000baaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;2,-51=2766:;2,-50=2767:;2,-49=2768:;2,-48=2769:;2,-47=2770:;2,-46=2771:;2,-45=2772:;2,-44=2773:;2,-43=2774:;2,-41=2775:;2,-40=2776:;2,-39=2777:;2,-38=2778:;2,-37=2779:;2,-33=2780:;2,-31=2781:;2,-30=2782:aaaaaaaaaaaaaaaab0aa0aa0b0000000b0000000000000000000000000000000;2,-28=2784:;2,-27=2785:;2,-26=2786:;2,-23=2787:;2,-22=2788:;",
+"2,-21=2789:;2,-20=2790:;2,-19=2791:;2,-17=2792:;2,-16=2793:;2,-14=2794:;2,-13=2795:;2,-12=2796:;2,-7=2797:;2,-6=2798:;2,-5=2799:c000aaaac00aaaaa000aaaaa000aaaaa000aaaaa0000aaaa0000bb00000bbb00;2,-4=2802:;2,-3=2803:;2,-2=2804:;2,-1=2805:;2,1=2806:;2,2=2807:;2,3=2808:;2,4=2809:;2,5=2810:;2,6=2811:;2,7=2812:;2,8=2813:;2,9=2814:;2,10=2815:;2,11=2816:;2,12=2817:;2,13=2818:;2,14=2819:;2,15=2820:;2,16=2821:;2,17=2822:;2,18=2823:;2,19=2824:;2,20=2825:;2,21=2826:;2,22=2827:;2,25=2828:;2,26=2829:;2,27=2830:;2,28=2831:;2,29=2832:;2,30=2833:;2,31=2834:;2,32=2835:;2,33=2836:;2,34=2837:bbbbbbbbbbbbbbbbbbbbb000000000aa00000aaa00000aaaaaaaaaaaaaaaaaaa;2,35=2839:;2,36=2840:;2,37=2841:;",
+"2,38=2842:;2,40=2843:;2,41=2844:;2,42=2845:;2,43=2846:;2,44=2847:;2,45=2848:aaaaaabbaaaaaa0baaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;2,46=2850:;2,56=2851:;2,57=2852:;2,58=2853:;2,59=2854:;2,60=2855:;2,61=2856:;2,62=2857:;2,63=2858:;3,-69=2859:;3,-68=2860:;3,-67=2861:;3,-66=2862:;3,-65=2863:;3,-64=2864:;3,-63=2865:;3,-62=2866:;3,-61=2867:;3,-60=2868:;3,-59=2869:;3,-58=2870:;3,-57=2871:;3,-56=2872:;3,-55=2873:;3,-54=2874:;3,-53=2875:bbbb0000bbb0aaaabb0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;3,-52=2877:;3,-51=2878:;3,-50=2879:0ccccaaa0cccaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbaabbbbbbb;3,-49=2882:;3,-48=2883:;3,-47=2884:;3,-46=2885:;3,-45=2886:;3,-44=2887:;3,-43=2888:;3,-40=2889:;3,-39=2890:;3,-38=2891:;3,-33=2892:;3,-32=2893:;3,-31=2894:;3,-30=2895:;",
+"3,-29=2896:;3,-28=2897:;3,-27=2898:;3,-26=2899:;3,-23=2900:;3,-22=2901:;3,-20=2902:;3,-19=2903:;3,-17=2904:00bbbb0000bbbbbb00bbbbbb00bbbbbb000000bb000000bb000aaabb000aaabb;3,-16=2906:;3,-15=2907:;3,-14=2908:;3,-13=2909:;3,-12=2910:;3,-7=2911:;3,-6=2912:;3,-5=2913:;3,-4=2914:00aaaaaba0aaaabba0aaaa0baaaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aa;3,-3=2916:aaaa00bbaaaaa0bbaaaaa0bbaaaa00bbaaaaa00baaaaaaa0aaaaaaa0aaaaaaaa;3,-2=2918:;3,-1=2919:;3,1=2920:;3,2=2921:;3,3=2922:;3,4=2923:;3,5=2924:;3,6=2925:;3,7=2926:;3,8=2927:;3,9=2928:;3,10=2929:;3,11=2930:;3,12=2931:;3,13=2932:;3,14=2933:;3,15=2934:;3,16=2935:;3,17=2936:;3,18=2937:;3,19=2938:;3,20=2939:;3,21=2940:;3,22=2941:;3,23=2942:;3,24=2943:;3,25=2944:;3,26=2945:;3,27=2946:;3,28=2947:;3,29=2948:;",
+"3,30=2949:;3,31=2950:bbbb00aabbbb00aabbb000aabb0000aa000000aa000000aa000000aa000000aa;3,32=2952:;3,33=2953:;3,34=2954:bbbbb000bbb0000000000000a0000000aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaa;3,35=2956:aaaaaaaaaaaaaaaaaaaaaaa0aaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabb;3,36=2958:;3,37=2959:;3,38=2960:;3,39=2961:;3,40=2962:;3,41=2963:;3,42=2964:;3,43=2965:;3,44=2966:;3,45=2967:;3,46=2968:;3,56=2969:;3,57=2970:;3,58=2971:;3,59=2972:;3,60=2973:;3,61=2974:;3,62=2975:;3,63=2976:;4,-71=2977:;4,-70=2978:;4,-69=2979:;4,-68=2980:;4,-67=2981:;4,-66=2982:;4,-65=2983:;4,-64=2984:;4,-63=2985:;4,-62=2986:;4,-61=2987:;4,-60=2988:;4,-59=2989:;4,-58=2990:;4,-57=2991:;4,-56=2992:;4,-55=2993:;4,-54=2994:;4,-53=2995:;4,-52=2996:;4,-51=2997:;4,-50=2998:;4,-49=2999:;4,-48=3000:;4,-47=3001:;",
+"4,-46=3002:;4,-45=3003:;4,-44=3004:;4,-43=3005:;4,-40=3006:;4,-38=3007:;4,-33=3008:;4,-32=3009:;4,-31=3010:;4,-30=3011:;4,-29=3012:;4,-28=3013:;4,-27=3014:;4,-26=3015:;4,-25=3016:;4,-22=3017:;4,-20=3018:;4,-19=3019:;4,-17=3020:;4,-16=3021:;4,-15=3022:;4,-7=3023:;4,-6=3024:;4,-5=3025:;4,-4=3026:;4,-3=3027:;4,1=3028:;4,2=3029:;4,3=3030:;4,4=3031:;4,5=3032:;4,6=3033:;4,7=3034:;4,8=3035:00000000000bb000000bbbbbaa0bbbbbaaa0bbbbaaaa0bbbaaaabbbbaaaabbbb;4,9=3037:aaaabbbbaaabbbbbaaabbbbbaabbbbbbaabbbbbbaabbbbbbaabbbbbbaaabbbbb;4,10=3039:;4,11=3040:;4,12=3041:;4,13=3042:;4,14=3043:;4,15=3044:;4,16=3045:;4,17=3046:;4,18=3047:;4,19=3048:;4,20=3049:;4,21=3050:;4,22=3051:;4,23=3052:;4,24=3053:;",
+"4,25=3054:;4,26=3055:;4,27=3056:;4,28=3057:;4,29=3058:;4,30=3059:;4,31=3060:;4,32=3061:;4,33=3062:;4,34=3063:;4,35=3064:bbaaacccb0aaa0cc00aaa000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;4,36=3067:;4,37=3068:;4,38=3069:;4,40=3070:;4,41=3071:;4,42=3072:;4,43=3073:;4,44=3074:;4,45=3075:;4,46=3076:;4,56=3077:;4,57=3078:;4,58=3079:;4,59=3080:;4,60=3081:;4,61=3082:;4,62=3083:;4,63=3084:;5,-71=3085:;5,-70=3086:;5,-69=3087:;5,-68=3088:bbbbccccb000000000000000000000000000000000000000a0000000aaaa0000;5,-67=3091:;5,-66=3092:;5,-65=3093:;5,-64=3094:;5,-63=3095:00bbbbbb000bbbbb0000bbbb0000000ba0000000a0000000a0000000aaa00000;5,-62=3097:;5,-61=3098:;5,-60=3099:;5,-59=3100:;5,-58=3101:;5,-57=3102:;5,-56=3103:;5,-55=3104:;5,-54=3105:;5,-53=3106:;5,-52=3107:;5,-51=3108:;",
+"5,-50=3109:;5,-49=3110:;5,-48=3111:;5,-47=3112:;5,-46=3113:;5,-45=3114:;5,-44=3115:;5,-40=3116:;5,-39=3117:;5,-38=3118:;5,-37=3119:;5,-36=3120:;5,-35=3121:;5,-34=3122:;5,-33=3123:000000000000000000000000000000aa00000aaa000000aab0000aaabbbbaaaa;5,-32=3125:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaa0000aa000000bbb0000bbbbbbbbb;5,-31=3127:;5,-30=3128:;5,-29=3129:;5,-28=3130:;5,-27=3131:0aaaaaaa00aaaaaa00000000000000000000000000000000bbb00000bbb00000;5,-26=3133:;5,-25=3134:;5,-24=3135:;5,-20=3136:;5,-19=3137:;5,-17=3138:;5,-16=3139:;5,-6=3140:;5,-5=3141:;5,-4=3142:;5,-3=3143:bb00aaaabb0aaaaabbaaaaaabbaaaaaa000aaaaa000aaaaa000aaaaa0000aaaa;5,-2=3145:;5,-1=3146:;5,2=3147:;5,3=3148:;5,4=3149:;5,5=3150:aaaaaaa0aaaaaa00aaaaa00baaaaa00baaaaa00baaaaa0bbaaaaa00baaaaaa00;5,6=3152:;5,7=3153:;5,8=3154:;5,9=3155:;5,10=3156:;5,11=3157:aaaaaaaab000aaaabbbb0aaabbbbb0aabbbbbb00bbbbbbbbbbbbbbbbbbbbbbbb;5,12=3159:;5,13=3160:;5,14=3161:;5,15=3162:;5,16=3163:;5,17=3164:;",
+"5,18=3165:;5,19=3166:;5,20=3167:;5,21=3168:;5,22=3169:;5,24=3170:;5,25=3171:;5,26=3172:;5,27=3173:;5,28=3174:;5,29=3175:;5,30=3176:bbaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabb00aaaabb0aaaaabb0aaaaa;5,31=3178:aa0000bbaa0000b0aa000000aa000000aa000000aa000000aa000000a0000000;5,32=3180:;5,33=3181:;5,34=3182:;5,35=3183:aaaaaaaaaaaaaaaaaaaa0000baaa0000baaa0000baaa0000baaaaaaabaaaaaaa;5,36=3185:;5,37=3186:;5,38=3187:;5,41=3188:;5,42=3189:;5,43=3190:;5,44=3191:;5,45=3192:;5,56=3193:;5,57=3194:;5,58=3195:;5,59=3196:;5,60=3197:;5,61=3198:;5,62=3199:;5,63=3200:;6,-71=3201:;6,-70=3202:;6,-69=3203:;6,-68=3204:;6,-65=3205:;6,-64=3206:;6,-63=3207:;6,-62=3208:;6,-61=3209:;6,-60=3210:;6,-59=3211:;6,-58=3212:;6,-55=3213:;6,-54=3214:;6,-53=3215:;6,-52=3216:;6,-51=3217:;",
+"6,-50=3218:;6,-49=3219:;6,-48=3220:;6,-47=3221:;6,-46=3222:;6,-45=3223:;6,-44=3224:;6,-40=3225:;6,-39=3226:;6,-38=3227:;6,-37=3228:;6,-36=3229:;6,-35=3230:;6,-34=3231:;6,-33=3232:;6,-32=3233:bbbbb000bbb00000bb0000aa000000aa00000aaa000aaaaaaaaaaaaaaaaaaaaa;6,-31=3235:;6,-30=3236:;6,-29=3237:;6,-28=3238:;6,-27=3239:;6,-26=3240:aaaaaaaa00aaaaaa00aaaaaa0000aaaab000aaaab000aaaabbbb0aaabbbb00aa;6,-25=3242:;6,-24=3243:;6,-21=3244:;6,-20=3245:;6,-19=3246:b000aaaabb00aaaabb00aaaab000aaaab000aaaab000aaaab000aa0a00000000;6,-16=3248:;6,-13=3249:;6,-12=3250:;6,-11=3251:;6,-10=3252:;6,-6=3253:;6,-5=3254:;6,-4=3255:;6,-3=3256:;6,-2=3257:;6,1=3258:;6,2=3259:;6,3=3260:;6,4=3261:;6,5=3262:;6,6=3263:;6,7=3264:;6,8=3265:;6,9=3266:;6,10=3267:;6,11=3268:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000aabbbbbbbbbbbbbbbbbbbbbbbb;6,12=3270:;6,13=3271:;",
+"6,14=3272:;6,15=3273:;6,16=3274:;6,17=3275:;6,18=3276:;6,19=3277:;6,20=3278:;6,21=3279:;6,22=3280:;6,25=3281:;6,26=3282:;6,27=3283:;6,28=3284:;6,29=3285:;6,30=3286:;6,31=3287:;6,32=3288:;6,33=3289:;6,34=3290:;6,35=3291:;6,36=3292:;6,37=3293:;6,43=3294:;6,56=3295:;6,57=3296:;6,58=3297:;6,59=3298:;6,60=3299:;6,61=3300:;6,62=3301:;6,63=3302:;7,-69=3303:;7,-68=3304:;7,-64=3305:;7,-63=3306:;7,-62=3307:aaaaaaaaaa0000000000000000000000000000000000000000000000bbbbbb00;7,-61=3309:;7,-60=3310:;7,-41=3311:;7,-40=3312:;7,-39=3313:;7,-38=3314:;7,-37=3315:;7,-35=3316:;7,-32=3317:;7,-31=3318:;7,-29=3319:;7,-28=3320:;7,-27=3321:;7,-26=3322:;",
+"7,-24=3323:;7,-23=3324:;7,-21=3325:;7,-20=3326:;7,-19=3327:;7,-18=3328:;7,-17=3329:;7,-16=3330:;7,-15=3331:;7,-13=3332:;7,-12=3333:;7,-11=3334:;7,-10=3335:;7,-4=3336:;7,-3=3337:;7,1=3338:;7,2=3339:;7,3=3340:;7,4=3341:;7,5=3342:;7,6=3343:;7,7=3344:;7,8=3345:;7,9=3346:;7,10=3347:;7,11=3348:aaaaaaa0aaaaaaa0aaaaaaa0aaaaaaa0aaaaaaaa0aaaaaaab0aaaaa0bb0aaa00;7,12=3350:;7,13=3351:;7,14=3352:;7,15=3353:;7,16=3354:;7,17=3355:;7,18=3356:;7,19=3357:;7,56=3358:;7,57=3359:;7,58=3360:;7,59=3361:;7,60=3362:;7,61=3363:;7,62=3364:;7,63=3365:;8,-70=3366:;8,-69=3367:;8,-68=3368:;8,-67=3369:;8,-66=3370:;8,-65=3371:;8,-63=3372:;8,-62=3373:;",
+"8,-61=3374:;8,-60=3375:;8,-48=3376:;8,-47=3377:;8,-46=3378:;8,-45=3379:;8,-44=3380:;8,-43=3381:;8,-42=3382:;8,-40=3383:;8,-39=3384:;8,-38=3385:;8,-37=3386:;8,-32=3387:;8,-31=3388:;8,-29=3389:;8,-28=3390:;8,-27=3391:;8,-26=3392:;8,-24=3393:;8,-23=3394:;8,-22=3395:;8,-21=3396:;8,-20=3397:;8,-19=3398:;8,-18=3399:;8,-17=3400:;8,-16=3401:aaaaaaaaaaaaaaaa00aaaaaa00aaaaaa00aaaaaa00000aaa00000bbb00000bbb;8,-15=3403:b00000aab000000ab000000ab00000aa000000aa0000000a0000000a0000000a;8,-13=3405:0000000b0000000b0000000b0000000b000000000000000000000aaaaaaaaaaa;8,-12=3407:;8,-11=3408:;8,-10=3409:bbb0aaaa00000aaa0000000a0000000a00000000000000000000000000000000;8,-8=3411:;8,-7=3412:;8,-6=3413:;8,-5=3414:0bbbaaaa0bb0aaaa0000aaaa0000aaaa0000aaaa0000aaaa00aaaaaa0aaaaaaa;8,-4=3416:;8,-3=3417:;8,-2=3418:;8,2=3419:;8,3=3420:00000aaa000000aa000000aa0000000000000000b0000000bbbb0000bbbb0000;8,4=3422:;8,5=3423:;8,6=3424:;8,8=3425:;8,9=3426:;8,10=3427:;8,11=3428:;8,12=3429:;",
+"8,13=3430:;8,14=3431:;8,15=3432:;8,17=3433:;8,18=3434:;8,19=3435:;8,20=3436:;8,21=3437:;8,22=3438:;8,24=3439:;8,25=3440:;8,27=3441:;8,28=3442:;9,-70=3443:;9,-69=3444:;9,-68=3445:;9,-67=3446:;9,-66=3447:;9,-65=3448:;9,-63=3449:;9,-62=3450:;9,-61=3451:;9,-60=3452:;9,-59=3453:;9,-48=3454:;9,-47=3455:;9,-46=3456:;9,-45=3457:;9,-44=3458:;9,-43=3459:;9,-42=3460:;9,-40=3461:;9,-39=3462:;9,-38=3463:;9,-37=3464:;9,-36=3465:;9,-32=3466:;9,-31=3467:;9,-30=3468:;9,-29=3469:;9,-28=3470:;9,-27=3471:;9,-26=3472:;9,-24=3473:;9,-23=3474:;9,-22=3475:;9,-21=3476:aaaa00000aa000000aa000000aa0bbb00aa0bbb00aa0bbb00aa0bbb00aa0bbbb;9,-20=3478:;9,-19=3479:;9,-18=3480:;",
+"9,-17=3481:;9,-16=3482:aaaaaaaaaaaaaaaaaaaaaaa0aaaaaaa0aaaaaaa0aaaaaa00aaaaaabbaaaaaabb;9,-15=3484:;9,-14=3485:;9,-13=3486:;9,-12=3487:b0aaaaaab00aaaaab00aaaaab00aaaaab0aaaaaab0aaaaaa0aaaaaaa0aaaaaaa;9,-11=3489:;9,-10=3490:;9,-9=3491:;9,-8=3492:;9,-7=3493:;9,-6=3494:;9,-5=3495:aabbbb00aaabbbb0aaabbbbbaaabbbbbaaabbbbbaaabbbbbaaabbbbbaaaabbbb;9,-4=3497:;9,-3=3498:;9,-2=3499:;9,-1=3500:bbaa0000bbaa000000aa000000aa000000aa000000aa000000aa000000aa0000;9,0=3502:;9,1=3503:;9,2=3504:;9,3=3505:;9,4=3506:;9,5=3507:;9,6=3508:;9,8=3509:;9,9=3510:;9,10=3511:;9,11=3512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000000aa00000aaabb00aaaa;9,12=3514:;9,13=3515:;9,14=3516:;9,15=3517:;9,16=3518:;9,17=3519:;9,18=3520:;9,19=3521:;9,20=3522:;9,21=3523:;9,22=3524:;9,23=3525:;9,24=3526:;9,25=3527:;9,26=3528:;9,27=3529:;9,28=3530:;9,29=3531:;9,30=3532:;9,31=3533:;9,35=3534:;9,36=3535:;",
+"9,37=3536:;9,38=3537:;9,46=3538:;10,-70=3539:;10,-69=3540:;10,-68=3541:;10,-67=3542:;10,-66=3543:;10,-65=3544:;10,-63=3545:;10,-62=3546:;10,-61=3547:;10,-60=3548:aaaaaaaaaaaaaa00aaaaa0bbaaaaabbbaaaaabbbaaaaaabbaaaaaaaaaaaaaaaa;10,-59=3550:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabb0cccc0bb0cccc0bb;10,-58=3553:;10,-48=3554:;10,-47=3555:;10,-46=3556:;10,-45=3557:;10,-44=3558:;10,-43=3559:;10,-42=3560:;10,-40=3561:;10,-39=3562:;10,-37=3563:;10,-36=3564:;10,-35=3565:;10,-31=3566:;10,-30=3567:;10,-28=3568:;10,-27=3569:;10,-26=3570:;10,-24=3571:;10,-23=3572:;10,-22=3573:;10,-20=3574:;10,-18=3575:;10,-17=3576:;10,-16=3577:bbbbbbbbbbbbbbbb00bbbbbb0000000000aaaaaa00aaaaaaaaaaaa00aaaaaaa0;10,-15=3579:;10,-13=3580:;10,-12=3581:;10,-11=3582:;10,-10=3583:;10,-9=3584:;10,-8=3585:;10,-7=3586:;10,-6=3587:;10,-5=3588:;10,-4=3589:;",
+"10,-3=3590:;10,-2=3591:;10,1=3592:;10,2=3593:;10,3=3594:;10,4=3595:;10,5=3596:;10,6=3597:;10,8=3598:;10,9=3599:;10,10=3600:;10,11=3601:;10,12=3602:;10,13=3603:;10,14=3604:;10,15=3605:;10,16=3606:;10,17=3607:;10,19=3608:;10,20=3609:;10,21=3610:;10,22=3611:;10,23=3612:;10,24=3613:;10,25=3614:;10,26=3615:;10,27=3616:;10,28=3617:;10,29=3618:;10,30=3619:;10,31=3620:;10,33=3621:;10,34=3622:00000aaa00000aaa00000aaa00000aaa0000aaaa0000bbbb000bbbbb000bbbbb;10,35=3624:;10,36=3625:;10,37=3626:;10,38=3627:;10,39=3628:;10,40=3629:;10,41=3630:;10,42=3631:;10,43=3632:;10,44=3633:;10,45=3634:;10,46=3635:;11,-68=3636:;11,-67=3637:;11,-66=3638:;11,-65=3639:;11,-63=3640:;",
+"11,-62=3641:;11,-61=3642:;11,-60=3643:0bbbbbbb00bbbbbbd0bbbbbbd0bb0bbbd00aaabbd00aaa00eeaaaacceeaaaccc;11,-59=3648:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabaaaaaaab0aaa0aa00a000aa;11,-58=3650:;11,-48=3651:;11,-47=3652:;11,-46=3653:;11,-45=3654:;11,-44=3655:;11,-43=3656:;11,-42=3657:;11,-40=3658:;11,-39=3659:;11,-37=3660:;11,-36=3661:;11,-35=3662:;11,-31=3663:;11,-30=3664:aaaaaaaaaaaa0aaa00000aaa0000000a00000000000000000000000b000000bb;11,-29=3666:;11,-28=3667:;11,-27=3668:;11,-26=3669:;11,-24=3670:;11,-23=3671:;11,-22=3672:;11,-18=3673:;11,-17=3674:aaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaa0000000a0000000aa0000bba00000bb;11,-16=3676:;11,-12=3677:;11,-11=3678:;11,-10=3679:;11,-9=3680:;11,-6=3681:;11,-5=3682:;11,-4=3683:;11,-3=3684:aaa000bbaaa0000baa000000aa000000aa000000aaa00000aaaaa000000aaaaa;11,-2=3686:;11,-1=3687:;11,1=3688:;11,2=3689:;11,3=3690:;11,4=3691:;11,5=3692:;11,6=3693:;11,9=3694:;11,10=3695:;11,11=3696:;11,12=3697:;11,13=3698:;",
+"11,14=3699:;11,15=3700:;11,17=3701:;11,18=3702:;11,19=3703:;11,21=3704:;11,22=3705:;11,23=3706:;11,24=3707:;11,25=3708:;11,26=3709:;11,27=3710:;11,28=3711:;11,29=3712:;11,30=3713:;11,31=3714:;11,32=3715:;11,33=3716:000aaa00000aaaa0000aaaa00000aaaa0000aaaa00000aaabb0000aabbaaaaaa;11,34=3718:;11,35=3719:;11,36=3720:;11,37=3721:000bbbaa000bbb00000bbb00bbbbbb00bbbbbb00bbbbbbbbbbbbbbbbbbbbbbbb;11,38=3723:;11,39=3724:;11,40=3725:;11,41=3726:;11,42=3727:aaa0000aaaa0000aaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaa0000000000000bbb;11,43=3729:;11,44=3730:;11,45=3731:;12,-72=3732:;12,-71=3733:;12,-70=3734:;12,-69=3735:;12,-68=3736:;12,-67=3737:;12,-66=3738:;12,-65=3739:;12,-63=3740:;12,-62=3741:;12,-61=3742:;12,-60=3743:;12,-59=3744:;12,-58=3745:bbaaaaaabb000aaabb00000abb00000000000000000000000000000000000000;12,-48=3747:;12,-47=3748:;12,-46=3749:;12,-45=3750:;12,-44=3751:;12,-43=3752:;",
+"12,-42=3753:;12,-40=3754:;12,-39=3755:;12,-37=3756:;12,-36=3757:;12,-35=3758:;12,-31=3759:;12,-30=3760:;12,-29=3761:;12,-28=3762:;12,-27=3763:;12,-26=3764:;12,-24=3765:;12,-23=3766:;12,-22=3767:;12,-21=3768:;12,-20=3769:;12,-19=3770:;12,-18=3771:;12,-17=3772:;12,-16=3773:;12,-14=3774:;12,-12=3775:;12,-11=3776:;12,-10=3777:;12,-9=3778:;12,-6=3779:;12,-5=3780:;12,-4=3781:;12,-3=3782:;12,-2=3783:;12,-1=3784:;12,0=3785:;12,1=3786:;12,2=3787:;12,3=3788:;12,4=3789:;12,5=3790:;12,8=3791:;12,9=3792:;12,10=3793:;12,11=3794:;12,12=3795:;12,13=3796:00bbbb00000bb0000000000000000000000000000000000000000aa0aaaaaaaa;12,14=3798:;12,15=3799:;12,17=3800:;12,18=3801:;12,19=3802:;12,20=3803:;",
+"12,25=3804:;12,26=3805:;12,27=3806:;12,28=3807:;12,29=3808:;12,30=3809:;12,31=3810:;12,32=3811:;12,33=3812:;12,34=3813:;12,35=3814:aaaabbbbaaaabbbbaaaabbbbaaaabbbbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;12,36=3816:;12,37=3817:aaaaaaaa00000000000000000000000000000000cc000bbbcc000bbbccccbbbb;12,38=3820:;12,39=3821:;12,40=3822:bbbbb000bbb000000000000000000000aaa00000aaaa0000aaaaa00000aaa000;12,41=3824:;12,42=3825:;12,43=3826:;12,44=3827:;12,45=3828:;13,-72=3829:;13,-71=3830:;13,-70=3831:;13,-69=3832:;13,-68=3833:;13,-67=3834:;13,-66=3835:;13,-65=3836:;13,-63=3837:;13,-62=3838:;13,-61=3839:;13,-60=3840:;13,-59=3841:;13,-58=3842:;13,-48=3843:;13,-47=3844:;13,-46=3845:;13,-45=3846:;13,-44=3847:;13,-43=3848:;13,-42=3849:;13,-40=3850:;13,-39=3851:;13,-38=3852:;13,-37=3853:;13,-36=3854:bbbbbbbbbbbbb0bbbbbb0000bb000000b0000000a0000000aa000000aa000000;13,-35=3856:;13,-31=3857:;13,-30=3858:;",
+"13,-29=3859:;13,-28=3860:;13,-27=3861:;13,-26=3862:;13,-24=3863:;13,-23=3864:;13,-22=3865:;13,-21=3866:;13,-20=3867:;13,-19=3868:;13,-18=3869:;13,-17=3870:;13,-16=3871:;13,-14=3872:;13,-13=3873:;13,-12=3874:;13,-11=3875:;13,-10=3876:;13,-9=3877:;13,-6=3878:;13,-5=3879:;13,-4=3880:;13,-3=3881:;13,-2=3882:;13,-1=3883:;13,2=3884:;13,3=3885:;13,4=3886:;13,5=3887:;13,8=3888:;13,9=3889:;13,10=3890:;13,11=3891:;13,12=3892:;13,13=3893:;13,14=3894:;13,15=3895:;13,16=3896:;13,17=3897:;13,18=3898:;13,19=3899:;13,20=3900:;13,25=3901:;13,26=3902:;13,27=3903:;13,28=3904:aaabbbbba00000bba000000baaa0000baaaa0000aaaaaaa0aaaaaaaaaaaaaaaa;13,29=3906:;13,30=3907:;13,31=3908:;13,32=3909:;",
+"13,34=3910:;13,35=3911:bbbbbbbbbbbbbbb0bbbbbaa0bbbaaaa0aaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaa;13,36=3913:;13,37=3914:bbbbbbbb00bbbbb0000000000000000000000000a0000aaaaaaaaaaaaaaaaaaa;13,38=3916:;13,42=3917:;13,43=3918:;13,44=3919:;13,45=3920:;14,-72=3921:;14,-71=3922:;14,-70=3923:;14,-69=3924:;14,-68=3925:;14,-67=3926:;14,-66=3927:;14,-65=3928:;14,-63=3929:;14,-62=3930:;14,-61=3931:;14,-60=3932:;14,-59=3933:;14,-48=3934:;14,-47=3935:;14,-46=3936:;14,-45=3937:;14,-44=3938:;14,-43=3939:;14,-42=3940:;14,-30=3941:;14,-29=3942:;14,-28=3943:;14,-27=3944:;14,-26=3945:;14,-24=3946:;14,-23=3947:;14,-22=3948:;14,-21=3949:;14,-20=3950:;14,-19=3951:;14,-18=3952:;14,-17=3953:;14,-16=3954:;14,-13=3955:;14,-12=3956:aaa0bbbbaaa0bbb0aaa000000000000000000000000000000000000000000000;14,-11=3958:;14,-10=3959:;14,-9=3960:;14,-6=3961:;14,-5=3962:;",
+"14,-4=3963:;14,-3=3964:;14,-2=3965:;14,8=3966:;14,9=3967:;14,10=3968:;14,11=3969:;14,12=3970:;14,13=3971:;14,14=3972:;14,15=3973:;14,16=3974:;14,17=3975:;14,25=3976:;14,26=3977:;14,27=3978:;14,28=3979:;14,29=3980:;14,30=3981:;14,31=3982:;14,33=3983:000000000000000000000000000000000000000a000000aa00000aaabbbbaaaa;14,34=3985:;14,35=3986:;14,36=3987:;14,37=3988:0000aaaa0000aaaa0000aaaa00000aaa00000a0a000aaaaabbbaaaaabbbaaaa0;14,38=3990:;15,-72=3991:;15,-71=3992:;15,-70=3993:;15,-69=3994:;15,-68=3995:;15,-67=3996:;15,-66=3997:;15,-65=3998:;15,-48=3999:;15,-47=4000:;15,-46=4001:;15,-45=4002:;15,-44=4003:;15,-43=4004:;15,-42=4005:;15,-28=4006:;15,-27=4007:aa000000aa000000a00000000000000000000000b0000000b0000000b0000000;15,-25=4009:;15,-24=4010:;15,-23=4011:;15,-19=4012:;15,-18=4013:;15,-13=4014:;15,-11=4015:;",
+"15,-10=4016:;15,-4=4017:;15,-3=4018:;15,-2=4019:;15,9=4020:;15,10=4021:;15,11=4022:;15,12=4023:;15,13=4024:;15,14=4025:;15,15=4026:;15,16=4027:;15,33=4028:;15,34=4029:;15,35=4030:;15,36=4031:;15,37=4032:;16,-26=4033:;16,-25=4034:;16,-20=4035:;16,-19=4036:;16,-18=4037:;16,-17=4038:;16,-16=4039:;16,-15=4040:;16,-11=4041:;16,-10=4042:;16,-7=4043:;16,-6=4044:;16,-5=4045:;16,-4=4046:0000aaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaaaa00aaaa0bbbaaa0bbbbaa0bbbbb;16,-3=4048:;16,-2=4049:;16,-1=4050:;16,34=4051:;16,35=4052:;16,36=4053:;16,37=4054:;17,-26=4055:;17,-21=4056:;17,-20=4057:;17,-19=4058:;17,-18=4059:;17,-17=4060:aaaaaaaaaaaaaaaaaaaaaa0000aaa0000000000000000000000000b0bbbbbbbb;17,-16=4062:ccccccccccccccccbbbcccccbbbcccccbbbbbbbbbbbbbbbbbbbaaaaabbbaaaaa;17,-15=4065:bb0bbbbbbbbbbbbbbbbbbbbb000bbbbb0000aaaa0000aaaa0000aaaa0000aaaa;17,-14=4067:0000bbbb000bbbbb00bbbbbb000bbbbb0000bbbb0000aaaa0000aaaa0000aaaa;17,-13=4069:;17,-12=4070:;17,-11=4071:;",
+"17,-10=4072:;17,-9=4073:;17,-7=4074:;17,-6=4075:;17,-5=4076:;17,-4=4077:bbbbbbbbbbbb0000b00aaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;17,-3=4079:bbbbbbbbbbbbbbbb0bbbbb0b00bbbbbb0000bb00aaaa000aaaaaaaaaaaaaaaaa;17,-2=4081:;17,33=4082:;17,34=4083:;17,35=4084:;17,36=4085:;17,37=4086:;17,38=4087:;17,39=4088:;18,-20=4089:;18,-19=4090:;18,-18=4091:;18,-17=4092:;18,-16=4093:;18,-15=4094:;18,-14=4095:;18,-13=4096:;18,-12=4097:;18,-11=4098:000aaaaab00aaaaabbbaaaaabbbaaaaabbbaaaaabbbbbbbbbbbbbbbbbbbbbbbb;18,-10=4100:;18,-7=4101:;18,-6=4102:;18,-5=4103:;18,-4=4104:aaaaaaaaaaaaaaaa00aaaaaa000aaaaa0000aaaa0bb0aaaabbb00aaabb000aaa;18,-3=4106:bb00aaaabb0aaaaabb0aaaaab00aaaaa00aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;18,-2=4108:;18,33=4109:;18,34=4110:;18,35=4111:;18,36=4112:aaaaaa00aaaaa000aaa00000aaa000000000000000000000000000bb000bbbbb;18,37=4114:;18,38=4115:;19,-20=4116:;19,-19=4117:;19,-18=4118:;19,-17=4119:bbbbbbbbbbbbbbbbbbbbbb00bbbbb0aabbb00aaabbb00aaabbb0aaaabb0aaaaa;19,-16=4121:;19,-15=4122:;19,-14=4123:;19,-13=4124:;19,-12=4125:;19,-11=4126:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaaaaaaaaaa;19,-10=4128:;19,-7=4129:;",
+"19,-6=4130:;19,-5=4131:;19,-4=4132:;19,-3=4133:;19,-2=4134:;19,33=4135:;19,34=4136:;19,35=4137:;19,36=4138:;19,37=4139:;19,38=4140:;20,-27=4141:000000aa000000aa000000aa000000aa000000aa000000aa000000bb000000bb;20,-20=4143:;20,-19=4144:;20,-18=4145:;20,-17=4146:;20,-16=4147:;20,-15=4148:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbb000bbbb0000bbbb0000bbbb0000;20,-14=4150:bbbb0000bbb00000bbb00000bbbb0000bbbaa000aaaaa000aaaaa000aaaaa000;20,-13=4152:;20,-12=4153:;20,-11=4154:;20,-10=4155:;20,-7=4156:;20,-6=4157:;20,-5=4158:;20,-4=4159:;20,-3=4160:;20,32=4161:;20,33=4162:;20,34=4163:;20,35=4164:;20,36=4165:;20,37=4166:;20,38=4167:;21,-28=4168:;21,-27=4169:;21,-26=4170:;21,-20=4171:;21,-19=4172:;21,-18=4173:;21,-17=4174:;21,-16=4175:bbaaaaaabbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0;21,-15=4177:;21,-12=4178:;21,-11=4179:;21,-10=4180:;21,-7=4181:;21,-6=4182:;21,-5=4183:;",
+"21,-4=4184:;21,-3=4185:;21,33=4186:;21,34=4187:;21,35=4188:bbbaaaaabb000aa0bb000000bb000000bb000000bbb00000bbb00000bbb00000;21,36=4190:;21,37=4191:;22,-28=4192:;22,-27=4193:0aaaa000aaaaa000aaaaa000aaaaa000aaaaa000aaaaa000bbbbb000bbbbb000;22,-26=4195:aa0bb000aa0bb000aa0bb000aa000000aa000000aa000000aa000000aa000000;22,-22=4197:;22,-21=4198:;22,-20=4199:;22,-19=4200:;22,-18=4201:;22,-17=4202:;22,-16=4203:;22,-13=4204:;22,-12=4205:;22,-11=4206:;22,-10=4207:;22,-7=4208:;22,-6=4209:;22,-5=4210:;22,-4=4211:;22,33=4212:;22,34=4213:;22,35=4214:;22,36=4215:;22,37=4216:;22,38=4217:;23,-23=4218:;23,-22=4219:;23,-21=4220:;23,-19=4221:;23,-18=4222:;23,-13=4223:;23,-12=4224:;23,-1=4225:;24,-24=4226:;24,-23=4227:;24,-22=4228:;24,-16=4229:;24,-15=4230:;24,-14=4231:;24,-13=4232:;24,-12=4233:;24,-11=4234:;25,-24=4235:;25,-23=4236:;",
+"25,-20=4237:;25,-19=4238:;25,-16=4239:;25,-15=4240:;25,-14=4241:;25,-13=4242:;25,-12=4243:;25,-11=4244:;25,-10=4245:;26,-24=4246:;26,-23=4247:;26,-22=4248:;26,-21=4249:000bbbbb000bbbbb0000000b0000000b000000000000000a0000000a0000000a;26,-20=4251:;26,-19=4252:;26,-18=4253:;26,-16=4254:;26,-15=4255:;26,-14=4256:;26,-13=4257:;26,-12=4258:;27,-24=4259:;27,-23=4260:;27,-22=4261:;27,-21=4262:;27,-20=4263:bbb00000bbb00000bbb00000bbb00baabbb00baabbbbbbaabbbbbbaabbbbbbaa;27,-19=4265:;27,-18=4266:bbbbbbaa0b00bbaa0000bbaa0000bbaa000000aa000000000000000000000000;27,-16=4268:;27,-15=4269:;27,-14=4270:;27,-12=4271:;27,-11=4272:;27,-10=4273:;28,-24=4274:;28,-22=4275:;28,-20=4276:;28,-19=4277:;28,-18=4278:;28,-17=4279:;28,-16=4280:;28,-15=4281:;28,-14=4282:;28,-13=4283:;28,-12=4284:;28,-11=4285:;28,-10=4286:;29,-23=4287:;29,-22=4288:;29,-21=4289:;",
+"29,-20=4290:;29,-19=4291:;29,-18=4292:;29,-17=4293:;29,-16=4294:;29,-15=4295:;29,-14=4296:;29,-13=4297:;29,-12=4298:;29,-11=4299:;29,-10=4300:;30,-21=4301:;30,-20=4302:;30,-19=4303:;30,-14=4304:;30,-13=4305:;30,-12=4306:;30,-11=4307:;30,-10=4308:;31,-23=4309:;31,-22=4310:;31,-21=4311:;31,-20=4312:;31,-19=4313:;31,-14=4314:;31,-13=4315:;31,-12=4316:;31,-11=4317:;31,-10=4318:;32,-24=4319:;32,-23=4320:;32,-22=4321:;32,-20=4322:;32,-19=4323:;32,-18=4324:;32,-17=4325:;33,-24=4326:;33,-23=4327:;33,-22=4328:;33,-20=4329:;33,-19=4330:;33,-18=4331:;33,-17=4332:;33,-15=4333:;33,-14=4334:;33,-13=4335:;33,-12=4336:;33,-11=4337:;33,-10=4338:;34,-23=4339:;",
+"34,-22=4340:;34,-21=4341:;34,-20=4342:;34,-19=4343:;34,-18=4344:;34,-17=4345:;34,-15=4346:;34,-14=4347:;34,-13=4348:;34,-12=4349:;34,-11=4350:;34,-10=4351:;35,-24=4352:;35,-23=4353:;35,-22=4354:;35,-21=4355:;35,-19=4356:;35,-18=4357:;35,-17=4358:;35,-16=4359:;35,-14=4360:;35,-13=4361:;35,-12=4362:;35,-11=4363:;36,-23=4364:;36,-22=4365:;36,-21=4366:bbb00000b0000000b000000000000000000000000000000a0000000a000000aa;36,-20=4368:;36,-19=4369:;36,-18=4370:;36,-17=4371:;36,-16=4372:;36,-15=4373:;36,-14=4374:;36,-13=4375:;36,-12=4376:;36,-11=4377:;36,-10=4378:;37,-23=4379:;37,-22=4380:;37,-21=4381:;37,-20=4382:;37,-19=4383:;37,-18=4384:;37,-17=4385:;37,-16=4386:;37,-15=4387:;37,-14=4388:;37,-13=4389:;37,-12=4390:;",
+"37,-11=4391:;37,-10=4392:;38,-22=4393:;38,-21=4394:;38,-20=4395:;38,-19=4396:;38,-18=4397:;38,-17=4398:;38,-16=4399:;38,-15=4400:;38,-14=4401:;38,-13=4402:;38,-12=4403:;39,-21=4404:;39,-20=4405:;39,-15=4406:;39,-14=4407:;39,-13=4408:;39,-12=4409:;40,-14=4410:;40,-13=4411:;40,-12=4412:;40,-11=4413:;40,72=4414:;40,73=4415:;40,74=4416:;40,75=4417:;40,76=4418:;40,77=4419:;40,78=4420:;40,79=4421:;41,-18=4422:;41,-17=4423:;41,-16=4424:;41,-14=4425:;41,-13=4426:;41,-12=4427:;41,-11=4428:;41,72=4429:;41,73=4430:;41,74=4431:;41,75=4432:;41,76=4433:;41,77=4434:;41,78=4435:;41,79=4436:;42,-20=4437:;42,-19=4438:;42,-18=4439:;42,-17=4440:;",
+"42,-16=4441:;42,-15=4442:0000aaaa0000aaaa0000aaaa0aaaaaaa0aaaaaaa00aaaaaa00bbbbba0000bbbb;42,-14=4444:0000aaaa0000aaaa0000aaaa0aaaaaaaaaaaaaaabaaaaaaabbbbbbbbbbbbbbbb;42,-13=4446:;42,-12=4447:;42,-11=4448:;42,72=4449:;42,73=4450:bbaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaabbaaaaaab0aaaaaa00aaaaaa;42,74=4452:;42,75=4453:aaaaaaaaaaaaaaa0aaaaaabbaaaaabbbaaaabbbbaaabbbbbaa0bbbbba00bbbbb;42,76=4455:;42,77=4456:00aaaaaa0aaaaaaa0aaaaaaa0aaaaaaab00aaaaabb00aaaabbb00aaabbbb0aaa;42,78=4458:aaaaabbbaaaaaa0baaaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000;42,79=4460:;43,-20=4461:;43,-19=4462:;43,-18=4463:;43,-17=4464:;43,-16=4465:;43,-15=4466:;43,-14=4467:;43,-13=4468:;43,-12=4469:;43,-11=4470:;43,72=4471:;43,73=4472:;43,74=4473:;43,75=4474:;43,76=4475:;43,77=4476:;43,78=4477:bbbbbbbbbbbbbbbb00bbbbbb00000000000aaaaa00aaaaaa00aaaaaaaaaaaaaa;43,79=4479:;44,-20=4480:;44,-19=4481:;44,-18=4482:;44,-17=4483:;44,-16=4484:;44,-15=4485:;44,-14=4486:;44,-13=4487:;44,-12=4488:;44,-11=4489:;44,72=4490:;44,73=4491:;44,74=4492:;44,75=4493:;44,76=4494:;44,77=4495:;44,78=4496:aaaaaaaaaaaaaaaaaaaaaaaa00aaaa0cbb0000ccbbbbb0ccbbbbb0ccbbbbb0cc;44,79=4499:;",
+"45,-18=4500:;45,-17=4501:;45,-16=4502:;45,-15=4503:;45,-14=4504:;45,-13=4505:;45,-12=4506:;45,72=4507:;45,73=4508:aaaaaa0baaaaaa0baaaaaa0baaaaaa0baaaaaa0baaaaaa0baaaaaa00aaaaaa00;45,74=4510:;45,75=4511:bbbbbbbbbbbbbbbb0bbbbbbb00bbbbbba00bbbbba00bbbbba000bbbbaaa00bbb;45,76=4513:;45,77=4514:aaaaa00baaaaa00baaaaaa0baaaaaa0baaaaaa0baaaaaa0baaaaabbbaaa0bbbb;45,78=4516:;45,79=4517:;46,-17=4518:;46,-16=4519:;46,-15=4520:;46,-14=4521:;46,-13=4522:;46,72=4523:;46,73=4524:b0aaaaaab0aaaaaab0aaaaaab0aaaaaab0aaaaaab0aaaaaa00aaaaaaaaaaaaaa;46,74=4526:;46,75=4527:;46,76=4528:;46,77=4529:;46,78=4530:;46,79=4531:;47,-14=4532:;47,-13=4533:;47,72=4534:;47,73=4535:;47,74=4536:;47,75=4537:;47,76=4538:;47,77=4539:;47,78=4540:;47,79=4541:;48,-15=4542:;48,-14=4543:000000cc000000cc000000c000000bb000000bbba0000bbbaaaa0bbbaaaaaabb;48,-13=4546:aaaaaabbaaaaaabbaaaaa0bbaaaaa0bbaaaaaabbaaaaaabbaaaaaabbaaaaa0bb;48,-12=4548:;48,-11=4549:;48,-10=4550:;49,-15=4551:;49,-14=4552:;49,-13=4553:;49,-12=4554:;49,-11=4555:aaaaaaaaaaaaaaaaaaaaaaaca00aaaccbbbbb0ccbbbbbbccbbbbbb0cbbbbbb0c;49,-10=4558:;",
+"50,-16=4559:;50,-15=4560:;50,-14=4561:;50,-13=4562:;50,-12=4563:0ccccccca0ccc00baa0bbbbbaa0bbbbba0bbbbbb00bbbbbbbbbbbbbbbbbbbbbb;50,-11=4566:;50,-10=4567:;51,-16=4568:;51,-15=4569:;51,-14=4570:a00bbbbbaa00bbbbaaa0bbbbaaaabbbbaaaa0bbbaaaa0bbbaaaa00bbaaaa0bbb;51,-13=4572:bbb00aaabbbb00aabbbb0aaabbbb0aaabbbbb0aabb0bb0aab0000aaab000aaaa;51,-12=4574:;51,-11=4575:;51,-10=4576:;52,-16=4577:000000000000000000000000000000000000000000000aaabb00aaaabbb0aaaa;52,-15=4579:;52,-14=4580:;52,-13=4581:;52,-12=4582:;52,-11=4583:;52,-10=4584:;53,-16=4585:;53,-15=4586:;53,-14=4587:;53,-13=4588:;53,-12=4589:;53,-11=4590:;53,-10=4591:;54,-16=4592:;54,-15=4593:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbaaabbbbb;54,-14=4595:;54,-13=4596:;54,-12=4597:;54,-11=4598:;54,-10=4599:aaaaaaa0aaaaaaa0baaa0000bb000000bb000000000000000000000000000000;55,-16=4601:;55,-15=4602:;55,-14=4603:;55,-13=4604:;55,-12=4605:0bbbbbbbb0bbbbbbbbbbbb00bbbbaa00bbbaaaaabbaaaaaabbaaaaaab00aaaaa;55,-11=4607:a00bbbbba00bbbbbaa00bbbbaaaabbbbaaaaabbbaaaaa0bbaaaaaaaaaaaaaaaa;55,-10=4609:;56,-16=4610:;56,-15=4611:;56,-14=4612:;56,-13=4613:;56,-12=4614:;56,-11=4615:;56,-10=4616:;57,-16=4617:;",
+"57,-15=4618:;57,-14=4619:;57,-13=4620:;57,-12=4621:;57,-11=4622:;57,-10=4623:;57,-9=4624:;58,-15=4625:;58,-14=4626:;58,-13=4627:;58,-12=4628:;58,-11=4629:;58,-10=4630:;58,-9=4631:;59,-16=4632:00000000000000000000000000000000000000000000000000000000aaa0bbbb;59,-15=4634:;59,-14=4635:;59,-13=4636:;59,-12=4637:;59,-11=4638:;59,-10=4639:;59,-9=4640:;60,-16=4641:;60,-15=4642:;60,-14=4643:;60,-13=4644:;60,-12=4645:;60,-11=4646:;60,-10=4647:;61,-15=4648:;61,-14=4649:;61,-13=4650:;61,-12=4651:;61,-11=4652:;61,-10=4653:;62,-15=4654:;62,-14=4655:;62,-13=4656:;62,-12=4657:00000000000000000000000000aa000000aaaaaab0aaaaaabbaaaaaabbb00aaa;62,-11=4659:bbbb0aaaa0bb0aaaaaa00aaaaaaaaaaaaaaaaaaa0aaaaaaa00aaaaaa00aaaa00;63,-14=4661:;63,-13=4662:;63,-12=4663:;63,-11=4664:;64,-17=4665:;64,-15=4666:;64,-13=4667:;64,-12=4668:;64,-11=4669:;64,-10=4670:;",
+"64,72=4671:;64,73=4672:;64,74=4673:;64,75=4674:;64,76=4675:;64,77=4676:;64,78=4677:;64,79=4678:;65,-24=4679:;65,-23=4680:;65,-22=4681:;65,-21=4682:;65,-19=4683:;65,-18=4684:;65,-17=4685:;65,-16=4686:;65,-15=4687:;65,-14=4688:;65,-13=4689:;65,-12=4690:;65,-11=4691:;65,-10=4692:;65,-9=4693:;65,72=4694:;65,73=4695:;65,74=4696:;65,75=4697:;65,76=4698:;65,77=4699:;65,78=4700:;65,79=4701:;66,-23=4702:;66,-22=4703:;66,-21=4704:;66,-20=4705:;66,-19=4706:;66,-18=4707:cccbbbbbcccbbbbb00000bbb00000bbb0000000000000aaa0000aaaa000aaaaa;66,-17=4710:;66,-16=4711:;66,-15=4712:;66,-14=4713:;66,-13=4714:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0bbbaa0aabbbaaaaa;66,-12=4716:;66,-11=4717:;66,-10=4718:;66,72=4719:;66,73=4720:;66,74=4721:;66,75=4722:;66,76=4723:;",
+"66,77=4724:;66,78=4725:;66,79=4726:;67,-23=4727:;67,-22=4728:;67,-21=4729:;67,-20=4730:;67,-19=4731:;67,-18=4732:bbbbbbbbbbbbbbbbb000000bb000000000000000aaaaaaaaaaaaaaaaaaaaaaaa;67,-17=4734:;67,-16=4735:;67,-15=4736:;67,-14=4737:aaaaa00baaaaa00baaaaa00baaaaa00baaaaabbbaaaaabbbaaaaabbbaaaaabbb;67,-13=4739:aaaaa000aaaaa000aaaaa000aaaaa000aaaaa00000000000bbbbb000bbbbbb00;67,-12=4741:aaaaaaa0aaaaaaa0aaaaaaabaaaaaabbaaaaa0bbaaaaabbbaaaa0bbba000bbbb;67,-11=4743:;67,-10=4744:;67,72=4745:;67,73=4746:;67,74=4747:;67,75=4748:;67,76=4749:;67,77=4750:;67,78=4751:;67,79=4752:;68,-23=4753:;68,-22=4754:;68,-21=4755:;68,-20=4756:;68,-19=4757:;68,-18=4758:;68,-17=4759:;68,-16=4760:;68,-15=4761:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00000aaa0000aaaa;68,-14=4763:;68,-13=4764:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000aaaa0000aaaa00000aaabbbbbbbb;68,-12=4766:;68,-11=4767:;68,-10=4768:;68,72=4769:;68,73=4770:;68,74=4771:;68,75=4772:;68,76=4773:;68,77=4774:;68,78=4775:;68,79=4776:;69,-24=4777:;69,-23=4778:;69,-22=4779:;",
+"69,-21=4780:;69,-20=4781:;69,-19=4782:b0000000b0000000b0000000a0000000aaaaa000aaaaa000aaaaa000aaaaa000;69,-18=4784:bbbbb000bbbbbbbbbbbbbbbbbbbbbbbb0bbbbbbbaaaaaaaaaaaaaaaaaaaaaaaa;69,-17=4786:;69,-16=4787:;69,-15=4788:;69,-14=4789:;69,-13=4790:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0aaaa0bb;69,-12=4792:;69,-11=4793:;69,72=4794:;69,73=4795:;69,74=4796:;69,75=4797:;69,76=4798:;69,77=4799:;69,78=4800:;69,79=4801:;70,-23=4802:;70,-22=4803:;70,-21=4804:;70,-20=4805:;70,-18=4806:;70,-17=4807:;70,-16=4808:;70,-15=4809:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbb0bbbbbbbb;70,-14=4811:;70,-13=4812:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000a000000000000000bbbbbbb0;70,-12=4814:;70,-11=4815:;70,-10=4816:;70,72=4817:;70,73=4818:;70,74=4819:;70,75=4820:;70,76=4821:;70,77=4822:;70,78=4823:;70,79=4824:;71,-21=4825:;71,-20=4826:;71,-19=4827:;71,-18=4828:;71,-17=4829:000000bb000000bb0000000b0000000a00000aaa0000aaaaa0aaaaa0aaaaaa00;71,-16=4831:;71,-15=4832:;71,-14=4833:;71,-13=4834:;71,-12=4835:;",
+"71,-11=4836:;71,-10=4837:;71,72=4838:;71,73=4839:;71,74=4840:;71,75=4841:;71,76=4842:;71,77=4843:;71,78=4844:;71,79=4845:;72,-21=4846:;72,-20=4847:;72,-19=4848:;72,-18=4849:;72,-17=4850:;72,-16=4851:;73,-21=4852:0000000000000000a0000000aaa00000aaa00000aaaa0000aaaabb00aaaabbb0;73,-20=4854:bbbbaaa0bbbbaaa0aaaaaaa0aaaaaaa0aaaaaaa0000aa0000000000000000000;73,-19=4856:;73,-18=4857:;73,-17=4858:;73,-16=4859:;74,-23=4860:;74,-21=4861:;74,-20=4862:;74,-19=4863:;74,-18=4864:;74,-17=4865:;74,-16=4866:;74,-13=4867:000000bb00000bbb00000bbb00000bbb00000bbb00000aaa0000aaaa000aaaaa;74,-12=4869:;74,-11=4870:;74,-10=4871:;75,-23=4872:;75,-22=4873:;75,-21=4874:;75,-20=4875:;75,-19=4876:;75,-18=4877:;75,-17=4878:;75,-16=4879:;75,-14=4880:;75,-13=4881:;75,-12=4882:;75,-11=4883:;75,-10=4884:;75,-9=4885:;76,-23=4886:;76,-22=4887:;76,-21=4888:;",
+"76,-20=4889:;76,-19=4890:;76,-18=4891:;76,-17=4892:;76,-14=4893:;76,-13=4894:aaa00000aa000000a0000000b0000000bbb00000bbb00000bbb0000000000000;76,-12=4896:aa000000aa000000aa00000000000000bb000000bb000000bb00000000000000;76,-11=4898:aaa00000aaa00000aaa00000bbbb0000bbbb0000bbbb0000b0000000bbbbb000;76,-10=4900:;76,-9=4901:;77,-21=4902:;77,-20=4903:bbbbbbbbbbbbbbbbbbbbbbbbbbbbb000bb000000bb000000aa000000aa000000;77,-19=4905:;77,-18=4906:;77,-17=4907:;77,-14=4908:;77,-13=4909:;78,-22=4910:;78,-21=4911:;78,-20=4912:aaaaaaabaaaaaabbaaaaa0bbaaaaa0000aaaa000000000000000000000000000;78,-13=4914:;78,-12=4915:;78,-11=4916:0aaaaaaa0aaaaaaaaaaaaaaaaaaaaaa00aaaaaa00aaaaa0b00aaa00b00aaa0bb;78,-10=4918:00aaa0bb00aaa00b0000000b000000bb000000bb00000bbb0000bbbb0000bbbb;78,-9=4920:;79,-23=4921:;79,-22=4922:;79,-21=4923:;79,-20=4924:baaaaaacbb0aaacc000aaacc000aaacc00000ccc00ccccc000ccccc000ccccc0;79,-15=4927:;79,-14=4928:;79,-13=4929:;79,-12=4930:;79,-11=4931:;79,-10=4932:;79,-9=4933:;80,-22=4934:;80,-21=4935:;80,-20=4936:bbaaa000bb0a0000b0000000b0000000b0000000000000000000000000000000;80,-18=4938:000000000000000000000000000000000aaaa000aaaaabbbaaaaabbb0aaaabbb;80,-17=4940:;80,-16=4941:;80,-15=4942:;80,-14=4943:;80,-12=4944:aa000000aa000000aa000bbbaa000bbbaa00bbbbaa00bbbba000bbbba000bbbb;80,-11=4946:;80,-10=4947:;80,-9=4948:;80,72=4949:;80,73=4950:;",
+"80,74=4951:;80,75=4952:;80,76=4953:;80,77=4954:;80,78=4955:;81,-24=4956:;81,-23=4957:;81,-22=4958:;81,-21=4959:;81,-20=4960:;81,-18=4961:;81,-17=4962:;81,-16=4963:;81,-15=4964:;81,-14=4965:bbbbbb00bbb00000000000000000000000aaa0000aaaaaa00aaaaaaaaaaaaaaa;81,-13=4967:;81,-12=4968:0000000a0000000a0000000ab000000ab0000000b0000000bb000000bb000000;81,-11=4970:b0aaaa00b0aaaa0ab0aaaaaabbaaaaaabbaaaaaabb0aaaaabb0aaaaabb00aaaa;81,-10=4972:;81,-9=4973:000aaaaa0aaaaaaa0aaaaaaa0aaaaaaa0aaaaaaabaaaaaaabaaaaaaab0aaaa00;81,-8=4975:b0aaaa00bb0aa000000aa0000000000000000000000000000000000000000000;81,-7=4977:;81,-6=4978:;81,-5=4979:;81,-4=4980:;81,72=4981:;81,73=4982:;81,74=4983:;81,75=4984:;81,76=4985:;81,77=4986:;81,78=4987:;82,-24=4988:;82,-23=4989:;82,-22=4990:00000000000aaa00000aaa00000aaa00b00aaaaabbb0aaaabbb0aaaabbbaaa00;82,-21=4992:;82,-20=4993:00ccccaa0cccccaa0cccc0aa00ccc00a000000aa000000aabbbbb00abbbbb000;82,-19=4996:;82,-18=4997:;82,-17=4998:;82,-14=4999:;82,-13=5000:;82,-12=5001:;82,-11=5002:;82,-10=5003:;82,-9=5004:;82,-7=5005:;82,-6=5006:;82,-5=5007:;82,-4=5008:;",
+"82,-3=5009:000000bb000000000000000000000aaa0000aaaa000aaaaa000aaaaa000aaaaa;82,-2=5011:;82,72=5012:;82,73=5013:;82,74=5014:;82,75=5015:;82,76=5016:;82,77=5017:;82,78=5018:;82,79=5019:;83,-24=5020:;83,-23=5021:;83,-22=5022:aaaaaaaa0aaaaaaa00aaaaaa00aaaa000aaaa0000aaa0000aaa0b000aaa0bb00;83,-21=5024:;83,-20=5025:;83,-19=5026:;83,-18=5027:;83,-16=5028:;83,-15=5029:;83,-14=5030:;83,-13=5031:;83,-10=5032:;83,-9=5033:;83,-8=5034:;83,-7=5035:;83,-6=5036:;83,-5=5037:;83,-4=5038:aaaaaaaaaaa00aa0aa000000a0000000a0000000aa000000aa000bbbaaa00bbb;83,-3=5040:;83,-2=5041:;83,-1=5042:;83,72=5043:;83,73=5044:;83,74=5045:;83,75=5046:000000000000000a0000000ab000000ab000000ab00000aab00000aa0000000a;83,76=5048:;83,77=5049:;83,78=5050:;83,79=5051:;84,-24=5052:00000000000000000000000000000000000000000000000000000000aaaa0bbb;84,-23=5054:;84,-22=5055:;84,-21=5056:;84,-20=5057:bb000aaabb0000aabb0000aa0b000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;84,-19=5059:;84,-18=5060:;84,-17=5061:;84,-16=5062:bbbbbbbbbbbbbbbbabbbbbbbaabbbbbbaaaabbbbaaaaaaaaaaaaaaaaaaaaaaaa;84,-15=5064:;84,-14=5065:;",
+"84,-12=5066:;84,-11=5067:;84,-9=5068:;84,-8=5069:;84,-7=5070:;84,-6=5071:;84,-5=5072:;84,-4=5073:;84,-3=5074:;84,-2=5075:;84,-1=5076:;84,72=5077:;84,73=5078:;84,74=5079:;84,75=5080:;84,76=5081:;84,77=5082:;84,78=5083:;84,79=5084:;85,-23=5085:;85,-22=5086:;85,-21=5087:bbbcccccbb00ccccb000cccc00000cccaa0aacccaaaaacccaaaaacccaaaacccc;85,-20=5090:;85,-19=5091:;85,-18=5092:00aaaaaa0aaaaaa00aaaaa00aaaaa0bbaaaaa0bbaaaaa0bbaaaaa0bbaaaaa00b;85,-17=5094:;85,-16=5095:aaa00000aaa00000aaa00000aaa00000aaa00000bb000000bb000000bb000000;85,-13=5097:;85,-12=5098:;85,-11=5099:;85,-10=5100:;85,-9=5101:;85,-8=5102:;85,-7=5103:;85,-6=5104:;85,-5=5105:;85,-4=5106:;85,-3=5107:;85,-2=5108:;85,-1=5109:;85,72=5110:;85,73=5111:;85,74=5112:;85,75=5113:;85,76=5114:bbbaaaaa0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;85,77=5116:;85,78=5117:;85,79=5118:;86,-23=5119:;86,-22=5120:;",
+"86,-21=5121:;86,-20=5122:;86,-19=5123:;86,-18=5124:0bbbb0aabbbbb0aabbbbb0aabbbbb0aabbbbb0aabbbbb0aabbbbb0aabbbbb0aa;86,-17=5126:aaa000bbaaa00bbb00000bbb00000bbb00000bbb00000bbb00000bbb00000bbb;86,-16=5128:;86,-15=5129:;86,-14=5130:;86,-13=5131:;86,-12=5132:;86,-10=5133:;86,-8=5134:;86,-7=5135:;86,-6=5136:;86,-5=5137:;86,-4=5138:;86,-3=5139:;86,-2=5140:;86,-1=5141:;86,72=5142:;86,73=5143:;86,74=5144:;86,75=5145:;86,76=5146:;86,77=5147:;86,78=5148:;86,79=5149:;87,-22=5150:;87,-21=5151:;87,-20=5152:;87,-19=5153:;87,-18=5154:;87,-17=5155:;87,-16=5156:;87,-15=5157:;87,-14=5158:;87,-7=5159:;87,-3=5160:;87,-2=5161:;87,-1=5162:;87,72=5163:;87,73=5164:;87,74=5165:;87,75=5166:;87,76=5167:;87,77=5168:;87,78=5169:;88,-23=5170:;88,-22=5171:;88,-21=5172:;",
+"88,-20=5173:;88,-19=5174:;88,-18=5175:;88,-17=5176:;88,-16=5177:;88,-15=5178:;88,-14=5179:;88,-13=5180:;88,-12=5181:;88,-11=5182:;88,-10=5183:;88,-9=5184:;89,-23=5185:;89,-22=5186:;89,-21=5187:;89,-20=5188:;89,-19=5189:;89,-17=5190:;89,-16=5191:;89,-15=5192:;89,-14=5193:;89,-13=5194:;89,-12=5195:;89,-11=5196:;89,-10=5197:;89,-9=5198:b0000000b0000000b0000000b0000000ba0000000aa000000aaaaa00aaaaaaaa;90,-23=5200:;90,-22=5201:;90,-21=5202:;90,-20=5203:;90,-19=5204:;90,-18=5205:;90,-17=5206:;90,-16=5207:;90,-15=5208:;90,-14=5209:;90,-13=5210:;90,-12=5211:;90,-11=5212:;90,-10=5213:;90,-9=5214:;91,-23=5215:;91,-22=5216:;91,-21=5217:;91,-20=5218:;91,-19=5219:;91,-18=5220:;91,-17=5221:;91,-16=5222:;91,-15=5223:;",
+"91,-14=5224:;91,-13=5225:;91,-12=5226:;91,-11=5227:;91,-10=5228:;91,-9=5229:;92,-23=5230:;92,-22=5231:;92,-21=5232:;92,-20=5233:;92,-19=5234:;92,-18=5235:;92,-17=5236:;92,-16=5237:;92,-15=5238:;92,-14=5239:;92,-13=5240:;92,-12=5241:;92,-11=5242:;92,-10=5243:;92,-9=5244:;93,-24=5245:;93,-23=5246:;93,-22=5247:;93,-21=5248:;93,-20=5249:;93,-19=5250:;93,-18=5251:;93,-17=5252:;93,-16=5253:;93,-15=5254:;93,-14=5255:;93,-13=5256:;93,-12=5257:;93,-11=5258:;93,-10=5259:;93,-9=5260:;94,-23=5261:;94,-22=5262:;94,-21=5263:;94,-20=5264:;94,-19=5265:;94,-18=5266:;94,-17=5267:;94,-16=5268:;94,-15=5269:;94,-14=5270:;94,-13=5271:;94,-12=5272:;94,-11=5273:;",
+"94,-10=5274:;94,-9=5275:;95,-19=5276:;95,-18=5277:;95,-17=5278:;95,-16=5279:;95,-15=5280:000000bb000000bb000000bb000000bb000000bb000000bba00000bbaa0000bb;95,-14=5282:;95,-13=5283:0000000b0000000baa0000bbaa00000baa00000baa00000baa00000baa00000b;95,-12=5285:aa0000bba0000bbba000bbbba0000bbba0000bbbaa000bbbaa000bbbaa000bbb;95,-11=5287:;95,-10=5288:;95,-9=5289:;",
+}}
+WBOT_TERRENO_EST[1] = {
+["1:2"]=2721,["1:5"]=2957,["1:7"]=1347,["1:8"]=2060,["1:9"]=1711,["1:10"]=2069,["1:11"]=1965,["1:12"]=2070,["1:13"]=26,["1:14"]=2698,["1:15"]=2527,["1:25"]=3568,
+["1:26"]=2292,["1:29"]=2727,["1:30"]=3779,["1:31"]=4557,["1:32"]=1445,["1:33"]=1372,["1:34"]=1369,["1:50"]=533,["1:53"]=766,["1:54"]=1955,["1:55"]=928,["1:56"]=1333,
+["1:73"]=1368,["1:75"]=1869,["1:76"]=4495,["1:77"]=2364,["1:84"]=2763,["1:87"]=3012,["1:91"]=2366,["1:96"]=1565,["1:109"]=1240,["1:112"]=1446,["1:115"]=1372,["1:136"]=1560,
+["1:137"]=1238,["1:138"]=1430,["1:145"]=1303,["1:146"]=4590,["1:147"]=3598,["1:150"]=794,["1:221"]=1323,["1:223"]=70,["1:228"]=129,["1:279"]=1321,["2:5"]=3071,["2:7"]=1430,
+["2:8"]=858,["2:9"]=745,["2:10"]=883,["2:11"]=876,["2:12"]=858,["2:13"]=2720,["2:14"]=52,["2:15"]=2641,["2:25"]=3682,["2:26"]=2341,["2:29"]=2775,["2:30"]=3827,
+["2:31"]=4606,["2:32"]=1559,["2:33"]=1451,["2:34"]=1448,["2:50"]=2329,["2:53"]=3390,["2:54"]=1002,["2:55"]=1822,["2:56"]=1450,["2:73"]=1447,["2:75"]=1983,["2:76"]=4543,
+["2:77"]=2477,["2:84"]=66,["2:87"]=3126,["2:91"]=2479,["2:96"]=1678,["2:109"]=1509,["2:112"]=1328,["2:115"]=1451,["2:136"]=1674,["2:137"]=1507,["2:138"]=1312,["2:145"]=1441,
+["2:146"]=4639,["2:147"]=3712,["2:150"]=3417,["2:221"]=1441,["2:223"]=2693,["2:228"]=2657,["2:279"]=1439,["5:7"]=1668,["5:8"]=1276,["5:9"]=1022,["5:10"]=1301,["5:11"]=1262,
+["5:12"]=1278,["5:13"]=2956,["5:14"]=3048,["5:15"]=734,["5:25"]=1731,["5:26"]=2652,["5:29"]=3086,["5:30"]=4138,["5:31"]=4917,["5:32"]=1561,["5:33"]=1731,["5:34"]=1728,
+["5:50"]=2565,["5:53"]=3626,["5:54"]=2304,["5:55"]=2059,["5:56"]=1651,["5:73"]=1727,["5:75"]=1125,["5:76"]=4854,["5:77"]=1426,["5:84"]=3113,["5:87"]=2075,["5:91"]=1428,
+["5:96"]=1429,["5:109"]=1745,["5:112"]=1796,["5:115"]=1731,["5:136"]=1425,["5:137"]=1744,["5:138"]=1780,["5:145"]=1677,["5:146"]=4950,["5:147"]=1761,["5:150"]=3653,["5:221"]=1642,
+["5:223"]=2929,["5:228"]=2893,["5:279"]=1640,["6:8"]=1194,["6:9"]=991,["6:10"]=1220,["6:11"]=1194,["6:12"]=1196,["7:8"]=1072,["7:9"]=692,["7:10"]=1087,["7:11"]=987,
+["7:12"]=1081,["7:13"]=1346,["7:14"]=1407,["7:15"]=1237,["7:25"]=2279,["7:26"]=1021,["7:29"]=1455,["7:30"]=2507,["7:31"]=3286,["7:32"]=155,["7:33"]=100,["7:34"]=98,
+["7:50"]=955,["7:53"]=2016,["7:54"]=664,["7:55"]=448,["7:56"]=50,["7:73"]=96,["7:75"]=579,["7:76"]=3224,["7:77"]=1074,["7:84"]=1472,["7:87"]=1723,["7:91"]=1076,
+["7:96"]=275,["7:109"]=135,["7:112"]=155,["7:115"]=100,["7:136"]=271,["7:137"]=133,["7:138"]=139,["7:145"]=66,["7:146"]=3319,["7:147"]=2309,["7:150"]=2043,["7:221"]=41,
+["7:223"]=1319,["7:228"]=1283,["7:279"]=39,["8:9"]=387,["8:10"]=26,["8:11"]=98,["8:12"]=10,["8:13"]=2071,["8:14"]=837,["8:15"]=1582,["8:24"]=2111,["8:25"]=2051,
+["8:26"]=818,["8:29"]=1121,["8:30"]=1546,["8:31"]=2126,["8:32"]=1147,["8:33"]=1065,["8:34"]=1061,["8:35"]=4242,["8:36"]=4123,["8:50"]=1655,["8:53"]=2562,["8:54"]=958,
+["8:55"]=1442,["8:56"]=1098,["8:73"]=1055,["8:74"]=3804,["8:75"]=1475,["8:76"]=2145,["8:77"]=1866,["8:84"]=901,["8:87"]=2474,["8:88"]=625,["8:90"]=2159,["8:91"]=1866,
+["8:96"]=1227,["8:109"]=1145,["8:112"]=963,["8:115"]=1065,["8:136"]=1244,["8:137"]=1137,["8:138"]=976,["8:145"]=1083,["8:146"]=2158,["8:147"]=2039,["8:150"]=2567,["8:221"]=1103,
+["8:223"]=2068,["8:228"]=2035,["8:279"]=1105,["9:10"]=405,["9:11"]=314,["9:12"]=395,["9:13"]=1720,["9:14"]=733,["9:15"]=1244,["9:24"]=1919,["9:25"]=1749,["9:26"]=581,
+["9:29"]=1045,["9:30"]=1657,["9:31"]=2246,["9:32"]=762,["9:33"]=690,["9:34"]=685,["9:35"]=4114,["9:36"]=3955,["9:50"]=1288,["9:53"]=2242,["9:54"]=604,["9:55"]=1081,
+["9:56"]=720,["9:73"]=679,["9:74"]=3571,["9:75"]=1092,["9:76"]=2275,["9:77"]=1497,["9:84"]=798,["9:87"]=2100,["9:88"]=328,["9:90"]=1991,["9:91"]=1497,["9:96"]=840,
+["9:109"]=770,["9:112"]=579,["9:115"]=690,["9:136"]=858,["9:137"]=764,["9:138"]=594,["9:145"]=707,["9:146"]=2274,["9:147"]=1737,["9:150"]=2250,["9:221"]=725,["9:223"]=1716,
+["9:228"]=1683,["9:279"]=726,["10:11"]=104,["10:12"]=26,["10:13"]=2080,["10:14"]=862,["10:15"]=1606,["10:24"]=2137,["10:25"]=2077,["10:26"]=820,["10:29"]=1110,["10:30"]=1524,
+["10:31"]=2104,["10:32"]=1163,["10:33"]=1079,["10:34"]=1075,["10:35"]=4231,["10:36"]=4115,["10:50"]=1666,["10:53"]=2567,["10:54"]=981,["10:55"]=1454,["10:56"]=1112,["10:73"]=1069,
+["10:74"]=3800,["10:75"]=1495,["10:76"]=2122,["10:77"]=1888,["10:84"]=926,["10:87"]=2495,["10:88"]=633,["10:90"]=2184,["10:91"]=1888,["10:96"]=1244,["10:109"]=1158,["10:112"]=978,
+["10:115"]=1079,["10:136"]=1262,["10:137"]=1150,["10:138"]=992,["10:145"]=1097,["10:146"]=2136,["10:147"]=2065,["10:150"]=2572,["10:221"]=1118,["10:223"]=2077,["10:228"]=2044,["10:279"]=1119,
+["11:12"]=108,["11:13"]=1976,["11:14"]=858,["11:15"]=1540,["11:24"]=2119,["11:25"]=2024,["11:26"]=720,["11:29"]=1038,["11:30"]=1502,["11:31"]=2088,["11:32"]=1065,["11:33"]=978,
+["11:34"]=974,["11:35"]=4157,["11:36"]=4033,["11:50"]=1563,["11:53"]=2464,["11:54"]=907,["11:55"]=1350,["11:56"]=1012,["11:73"]=968,["11:74"]=3708,["11:75"]=1407,["11:76"]=2109,
+["11:77"]=1809,["11:84"]=923,["11:87"]=2413,["11:88"]=529,["11:90"]=2173,["11:91"]=1808,["11:96"]=1149,["11:109"]=1057,["11:112"]=880,["11:115"]=978,["11:136"]=1166,["11:137"]=1049,
+["11:138"]=893,["11:145"]=996,["11:146"]=2118,["11:147"]=2012,["11:150"]=2469,["11:221"]=1017,["11:223"]=1973,["11:228"]=1940,["11:279"]=1019,["12:13"]=2081,["12:14"]=837,["12:15"]=1587,
+["12:24"]=2112,["12:25"]=2055,["12:26"]=828,["12:29"]=1129,["12:30"]=1549,["12:31"]=2130,["12:32"]=1156,["12:33"]=1075,["12:34"]=1071,["12:35"]=4250,["12:36"]=4132,["12:50"]=1665,
+["12:53"]=2572,["12:54"]=964,["12:55"]=1452,["12:56"]=1107,["12:73"]=1065,["12:74"]=3813,["12:75"]=1483,["12:76"]=2148,["12:77"]=1873,["12:84"]=901,["12:87"]=2481,["12:88"]=636,
+["12:90"]=2159,["12:91"]=1873,["12:96"]=1235,["12:109"]=1154,["12:112"]=972,["12:115"]=1075,["12:136"]=1253,["12:137"]=1147,["12:138"]=986,["12:145"]=1092,["12:146"]=2161,["12:147"]=2044,
+["12:150"]=2577,["12:221"]=1113,["12:223"]=2078,["12:228"]=2045,["12:279"]=1114,["13:14"]=2697,["13:15"]=2526,["13:25"]=3567,["13:26"]=2291,["13:29"]=2725,["13:30"]=3778,["13:31"]=4556,
+["13:32"]=1444,["13:33"]=1370,["13:34"]=1368,["13:50"]=532,["13:53"]=765,["13:54"]=1953,["13:55"]=927,["13:56"]=1331,["13:73"]=1367,["13:75"]=1868,["13:76"]=4494,["13:77"]=2362,
+["13:84"]=2762,["13:87"]=3011,["13:91"]=2364,["13:96"]=1563,["13:109"]=1239,["13:112"]=1445,["13:115"]=1370,["13:136"]=1559,["13:137"]=1237,["13:138"]=1429,["13:145"]=1302,["13:146"]=4589,
+["13:147"]=3597,["13:150"]=792,["13:221"]=1322,["13:223"]=69,["13:228"]=127,["13:279"]=1320,["14:15"]=2617,["14:25"]=3659,["14:26"]=2317,["14:29"]=2752,["14:30"]=3804,["14:31"]=4582,
+["14:32"]=1536,["14:33"]=1427,["14:34"]=1425,["14:50"]=2306,["14:53"]=3367,["14:54"]=979,["14:55"]=1799,["14:56"]=1427,["14:73"]=1424,["14:75"]=1959,["14:76"]=4520,["14:77"]=2454,
+["14:84"]=94,["14:87"]=3103,["14:91"]=2456,["14:96"]=1655,["14:109"]=1486,["14:112"]=1305,["14:115"]=1427,["14:136"]=1651,["14:137"]=1484,["14:138"]=1289,["14:145"]=1417,["14:146"]=4615,
+["14:147"]=3689,["14:150"]=3394,["14:221"]=1418,["14:223"]=2670,["14:228"]=2634,["14:279"]=1416,["15:25"]=1306,["15:26"]=2221,["15:29"]=2656,["15:30"]=3708,["15:31"]=4486,["15:32"]=1131,
+["15:33"]=1301,["15:34"]=1298,["15:50"]=2135,["15:53"]=3196,["15:54"]=1874,["15:55"]=1628,["15:56"]=1220,["15:73"]=1297,["15:75"]=695,["15:76"]=4424,["15:77"]=996,["15:84"]=2682,
+["15:87"]=1645,["15:91"]=998,["15:96"]=999,["15:109"]=1315,["15:112"]=1366,["15:115"]=1301,["15:136"]=995,["15:137"]=1313,["15:138"]=1350,["15:145"]=1246,["15:146"]=4519,["15:147"]=1336,
+["15:150"]=3223,["15:221"]=1211,["15:223"]=2499,["15:228"]=2463,["15:279"]=1209,["24:90"]=1193,["25:26"]=3263,["25:29"]=3697,["25:30"]=4749,["25:31"]=5528,["25:32"]=2172,["25:33"]=2342,
+["25:34"]=2339,["25:50"]=3176,["25:53"]=4237,["25:54"]=2915,["25:55"]=2669,["25:56"]=2262,["25:73"]=2338,["25:75"]=1736,["25:76"]=5465,["25:77"]=2037,["25:84"]=3724,["25:87"]=2686,
+["25:91"]=2039,["25:96"]=2040,["25:109"]=2356,["25:112"]=2407,["25:115"]=2342,["25:136"]=2036,["25:137"]=2355,["25:138"]=2391,["25:145"]=2288,["25:146"]=5561,["25:147"]=44,["25:150"]=4264,
+["25:221"]=2253,["25:223"]=3540,["25:228"]=3504,["25:279"]=2251,["26:29"]=598,["26:30"]=1650,["26:31"]=2429,["26:32"]=1139,["26:33"]=962,["26:34"]=959,["26:50"]=1900,["26:53"]=2961,
+["26:54"]=1574,["26:55"]=1394,["26:56"]=1027,["26:73"]=958,["26:75"]=1563,["26:76"]=2366,["26:77"]=2058,["26:84"]=2382,["26:87"]=2707,["26:91"]=2060,["26:96"]=1259,["26:109"]=1080,
+["26:112"]=1065,["26:115"]=962,["26:136"]=1255,["26:137"]=1079,["26:138"]=1050,["26:145"]=1012,["26:146"]=2462,["26:147"]=3293,["26:150"]=2988,["26:221"]=1018,["26:223"]=2264,["26:228"]=2228,
+["26:279"]=1016,["29:30"]=1078,["29:31"]=1857,["29:32"]=1574,["29:33"]=1396,["29:34"]=1394,["29:50"]=2335,["29:53"]=3396,["29:54"]=2008,["29:55"]=1828,["29:56"]=1461,["29:73"]=1392,
+["29:75"]=1998,["29:76"]=1795,["29:77"]=2493,["29:84"]=2817,["29:87"]=3141,["29:91"]=2494,["29:96"]=1693,["29:109"]=1515,["29:112"]=1500,["29:115"]=1396,["29:136"]=1689,["29:137"]=1513,
+["29:138"]=1484,["29:145"]=1446,["29:146"]=1890,["29:147"]=3727,["29:150"]=3423,["29:221"]=1452,["29:223"]=2699,["29:228"]=2663,["29:279"]=1450,["30:31"]=933,["30:32"]=2626,["30:33"]=2448,
+["30:34"]=2446,["30:50"]=3387,["30:53"]=4448,["30:54"]=3061,["30:55"]=2880,["30:56"]=2514,["30:73"]=2445,["30:75"]=3050,["30:76"]=870,["30:77"]=3545,["30:84"]=3869,["30:87"]=4194,
+["30:91"]=3547,["30:96"]=2746,["30:109"]=2567,["30:112"]=2552,["30:115"]=2448,["30:136"]=2741,["30:137"]=2565,["30:138"]=2536,["30:145"]=2499,["30:146"]=966,["30:147"]=4779,["30:150"]=4475,
+["30:221"]=2505,["30:223"]=3751,["30:228"]=3715,["30:279"]=2503,["31:32"]=3405,["31:33"]=3227,["31:34"]=3225,["31:50"]=4165,["31:53"]=5226,["31:54"]=3839,["31:55"]=3659,["31:56"]=3292,
+["31:73"]=3223,["31:75"]=3828,["31:76"]=96,["31:77"]=4323,["31:84"]=4647,["31:87"]=4972,["31:91"]=4325,["31:96"]=3524,["31:109"]=3346,["31:112"]=3331,["31:115"]=3227,["31:136"]=3520,
+["31:137"]=3344,["31:138"]=3315,["31:145"]=3277,["31:146"]=50,["31:147"]=5558,["31:150"]=5253,["31:221"]=3283,["31:223"]=4530,["31:228"]=4493,["31:279"]=3281,["32:33"]=219,["32:34"]=216,
+["32:50"]=1053,["32:53"]=2114,["32:54"]=792,["32:55"]=546,["32:56"]=139,["32:73"]=215,["32:75"]=473,["32:76"]=3342,["32:77"]=968,["32:84"]=1601,["32:87"]=1617,["32:91"]=970,
+["32:96"]=169,["32:109"]=233,["32:112"]=284,["32:115"]=219,["32:136"]=164,["32:137"]=231,["32:138"]=268,["32:145"]=165,["32:146"]=3438,["32:147"]=2202,["32:150"]=2141,["32:221"]=129,
+["32:223"]=1417,["32:228"]=1381,["32:279"]=127,["33:34"]=5,["33:50"]=980,["33:53"]=2041,["33:54"]=684,["33:55"]=473,["33:56"]=106,["33:73"]=12,["33:75"]=643,["33:76"]=3165,
+["33:77"]=1137,["33:84"]=1492,["33:87"]=1786,["33:91"]=1139,["33:96"]=338,["33:109"]=160,["33:112"]=176,["33:115"]=0,["33:136"]=334,["33:137"]=158,["33:138"]=160,["33:145"]=91,
+["33:146"]=3260,["33:147"]=2372,["33:150"]=2068,["33:221"]=97,["33:223"]=1344,["33:228"]=1307,["33:279"]=95,["34:50"]=977,["34:53"]=2038,["34:54"]=682,["34:55"]=471,["34:56"]=104,
+["34:73"]=7,["34:75"]=640,["34:76"]=3162,["34:77"]=1135,["34:84"]=1490,["34:87"]=1784,["34:91"]=1137,["34:96"]=336,["34:109"]=157,["34:112"]=173,["34:115"]=5,["34:136"]=332,
+["34:137"]=156,["34:138"]=157,["34:145"]=89,["34:146"]=3258,["34:147"]=2369,["34:150"]=2065,["34:221"]=95,["34:223"]=1341,["34:228"]=1305,["34:279"]=93,["50:53"]=1202,["50:54"]=1563,
+["50:55"]=536,["50:56"]=941,["50:73"]=976,["50:75"]=1477,["50:76"]=4103,["50:77"]=1972,["50:84"]=2371,["50:87"]=2620,["50:91"]=1974,["50:96"]=1173,["50:109"]=848,["50:112"]=1054,
+["50:115"]=980,["50:136"]=1168,["50:137"]=846,["50:138"]=1038,["50:145"]=911,["50:146"]=4199,["50:147"]=3206,["50:150"]=1229,["50:221"]=931,["50:223"]=505,["50:228"]=469,["50:279"]=929,
+["53:54"]=2623,["53:55"]=1597,["53:56"]=2001,["53:73"]=2037,["53:75"]=2538,["53:76"]=5164,["53:77"]=3033,["53:84"]=3432,["53:87"]=3681,["53:91"]=3034,["53:96"]=2233,["53:109"]=1909,
+["53:112"]=2115,["53:115"]=2041,["53:136"]=2229,["53:137"]=1907,["53:138"]=2099,["53:145"]=1972,["53:146"]=5259,["53:147"]=4267,["53:150"]=60,["53:221"]=1992,["53:223"]=739,["53:228"]=798,
+["53:279"]=1990,["54:55"]=1056,["54:56"]=684,["54:73"]=680,["54:75"]=1216,["54:76"]=3777,["54:77"]=1711,["54:84"]=1044,["54:87"]=2360,["54:91"]=1713,["54:96"]=912,["54:109"]=743,
+["54:112"]=562,["54:115"]=684,["54:136"]=908,["54:137"]=741,["54:138"]=546,["54:145"]=674,["54:146"]=3872,["54:147"]=2945,["54:150"]=2651,["54:221"]=674,["54:223"]=1927,["54:228"]=1890,
+["54:279"]=672,["55:56"]=434,["55:73"]=469,["55:75"]=970,["55:76"]=3596,["55:77"]=1465,["55:84"]=1864,["55:87"]=2114,["55:91"]=1467,["55:96"]=666,["55:109"]=341,["55:112"]=547,
+["55:115"]=473,["55:136"]=662,["55:137"]=340,["55:138"]=532,["55:145"]=405,["55:146"]=3692,["55:147"]=2700,["55:150"]=1624,["55:221"]=425,["55:223"]=900,["55:228"]=864,["55:279"]=423,
+["56:73"]=103,["56:75"]=562,["56:76"]=3230,["56:77"]=1057,["56:84"]=1492,["56:87"]=1706,["56:91"]=1059,["56:96"]=258,["56:109"]=121,["56:112"]=175,["56:115"]=106,["56:136"]=254,
+["56:137"]=119,["56:138"]=159,["56:145"]=52,["56:146"]=3325,["56:147"]=2292,["56:150"]=2029,["56:221"]=10,["56:223"]=1305,["56:228"]=1268,["56:279"]=14,["73:75"]=639,["73:76"]=3161,
+["73:77"]=1134,["73:84"]=1489,["73:87"]=1782,["73:91"]=1135,["73:96"]=334,["73:109"]=156,["73:112"]=172,["73:115"]=12,["73:136"]=330,["73:137"]=154,["73:138"]=156,["73:145"]=87,
+["73:146"]=3256,["73:147"]=2368,["73:150"]=2064,["73:221"]=93,["73:223"]=1340,["73:228"]=1304,["73:279"]=91,["75:76"]=3766,["75:77"]=532,["75:84"]=2024,["75:87"]=1180,["75:91"]=533,
+["75:96"]=341,["75:109"]=657,["75:112"]=708,["75:115"]=643,["75:136"]=337,["75:137"]=655,["75:138"]=692,["75:145"]=588,["75:146"]=3861,["75:147"]=1766,["75:150"]=2565,["75:221"]=553,
+["75:223"]=1841,["75:228"]=1805,["75:279"]=551,["76:77"]=4261,["76:84"]=4585,["76:87"]=4910,["76:91"]=4263,["76:96"]=3462,["76:109"]=3283,["76:112"]=3268,["76:115"]=3165,["76:136"]=3458,
+["76:137"]=3282,["76:138"]=3252,["76:145"]=3215,["76:146"]=130,["76:147"]=5495,["76:150"]=5191,["76:221"]=3221,["76:223"]=4467,["76:228"]=4431,["76:279"]=3219,["77:84"]=2519,["77:87"]=685,
+["77:91"]=4,["77:96"]=836,["77:109"]=1152,["77:112"]=1202,["77:115"]=1137,["77:136"]=831,["77:137"]=1150,["77:138"]=1187,["77:145"]=1083,["77:146"]=4356,["77:147"]=2067,["77:150"]=3060,
+["77:221"]=1048,["77:223"]=2336,["77:228"]=2299,["77:279"]=1046,["84:87"]=3168,["84:91"]=2521,["84:96"]=1720,["84:109"]=1551,["84:112"]=1370,["84:115"]=1492,["84:136"]=1716,["84:137"]=1549,
+["84:138"]=1354,["84:145"]=1482,["84:146"]=4681,["84:147"]=3754,["84:150"]=3459,["84:221"]=1483,["84:223"]=2735,["84:228"]=2699,["84:279"]=1481,["87:91"]=687,["87:96"]=1484,["87:109"]=1801,
+["87:112"]=1851,["87:115"]=1786,["87:136"]=1480,["87:137"]=1799,["87:138"]=1835,["87:145"]=1732,["87:146"]=5005,["87:147"]=2716,["87:150"]=3709,["87:221"]=1697,["87:223"]=2985,["87:228"]=2948,
+["87:279"]=1695,["91:96"]=837,["91:109"]=1154,["91:112"]=1204,["91:115"]=1139,["91:136"]=833,["91:137"]=1152,["91:138"]=1188,["91:145"]=1085,["91:146"]=4358,["91:147"]=2069,["91:150"]=3062,
+["91:221"]=1050,["91:223"]=2338,["91:228"]=2301,["91:279"]=1048,["96:109"]=353,["96:112"]=403,["96:115"]=338,["96:136"]=22,["96:137"]=351,["96:138"]=387,["96:145"]=284,["96:146"]=3557,
+["96:147"]=2070,["96:150"]=2261,["96:221"]=249,["96:223"]=1537,["96:228"]=1500,["96:279"]=247,["109:112"]=234,["109:115"]=160,["109:136"]=348,["109:137"]=15,["109:138"]=218,["109:145"]=91,
+["109:146"]=3379,["109:147"]=2386,["109:150"]=1936,["109:221"]=112,["109:223"]=1212,["109:228"]=1176,["109:279"]=110,["112:115"]=176,["112:136"]=399,["112:137"]=232,["112:138"]=36,["112:145"]=166,
+["112:146"]=3364,["112:147"]=2437,["112:150"]=2142,["112:221"]=166,["112:223"]=1418,["112:228"]=1382,["112:279"]=164,["115:136"]=334,["115:137"]=158,["115:138"]=160,["115:145"]=91,["115:146"]=3260,
+["115:147"]=2372,["115:150"]=2068,["115:221"]=97,["115:223"]=1344,["115:228"]=1307,["115:279"]=95,["136:137"]=347,["136:138"]=383,["136:145"]=280,["136:146"]=3553,["136:147"]=2066,["136:150"]=2256,
+["136:221"]=245,["136:223"]=1533,["136:228"]=1496,["136:279"]=243,["137:138"]=217,["137:145"]=90,["137:146"]=3377,["137:147"]=2385,["137:150"]=1934,["137:221"]=110,["137:223"]=1210,["137:228"]=1174,
+["137:279"]=108,["138:145"]=150,["138:146"]=3348,["138:147"]=2421,["138:150"]=2126,["138:221"]=150,["138:223"]=1402,["138:228"]=1366,["138:279"]=148,["145:146"]=3310,["145:147"]=2318,["145:150"]=1999,
+["145:221"]=43,["145:223"]=1275,["145:228"]=1239,["145:279"]=41,["146:147"]=5591,["146:150"]=5287,["146:221"]=3316,["146:223"]=4563,["146:228"]=4526,["146:279"]=3314,["147:150"]=4294,["147:221"]=2283,
+["147:223"]=3570,["147:228"]=3534,["147:279"]=2281,["150:221"]=2020,["150:223"]=766,["150:228"]=825,["150:279"]=2018,["221:223"]=1296,["221:228"]=1259,["221:279"]=4,["223:228"]=101,["223:279"]=1294,
+["228:279"]=1257,
+}
+-- ===== fim WBOT_TERRENO =====
+end -- ===== fim dados/WBOT_TERRENO.lua =====
 do -- ===== modulo 99_inicio.lua =====
 -- WBOT modulo 99_inicio: Instalacao na carga (roda por ultimo).
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)

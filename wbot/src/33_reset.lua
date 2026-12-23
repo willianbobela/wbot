@@ -11,6 +11,7 @@
 -- convite desse capitao (WBOTY<id do personagem>: o patch aceita um convite desse id e mais nenhum).
 WBOT_RESET_SOLO = 65          -- s fora da cave sem time (o jogo pede 60+)
 WBOT_RESET_PASSO = 0.5
+WBOT_RESET_LER = 4
 WBOT_RESET_SAIR = 3           -- s entre pedidos de sair do time
 WBOT_RESET_CONVITE = 4        -- s entre convites ao mesmo membro
 WBOT_RESET_AVISO = 20         -- s numa fase sem andar = diz no chat quem falta
@@ -19,7 +20,7 @@ WBOT_RESET_VELHO = 5
 WBOT_RESET_VISTO = {}
 
 function WBOT_ResetLigado()
-	return WBOT_GetCfg("WBotCaveReset") == "1"
+	return WBOT_GetCfg("WBotCaveReset") == "1" or WBOT_GqReset()   -- v2.223
 end
 
 function WBOT_ResetClique(self)
@@ -149,7 +150,9 @@ function WBOT_ResetLider(agora, R)
 			if pos == nil or WBOT_FollowEhCave(pos[1]) then table.insert(falta, n) end
 		end
 		R.texto = "waiting to leave the cave: "
-		if table.getn(falta) == 0 then WBOT_ResetFase(agora, R, 1) end
+		-- v2.223: com todos ja fora da cave o lider saia do time em 0,5 s, antes de os membros lerem o pedido (e ai eles
+		-- nao sabiam mais quem era o capitao): a fase 0 dura pelo menos WBOT_RESET_LER s
+		if table.getn(falta) == 0 and agora - R.faseDesde >= WBOT_RESET_LER then WBOT_ResetFase(agora, R, 1) end
 	elseif R.fase == 1 then
 		if T.tem then
 			WBOT_ResetSairTime(agora, R)
@@ -266,7 +269,7 @@ function WBOT_ResetTick(agora)
 		local s = "Reset cave stopped, " .. R.texto .. tostring(R.falta)
 		WBOT_ResetFim(s)
 		uiClientMsg("WBOT: " .. s, true)
-		if WBOT.ligado and WBOT.caveRun then WBOT_Desligar(s) end
+		if WBOT.ligado and WBOT.caveRun and not WBOT_HuntDepois(s) then WBOT_Desligar(s) end
 	end
 end
 

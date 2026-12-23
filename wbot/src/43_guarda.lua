@@ -19,8 +19,11 @@ WBOT_GUARDA_LONGE = 150        -- mais longe que isto (ou outra cena) nao vou
 WBOT_GUARDA_AJUDA = 30         -- colega em luta a ate isto de quem encanta = luto junto
 WBOT_GUARDA_LUTA = 4           -- s depois da ultima pancada no time ainda lutando
 
+-- v2.200 (pedido do usuario: "o time esta indo defender quem encanta, para tudo que ta fazendo e vai; substitua por:
+-- ao player encantar tem que estar num raio de 10 do seguido"): a guarda saiu. Quem segue alguem so encanta perto dele
+-- (13_enc, WBOT_ENC_SEGUIDO). WBotGuarda = "1" liga a guarda antiga de novo.
 function WBOT_GuardaLigada()
-	return WBOT_GetCfg("WBotGuarda") ~= "0"
+	return WBOT_GetCfg("WBotGuarda") == "1"
 end
 
 -- estou encantando (campo 14 do meu arquivo)
@@ -148,5 +151,6 @@ function WBOT_Guarda(agora)
 		WBOT_PerseguirFim()
 		WBOT_Estado("Guard: watching " .. alvo.nome .. " (enhancing)")
 	end
+	WBOT_QPausarPrazos(agora)   -- v2.183
 	return true
 end

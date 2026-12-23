@@ -39,6 +39,25 @@ function WBOT_AlvoProtegido(agora, prio)
 	return WBOT_AlvoDonoPrio(agora) >= prio
 end
 
+-- v2.202 (print do usuario: o time em Follow atacando "Santa Mushroom", mob de evento de Natal que so ataca se for
+-- atacado; "nao e pra atacar eles"): mobs que o bot nunca ataca, em modo nenhum (nem o alvo do seguido, nem a defesa
+-- do time, nem o TAB). Outros: acrescentar o nome aqui.
+WBOT_MOB_NUNCA = {
+	["Santa Mushroom"] = true,
+}
+WBOT_MOB_NUNCA_IGNORA = 30   -- s ignorando o mob de WBOT_MOB_NUNCA que o TAB pegou
+
+function WBOT_MobNunca(nome)
+	return nome ~= nil and WBOT_MOB_NUNCA[tostring(nome)] == true
+end
+
+-- v2.202: mob que so ataca se for atacado (npc_rebirth IsActive = 0; WBOT_PASSIVOS, gerado por
+-- ferramentas/evtool/wbot_passivos.py). Quem segue (Follow) nao puxa esses mobs pelo TAB nem pela defesa do time; so
+-- ataca se for o alvo do seguido.
+function WBOT_MobPassivo(nome)
+	return nome ~= nil and WBOT_PASSIVOS ~= nil and WBOT_PASSIVOS[tostring(nome)] ~= nil
+end
+
 -- estou apanhando de verdade (HP caiu nos ultimos WBOT_Q_ATACADO s)
 function WBOT_Apanhando(agora)
 	return agora < (WBOT.hpCaiuAte or 0)
@@ -58,8 +77,12 @@ function WBOT_AlvoPedir(agora, fonte, prio, id, segundos, motivo)
 		return false
 	end
 	if tid ~= id then pcall(uiUserSetTarget, id) end
-	local nid, _, _, _, _, _, _, _, nhp = uiUserGetTargetInfo()
+	local nid, nnome, _, _, _, _, _, _, nhp = uiUserGetTargetInfo()
 	if nid ~= id or nhp == nil or nhp <= 0 then return false end
+	if WBOT_MobNunca(nnome) then   -- v2.202: nunca ataca (nem pedido do time)
+		pcall(uiUserSetTarget, 0)
+		return false
+	end
 	WBOT.alvoDono = {fonte = fonte, prio = prio, id = id, ate = agora + (segundos or 1.5), motivo = motivo}
 	WBOT.ultLuta = agora
 	return true

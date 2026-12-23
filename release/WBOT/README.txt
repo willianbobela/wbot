@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.182, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.237, work in progress)
 ===========================================================================
 
 Requirements
@@ -9,6 +9,247 @@ Requirements
     * Official client.exe 13,066,240 bytes (2023) - same code, not tested in game.
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
+
+Changes in v2.199
+- Fix: the test commands -wt1/-wt2/-wt3 (and the Re-Login button) did not work in v2.198 (the official client has no Lua "debug" library).
+- Enter the world again after updating, then try the commands.
+
+Changes in v2.198
+- Diagnostic commands to find why loading the WBOT disconnects (since 12/12 22:10): -wt1, -wt2, -wt3. Each writes ui/wbot_diag.txt.
+- They work after entering the world with this version (relog first).
+
+Changes in v2.197
+- White Horse is kicking the extra characters of this PC about 1 minute after they enter the game, with or without the bot (only the first one stays). This is the server, not the bot.
+- WBOT.bat no longer reopens a client in a loop: after 2 drops in a row less than 150 s after entering, it stops reopening that account.
+- Run the new WBOT.bat.
+
+Changes in v2.196
+- After a drop inside the game the official client closes. WBOT.bat now opens a new client for the same account, enters the same world and character, and the bot starts again as it was (up to 5 times per account in 30 min). Needs the account password saved in the Accounts list.
+- Run the new WBOT.bat.
+
+Changes in v2.195
+- Fixed: after reopening WBOT.bat, a drop at the world list stopped with "no saved password for None". WBOT.bat now remembers which account each open client is using (ui/wbot_clientes.txt).
+- Run the new WBOT.bat.
+
+Changes in v2.194
+- Fixed: the client dropped when typing -wbotr (or -wbot) right after entering the world. The chat hook is now removed as soon as you enter the world, and -wbot/-wbotr are caught without it.
+- Fixed: after a drop, the reconnect could go to the wrong world (the one highlighted on the list instead of the one the bot chose).
+- Run the new WBOT.bat.
+
+Changes in v2.193
+- World list: the Ok is clicked in under 1 s (it took about 4 s).
+- "Connecting to the server, please wait a moment (N)": if the client is not in the queue or on the character screen after 18 s, the bot presses Cancel and chooses the world + Ok again, until it gets in.
+- Run the new WBOT.bat.
+
+Changes in v2.192
+- Disconnect fix: clients that were already in the game when WBOT.bat was opened now reconnect too (the account is found from the character name).
+- The "Connection interrupted" box is now confirmed by the game itself (the background Enter did not close it).
+- Run the new WBOT.bat.
+
+Changes in v2.191
+- Disconnect in the game ("Connection interrupted"): the client logs in again by itself with the saved password, keeps trying until it gets in (login queue, busy server) and starts the bot again exactly as it was (Start, quests or route). If the bot was stopped, it stays stopped.
+- If the team leader dropped, whoever became leader gives the leadership back when he returns (or invites him again if he left the team).
+- Run the new WBOT.bat.
+
+Changes in v2.190
+- Follow ("Take leader's quests"): followers now take a quest only after the followed character accepts it (before, opening the quest window was enough).
+
+Changes in v2.237
+- Team menu: a third row of 5 blank buttons on each member and on the "All" panel (no function yet).
+- Run the new WBOT.bat, then -wbotr.
+
+Changes in v2.236
+- Team menu: new "All" panel above the first member. The same 10 buttons, for the whole team at once.
+- Follow, Mount, Start and Hold only change who is not in that state yet; the button becomes Unfollow / Dismount / Stop / Free when everyone is.
+- Mail and Sell skip characters inside caves and tell you who was skipped.
+- Mount right after Come now works at once.
+- Run the new WBOT.bat, then -wbotr.
+
+Changes in v2.235
+- Team menu (next to each portrait), 7 new buttons: Attack (my selected target, also while holding), Follow, Mount, Start/Stop, Back (stop attacking, move away from the boss and hold), Mail and Sell (go to the NPC and come back).
+- Mail and Sell are disabled while that character is inside a cave (they work in the Guild Demesne).
+- Mail / Sell show Cancel during the trip. The other character answers in your chat when it cannot do it.
+- Run the new WBOT.bat, then -wbotr on all characters.
+
+Changes in v2.234
+- Menu next to each team member: 3 buttons now work.
+- "Come" (top left): that character comes to you from anywhere, without fighting on the way, and waits 15 seconds next to you.
+- "Hold" (bottom left): that character stays at the position where it is now. It heals who is in range, uses potions and only fights back. The button changes to "Free" to release it.
+- "Reset" (bottom right): reloads the WBOT of that character and presses Start.
+- All characters need this version: close and open WBOT.bat, then -wbotr on all of them.
+
+Changes in v2.233
+- After a reopened client enters the world, the bot now really starts again as it was before the drop (Follow, quests or hunting). It was coming back stopped.
+- If you had pressed Stop before the drop, it stays stopped.
+- "Auto enter (login)" with "+ Start" now also starts the bot in a client that was just opened.
+- Close and open WBOT.bat.
+
+Changes in v2.232
+- "Connection interrupted" in the game: the bot now closes the disconnected client by itself after 5 seconds and opens a new one with the same account, world and character; the bot starts again as it was. Before, the client stayed on that message until you closed it.
+- Needs WBOT.bat open, the account password saved in the Accounts list and "Reconnect if the connection drops" ticked (Save tab). If you leave the game on purpose it is never reopened.
+- Also works if you open WBOT.bat when the client is already on that message.
+
+Changes in v2.231
+- Going to the hunt point ("Set here") from far away now uses teleports (Transport Fay, Guild Token, Return Charm) instead of walking all the way. Economy mode still walks.
+
+Changes in v2.230
+- Guild Demesne: followers no longer get stuck on the wall between the Stone of Sword and the Janitor ("Failed to auto-path").
+- Guild / Reputation quest boxes: changing them while the bot is running now takes effect on the next Start, so the leader does not leave the team halfway.
+
+Changes in v2.229
+- Happiness Hall redone like the Snake Cave: "Full cave" and "Speed run" find their own way around walls, and you can pick bosses by name.
+- "Reputation quest too" (Happiness Hall and Snake Cave): also takes the Reputation Merchant quest for the same cave, delivers it on the way out. Optional.
+- "Hunt point after cave" (Caves tab, all caves): when there is nothing left to do in the cave, the character goes to the point saved with "Set here" and hunts there. Guild quests: after the daily limit. Reset cave / speed run: when the server refuses more entries.
+- The window changed: close and run WBOT.bat again, then -wbotr on every character of the team (all must run this version).
+
+Changes in v2.228
+- Faster combat: the bot now reacts about 5 times per second in fights, Follow, caves and as Fay (it was once per second). Dialogs, quests and shops keep the old pace. Close and run WBOT.bat again, then -wbotr.
+- Team: followers attack the tank's target as soon as the tank reaches it. Bodies are looted after the fight, not in the middle of it.
+- Fay: goes back to attacking right after healing, and attacks bosses with area damage from a safe distance.
+- Fight back: two boxes now, "Fight back outside" and "in caves" (both on by default).
+- New "Died: run back, no fight": after dying the character rides back to the team without stopping to fight. "leave rest at HP %" is used while the team is fighting.
+- Guild Token is used before the Return Charm everywhere. The bot checks which item is really on each key.
+
+Changes in v2.227
+- Cave run: when the trip to the cave needs two teleports, the bot talks to the Transport Fay again as soon as it arrives. Before, it started walking to the cave, stopped and came back.
+
+Changes in v2.226
+
+
+Changes in v2.225
+- Fixed: the leader's client closed by itself when "Reset cave" / guild quest repeat rebuilt the team (Pick Mode "Free").
+- If a client closes by itself or drops while playing, WBOT.bat opens it again, logs in (saved password), enters the same world with the same character and the bot continues as it was. Turn it off in the Save tab ("Reconnect if the connection drops").
+- If you leave with Exit Game (or the window X), it is never reopened.
+- When the leader comes back, the leadership is given back to that character (and invited again if out of the team).
+- Follow keeps following the same person when the leadership or the team order changes.
+- Open the new WBOT.bat and type -wbotr on all characters.
+
+Changes in v2.224
+
+
+Changes in v2.223
+- Snake Cave guild quest, full cycle (Caves tab, Snake Cave): "Guild: take and deliver" goes to the Stone of Sword in the Guild Demesne, takes the quest, runs the cave, comes back with the Guild Token and delivers.
+- Followers take and deliver the quest too; the followed character waits for all of them.
+- "Guild: repeat (3 per day)": does it again until the Stone of Sword does not offer it any more. With a team, run it on the team captain (the cave is reset between runs).
+
+Changes in v2.222
+- Snake Cave (guild quest list / chosen bosses): the bot no longer wastes time targeting snakes on the other side of the wall in the spiral. Mobs of another group are ignored, and a target it cannot reach is dropped after 2.5 s (was 8 s).
+- Snake Cave: moves on faster after clearing a group.
+
+Changes in v2.221
+- Quest tab: new box "Team: do leader's quests" (off by default). Off = in a team, "Start quests" does only the quests you checked. On = follows the leader and takes his quests, as before.
+
+Changes in v2.220
+- New box "Economy: walk, no teleport": in the same map the bot walks instead of paying the Transport Fay or using the Return Charm / Guild Token. Teleports are still used to reach another map, or if it gets stuck.
+
+Changes in v2.219
+- Going to a cave, quest or shop now uses the Transport Fay whenever it shortens the way (before, only when it saved a lot).
+
+Changes in v2.218
+- Snake Cave: new mode "Guild quest (kill list)" (Caves tab). Kills exactly the mobs of the guild quest with the whole team, waits for everyone, skips what everyone already finished and leaves when all are done.
+
+Changes in v2.217
+- Follow: slow mounts (more than 1 s to mount) are only used when the followed character is mounted or out of sight. Slow mounts are no longer cancelled by a second key press.
+
+Changes in v2.216
+- Team > Follow: new "Defend team members" box, and "Only when his HP is below %" (HP of the member under attack).
+
+Changes in v2.215
+- Team menu (+ beside each member): the buttons could stop answering after the WBOT window was clicked; they now come to the front under the mouse.
+
+Changes in v2.214
+- Nimbus client: the bot can now find NPCs and talk to them (cave bosses, cave teleports, stations). This client did not have the game functions the bot uses; WBOT.bat adds them. Run the new WBOT.bat.
+- Snake Cave (both clients): after the talk, Avatar of Snake Demon and Ghost Wind Tao are attacked (the bot was dropping them as friendly NPCs). The talk is retried every 2 s until it works.
+
+Changes in v2.213
+- Snake Cave (Caves tab): choose the bosses by name under "Full cave": Dicephalous Snake, Avatar of Snake Demon, Ghost Wind Tao, Soul of Snake Demon. The bot goes straight to each checked boss, fights only what attacks it on the way, then leaves the cave.
+- Ghost Wind Tao and Soul of Snake Demon also check the bosses that open the gates before them.
+
+Changes in v2.212
+- New: A* pathfinding inside Snake Cave, using the real wall map of the game. Used by Follow and by the Fay (heal / revive) when there is a wall in the way.
+- Test commands in chat: "-wir x y" walks to a coordinate inside Snake Cave ("-wir" stops), "-wastar" switches the A* on and off.
+
+Changes in v2.211
+- New: a "+" button next to each team member that has WBOT loaded on this PC. It opens a small menu with 10 buttons (blank for now, layout preview).
+
+Changes in v2.210
+- Nimbus client: the login menu (Accounts list, saved password, Auto enter, world choice, Enter Game) now works there too and is part of the client files. Run the new WBOT.bat for saved passwords.
+
+Changes in v2.209
+- Auction: with "Price per unit (x stack)" the window now shows the total for the stack (e.g. "x99 = 7g 47s 45c").
+- Each listing is written to the log (quantity and price sent).
+
+Changes in v2.208
+- Auction: "Read market" is now per character (each client keeps its own market file; before, all clients shared one).
+- New box "Read only my Auction items": reads only the items in the "Auction items" grid (faster).
+
+Changes in v2.207
+- Fay: Revive is cast from where she is when the dead member is in range; if far, she walks only to the edge of the range (no longer on top of the body).
+
+Changes in v2.206
+- Follow in caves: the follower now walks along the path the followed character actually walked (his trail), instead of the drawn route. No more getting lost or looping on "Failed to auto-path".
+- Follow: when a team member is hit and the bot does not know by which mob, it waits 4 s for him to hit back and then attacks the same mob. It no longer pulls the nearest idle mob.
+
+Changes in v2.205
+- New "Hell Print" tab (below Caves): farm Hell Prints in the Tide Cave with app accounts.
+- Damage: "Go to the cave as Damage" + Start. Optional Teleport Stone to Green Scarp (sets the return spot at the Teleport Stele first). Enters the Tide Cave (keeps trying), opens the checked accounts (+ Open, saved password needed), invites up to 4 apps, kills what the Hell Prints summon. Pick Mode Free / Dice / Teamleader.
+- Apps: take and deliver the Hell Print quest at the nearest Gentleman, join, use all Hell Prints, leave the team and close. The team is never left empty while more apps are coming (60 s without a team resets the cave).
+- Collect Hell Print: the checked accounts log in 1, 2, 3, 4, 5 at a time or all at once (risky), take and deliver the quest and close.
+- Run the new WBOT.bat.
+
+Changes in v2.204
+- Protection: set pieces (purple sets, e.g. the level 40 sets the game shows as white/green/blue) are never deleted (Keep table or Never pick grid) and never sold by Auto sell.
+
+Changes in v2.203
+- Bestiary "All chars": a mob killed together by the team (and its body) now counts once, not once per character. "This char" keeps what each character saw.
+
+Changes in v2.202
+- Never attacks "Santa Mushroom" (Christmas event mob that only fights back), in any mode.
+- Follow / team defense: followers no longer pull passive mobs (they only attack if attacked) with TAB; they only hit the followed character's target or what is hitting them.
+
+Changes in v2.201
+- Fay: when walking to heal or revive a team member outside caves, she no longer gets stuck in a loop against rocks/walls. If she stops getting closer for 4 s, she uses the game's auto path to reach the member.
+
+Changes in v2.200
+- Built on v2.189 (the last stable one). Changes from v2.191 to v2.199 are not in this version.
+- Enhance: the item is released (Stop) when enhancing ends, so it no longer stays "in use" (the Blacksmith takes it again).
+- New button "Release items (stop enhancing)" in the Enhance tab: frees any item stuck "in use", also from older versions.
+- Minimum energy now applies to every trigger: no more taking the weapon off with low energy every 30 minutes.
+- The team no longer runs to guard whoever is enhancing. When following someone, the bot only enhances within 10 of them; if they move away, it stops, re-equips and follows.
+- New Enhance tab layout: 1. Always equipped after enhancing (Weapon, Assistant 1, Assistant 2, "Use equipped"); 2. Enhance these (in order); 3. When; 4. Item stuck.
+
+Changes in v2.189
+- Fay: fixed the loop "going to revive / stopping to revive" next to the body; she now stops and casts Revive.
+
+Changes in v2.188
+- Potions: a shop on another map is only chosen when there is a real way to it (teleport stations). Before, using the Return Charm to Stone City made a shop on an unreachable map look close, and the bot kept trying the same path ("Failed to auto-path ... Violent Wind Valley").
+- Any trip to an NPC (sell, warehouse, mail, auction, potions) with no way to the NPC's map now ends at once; that NPC is skipped for 30 min and the potion buyer picks another shop.
+
+Changes in v2.187
+- Bestiary is now separated by world and by character: "All chars" shows only the kills of the characters of this PC in the same world, and "This char" only yours in this world (characters with the same name in different worlds no longer share data).
+- The old mixed Bestiary files are kept but no longer used: each world starts from zero.
+
+Changes in v2.186
+- Enhance: when the game stops enhancing an item right away (about 1 s), the bot skips that item for 30 min and tries the next one, instead of unequipping and equipping it every 10 s.
+- An item the game does not start enhancing is also skipped for 30 min.
+- The log now shows energy and item nimbus before/after each enhance.
+
+Changes in v2.185
+- System menu (Esc): the hidden official "Re-Login" button is back and works: it goes to the login screen, logs in again with the saved password and stops at the character select.
+- Connection interrupted in the game: the client no longer closes. The bot presses Ok, goes back to login, logs in again (same world) and enters with the same character. The server login queue can still show up.
+- New in the Save tab: "Reconnect if the connection drops" (on by default; off = the game default, the client closes) and a "Re-Login (char select)" button.
+- Needs the saved password in the Accounts list. Run the new WBOT.bat.
+
+Changes in v2.184
+- Login: after a drop, the bot goes back to the world that client was using, not to a world where you only created a test character.
+- The account world now comes from where the bot entered the game, then from the first world of the account.
+- Auto Start after login only in the character's saved world (two characters with the same name in different worlds no longer start the bot by mistake). Press Start once in the right world to save it.
+- Run the new WBOT.bat.
+
+Changes in v2.183
+- Enhance no longer starts while the bot is taking or delivering a quest (it was cutting quest chains, e.g. "The Test of Green Scarp").
+- Enhance waits for the game to really finish (the weapon comes back on), instead of giving up after 60-90 s.
+- While enhancing (or guarding a member who enhances) the quest timers pause, and a quest the bot went to take is always checked when accepted.
 
 Changes in v2.182
 - Accounts list: new "Open in:" button. Click to choose the world the "+ Open" accounts go into (right click goes back); "last world" = each account's last world.

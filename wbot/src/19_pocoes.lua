@@ -182,8 +182,14 @@ function WBOT_PotCusto(c, x, y, tc, tx, ty, agora)
 		if not (okP and pl) then daqui, como = 99999, "no known way" end
 	end
 	local okI, itens = pcall(WBOT_FollowScItens, c)
-	if okI and itens and table.getn(itens) > 0 and not WBOT_EmStoneCity(c, x, y) then
+	if okI and itens and table.getn(itens) > 0 and not WBOT_EmStoneCity(c, x, y) and not WBOT_EcoAnda(c, tc, agora) then
 		local deSC = WBOT_FOLLOW_SC_CUSTO + WBOT_FollowCusto(1, 178, -516, tc, tx, ty, lv, ruim, agora)
+		-- v2.188 (Char12 11/12, Dai's Field -> Doctor of Torn Land no mapa 31 = "3060 (Stone City item)"): de Stone City
+		-- ate outro mapa sem estacoes dava o custo fixo de "outro mapa" e a loja parecia alcancavel. Sem plano = nao vale.
+		if tc ~= 1 then
+			local okS, plS = pcall(WBOT_FollowPlano, 1, 178, -516, tc, tx, ty, lv, ruim, agora)
+			if not (okS and plS) then deSC = 99999 end
+		end
 		if deSC + WBOT_FOLLOW_SC_GANHO < daqui then daqui, como = deSC, "Stone City item" end
 	end
 	return daqui, como

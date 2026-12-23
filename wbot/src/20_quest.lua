@@ -198,9 +198,9 @@ function WBOT_QDesenhar()
 	if cv then cv:SetChecked(WBOT_QReviverLigado()) end
 	local ct = WBOT_QFilho("cbQTodas")
 	if ct then ct:SetChecked(WBOT_QTodasLigado()) end
+	local cl = WBOT_QFilho("cbQLider")   -- v2.221
+	if cl then cl:SetChecked(WBOT_QLiderLigado()) end
 	-- v1.49: CAVE
-	local ca = WBOT_Filho("cbCvAtac")
-	if ca then ca:SetChecked(WBOT_GetCfg("WBotCvAtac") ~= "0") end
 	for _, par in ipairs({{"cbQProx", "WBotQProx"}, {"cbQPxS", "WBotQPxS"}, {"cbQPxE", "WBotQPxE"}, {"cbQPxO", "WBotQPxO"}, {"cbQPxM", "WBotQPxM"}, {"cbQRota", "WBotQRota"}}) do
 		local cb = WBOT_QFilho(par[1])   -- v1.111
 		if cb then cb:SetChecked(WBOT_GetCfg(par[2]) == "1") end
@@ -558,6 +558,10 @@ end
 -- e, se o melhor caminho passa por Stone City, o Stone City Return Charm / Guild Token (teclas da secao Follow do
 -- painel Team). Mesmo planejador e mesmas rotinas do Follow (WBOT_FollowPlano / WBOT_FollowTele /
 -- WBOT_FollowStoneCity) com o destino da quest no lugar do seguido. WBotQTele = "0" desliga.
+-- v2.219 (usuario: "ao clicar pra ir na cave, o player esta indo a pe, sem utilizar transport fay"): de Stone City a
+-- entrada da Snake Cave a Transport Fay (32 -> 75) economiza 93 de 499 e o minimo era 150 (o do Follow, que persegue
+-- alguem que anda). Destino fixo (cave, quest, loja): basta WBOT_Q_TELE_GANHO. loc.ganho = outro minimo.
+WBOT_Q_TELE_GANHO = 30
 function WBOT_QViagem(agora, loc, aPe)
 	if aPe or WBOT_GetCfg("WBotQTele") == "0" or loc == nil or loc[1] == nil then return false end
 	local c, x, y = WBOT_Posicao()
@@ -573,21 +577,37 @@ function WBOT_QViagem(agora, loc, aPe)
 		F.tele, F.plano, F.planoProx, F.scProx, F.volta = nil, nil, 0, 0, nil
 	end
 	local m = {c = loc[1], x = loc[2], y = loc[3], nome = tostring(loc[4] or "quest target")}
+	if dist > WBOT_FOLLOW_TELE_MIN then pcall(WBOT_EcoVigia, agora, c, x, y, loc[1]) end   -- v2.220
 	WBOT.qViagemDentro = true
 	local ok, r = pcall(function()
 		if WBOT_FollowStoneCity(agora, F, m, c, x, y, dist) then return true end
 		if WBOT_FollowScMontar(agora, F) then return true end
-		if F.tele == nil and dist > WBOT_FOLLOW_TELE_MIN and agora >= (F.planoProx or 0) then
-			F.planoProx = agora + WBOT_FOLLOW_PLANO
-			local p = WBOT_FollowPlano(c, x, y, m.c, m.x, m.y, WBOT_MeuNivel(), F.ruim, agora)
-			if p then
-				F.tele = {de = p.de, para = p.para, ini = agora}
-				F.alvoViagem = {m.c, m.x, m.y}
-				if WBOT_Log then pcall(WBOT_Log, string.format("QUEST travel to %s: station %d->%d cost %d (walk %s)",
-					m.nome, p.de, p.para, math.floor(p.custo), tostring(p.direto and math.floor(p.direto)))) end
+		local function planejar()
+			if F.tele == nil and dist > WBOT_FOLLOW_TELE_MIN and agora >= (F.planoProx or 0) then
+				F.planoProx = agora + WBOT_FOLLOW_PLANO
+				local p = WBOT_FollowPlano(c, x, y, m.c, m.x, m.y, WBOT_MeuNivel(), F.ruim, agora,
+					loc.ganho or WBOT_Q_TELE_GANHO)
+				if p then
+					F.tele = {de = p.de, para = p.para, ini = agora}
+					F.alvoViagem = {m.c, m.x, m.y}
+					if WBOT_Log then pcall(WBOT_Log, string.format("QUEST travel to %s: station %d->%d cost %d (walk %s)",
+						m.nome, p.de, p.para, math.floor(p.custo), tostring(p.direto and math.floor(p.direto)))) end
+				end
 			end
 		end
-		if F.tele and WBOT_FollowTele(agora, F, c, x, y) then return true end
+		planejar()
+		if F.tele then
+			if WBOT_FollowTele(agora, F, c, x, y) then return true end
+			-- v2.227 (usuario: "vai ate o centro da vila, fica parado e depois volta pro teleport pra pegar a proxima
+			-- estacao"): chegou de uma estacao e ainda falta outra = planeja na hora e fala com a Fay dali mesmo; antes
+			-- pedia o caminho direto ate a cave por 1 s e tinha de voltar. So na ida a cave (cave run)
+			if WBOT.viagemTerreno and F.tele == nil then
+				planejar()
+				local dl = F.tele and uiGetglobal("layWorld.frmDialogerEx")
+				if dl and dl:getVisible() then dl:Hide() end      -- dialogo da estacao anterior: abre o desta ja
+				if F.tele and WBOT_FollowTele(agora, F, c, x, y) then return true end
+			end
+		end
 		return false
 	end)
 	WBOT.qViagemDentro = false
@@ -689,7 +709,11 @@ function WBOT_QNpcAjustar(loc)
 		end
 	end
 	if bx and (bx ~= loc[2] or by ~= loc[3]) then
-		if WBOT_Log and md > 2 then pcall(WBOT_Log, string.format("QUEST npc %s: data %d,%d, seen at %d,%d", tostring(loc[4]), loc[2], loc[3], bx, by)) end
+		local ch = tostring(loc[4]) .. ":" .. bx .. ":" .. by     -- v2.183: uma vez por NPC (era a cada segundo)
+		WBOT.qNpcLogados = WBOT.qNpcLogados or {}
+		if WBOT_Log and md > 2 and not WBOT.qNpcLogados[ch] then
+			WBOT.qNpcLogados[ch] = true
+			pcall(WBOT_Log, string.format("QUEST npc %s: data %d,%d, seen at %d,%d", tostring(loc[4]), loc[2], loc[3], bx, by)) end
 		loc[2], loc[3] = bx, by
 	end
 	return loc
@@ -822,7 +846,12 @@ end
 
 -- v2.113: quem da a quest = {cena, x, y, nome, tipo}: dados da rota; senao WBOT_QDADOR (todas as quests,
 -- inclusive reputacao/diarias, que ficam fora da rota e o time nao achava)
+-- v2.224: Stone of Sword 4561 (quests de guilda) nao tem spawn nas tabelas (vem do guild_building.csv, Guild Demesne);
+-- sem isto quem segue via "accepted quest 476" e nao sabia onde pegar (log do Char21, 22/12)
+WBOT_Q_PEDRA_GUILDA = {[475] = 1, [476] = 1, [477] = 1, [478] = 1, [479] = 1, [480] = 1, [481] = 1, [482] = 1, [495] = 1,
+	[496] = 1, [497] = 1, [898] = 1, [899] = 1}
 function WBOT_QDadorLoc(q)
+	if WBOT_Q_PEDRA_GUILDA[q] then return {9, 384, 77, "Stone of Sword", 4561} end
 	local r = WBOT_QROTA and WBOT_QROTA[q]
 	local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
 	if n then return {n[2], n[3], n[4], n[1], r[7]} end
@@ -838,12 +867,15 @@ function WBOT_QEvento(event, arg)
 		if p and p:getVisible() then WBOT_QDesenhar() end
 		return
 	end
+	if WBOT_GqEvento(event, arg) then return end     -- v2.223: Stone of Sword / Janitor
+	if WBOT_HellEvento(event, arg) then return end   -- v2.205: dialogos da aba Hell Print
 	local fv = (WBOT.followViagem or 0) > WBOT_Agora()   -- v1.166: Follow entrando/saindo de cave
 	local fq = (WBOT.followQAte or 0) > WBOT_Agora()   -- v2.94: Follow pegando/entregando as quests do lider
 	-- v2.104: a resposta do servidor pode vir depois dos 2 s (fila ocupada): entregando/pegando no Follow tambem vale
 	if not fq and not WBOT.modoQuest and WBOT_FollowQLigado and WBOT_FollowQLigado()
 			and (WBOT.qEntregando or WBOT.qConcluir or (WBOT.qProx and WBOT.qProx.follow)) then fq = true end
-	if not WBOT.ligado or not (WBOT.modoQuest or WBOT.caveRun or fv or fq) or arg == nil then return end   -- v1.149: cave run
+	local ov = WBOT.vem ~= nil or (WBOT.ordemViaja or 0) > WBOT_Agora()   -- v2.235: Come / Sell / Mail com o bot parado
+	if not (WBOT.ligado or ov) or not (WBOT.modoQuest or WBOT.caveRun or WBOT.huntIr or fv or fq) or arg == nil then return end   -- v1.149: cave run
 	if event == "event_interactive_with_npc" then
 		local texto = arg[2]
 		if type(texto) ~= "string" then return end
@@ -859,6 +891,9 @@ function WBOT_QEvento(event, arg)
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qEsconder = WBOT_Agora() + 0.3
 					WBOT_Estado("Cave: " .. nome)
+					if WBOT_Log then pcall(WBOT_Log, "CAVE talk " .. tostring(rf.ac and rf.ac.nome) .. ": click " .. l) end
+					-- v2.214: conversou = clicou no ultimo passo (Ready quando ha dois)
+					if rf.R and nome == rf.links[table.getn(rf.links)] then rf.R.conversou = WBOT_Agora() end
 					return
 				end
 			end
@@ -881,6 +916,8 @@ function WBOT_QEvento(event, arg)
 			for l in WBOT_Itera(texto, 'hlink="String:([^"]*)"') do
 				local ll = string.lower(l)
 				if string.find(ll, "traffic", 1, true) or string.find(ll, "station", 1, true) then
+					if rt.A and string.find(l, "NpcDialog:", 1, true) then rt.A.linkLua = l end   -- v2.214 (Nimbus)
+					if WBOT_Log then pcall(WBOT_Log, "TRANSPORT dialog click " .. l) end
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qRotaTransp = nil
 					WBOT.qEsconder = WBOT_Agora() + 0.3
@@ -895,6 +932,7 @@ function WBOT_QEvento(event, arg)
 				local _, _, idc = string.find(l, "id=(%d+)")
 				if tonumber(idc) == WBOT.qCave then
 					WBOT_CaveLinkGuardar(WBOT.qCave, l)   -- v1.60: proximas tentativas mandam o link direto
+					if WBOT.caveRun then WBOT.caveTent = (WBOT.caveTent or 0) + 1 end   -- v2.229: conta as recusas
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qEsconder = WBOT_Agora() + 0.3
 					WBOT_Estado("Entering cave")
@@ -1302,7 +1340,7 @@ function WBOT_QHpEspera(agora)
 	local cc, cx, cy = WBOT_Posicao()
 	local naCave = cc and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cc]
 	local baixo, php, lim = WBOT_QHpAbaixo()
-	if naCave or not baixo or not cx or WBOT_Apanhando(agora) then
+	if naCave or not baixo or not cx or WBOT_Apanhando(agora) or WBOT_Correndo(agora) then
 		if WBOT.semCacaHp then WBOT.semCaca, WBOT.semCacaHp = false, nil end
 		WBOT.qHpEsperando = nil
 		return false
@@ -1323,7 +1361,28 @@ function WBOT_QHpEspera(agora)
 	return true
 end
 
+-- v2.183: quest que o bot foi pegar e que apareceu na lista depois (aceite atrasado por encantar/guarda) = marcada
+function WBOT_QAceitePendentes(agora)
+	local P = WBOT.qAceitePend
+	if P == nil or agora < (WBOT.qAceiteProx or 0) then return end
+	WBOT.qAceiteProx = agora + 1
+	for id, ate in pairs(P) do
+		if WBOT_QAceitaJa(id) then
+			P[id] = nil
+			WBOT.qSel = WBOT.qSel or {}
+			if not WBOT.qSel[id] then
+				WBOT.qSel[id] = true
+				pcall(WBOT_QSalvarSelG)
+				if WBOT_Log then pcall(WBOT_Log, "QUEST " .. id .. " accepted by the bot: checked") end
+			end
+		elseif agora > ate then
+			P[id] = nil
+		end
+	end
+end
+
 function WBOT_Quest(agora)
+	WBOT_QAceitePendentes(agora)
 	WBOT.qAlvoNome = nil
 	if WBOT_FilaOcupada() then return true end
 	if WBOT_QBossVigia(agora) then return true end   -- v2.91
@@ -1361,7 +1420,7 @@ function WBOT_Quest(agora)
 	if not membro and (agora < (WBOT.atacadoAte or 0) or (WBOT.qLutaAntes and lvivo and WBOT_EmBatalha(agora))) then
 		local cc, cx, cy = WBOT_Posicao()
 		local naCave = cc and WBOT_CAVE_ROTA and WBOT_CAVE_ROTA[cc]
-		if cx and not (naCave and WBOT_GetCfg("WBotCvAtac") == "0") then
+		if cx and WBOT_FbRevida(agora, naCave and true or false) then   -- v2.228
 			if WBOT.qLutaAntes == nil then
 				WBOT_IrFim()
 				WBOT_QEsconde("layWorld.frmTaskEx")
@@ -1395,7 +1454,7 @@ function WBOT_Quest(agora)
 	end
 	if WBOT.qSel == nil then WBOT_QCarregarSel() end
 	WBOT.qPular = WBOT.qPular or {}
-	if WBOT_TimeQuestLigado() then   -- v1.185: quest desmarcada por alguem do time = de lado para todos
+	if WBOT_TimeQuestLigado() and WBOT_SyncPapel(agora) then   -- v1.185: quest desmarcada por alguem do time = de lado para todos
 		for id in pairs(WBOT_TimeDesligadas(agora)) do
 			if WBOT.qSel[id] then WBOT.qPular[id] = math.max(WBOT.qPular[id] or 0, agora + 5) end
 		end
@@ -1695,7 +1754,7 @@ function WBOT_Quest(agora)
 	if WBOT.qUso then
 		local u = WBOT.qUso
 		local cc3, cx3, cy3 = WBOT_Posicao()
-		if agora < (WBOT.atacadoAte or 0) and cx3 then        -- apanhando: luta ali primeiro
+		if agora < (WBOT.atacadoAte or 0) and cx3 and WBOT_FbRevida(agora) then        -- apanhando: luta ali primeiro
 			WBOT.ini = {cc3, cx3, cy3}
 			WBOT_IrFim()
 			return false
@@ -1733,7 +1792,7 @@ function WBOT_Quest(agora)
 	if WBOT.qFala and WBOT.qFala.fora then
 		local f = WBOT.qFala
 		local cc2, cx2, cy2 = WBOT_Posicao()
-		if agora < (WBOT.atacadoAte or 0) and cx2 then        -- apanhando: luta ali primeiro
+		if agora < (WBOT.atacadoAte or 0) and cx2 and WBOT_FbRevida(agora) then        -- apanhando: luta ali primeiro
 			WBOT.ini = {cc2, cx2, cy2}
 			WBOT_IrFim()
 			return false

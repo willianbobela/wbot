@@ -4,7 +4,7 @@
   <Layer Name="layWorld" Show="true">
     <Widget Location="-1,-1,1,1" Name="wtWBotTick">
       <Scripts>
-        <OnUpdate>layWorld_wtWBotTick_OnUpdate(self, delta)</OnUpdate>
+        <OnUpdate Timer="200">layWorld_wtWBotTick_OnUpdate(self, delta)</OnUpdate>
         <OnEvent>WBOT_Bloq_OnEvent(self, event, arg)</OnEvent>
       </Scripts>
     </Widget>
@@ -136,9 +136,430 @@
         </Scripts>
       </Button>
     </Form>
+    <Form Inherit="NoTitleBarForm" Location="0,0,344,74" MouseEvent="true" Name="frmWBotTm0" ClipChildren="false" Pick="false" Show="false" Size="344,74">
+      <Label BackgroundColor="#A0000000" Inherit="" Location="24,0,320,74" Name="lbTm0Fundo" Show="false" />
+      <Button Location="0,4,20,18" Name="btTm0Mais" Show="true">
+        <NormalImage Blend="true" File="tz_010" Source="8,485,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="143,485,20,18" />
+        <Hint Text="Open menu: whole team" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(0);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Location="0,4,20,18" Name="btTm0Menos" Show="false">
+        <NormalImage Blend="true" File="tz_010" Source="8,455,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="176,485,20,18" />
+        <Hint Text="Close menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(0);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,2,60,22" Name="btTm0_1" Show="false" Text="Come">
+        <Hint Text="All: Come to me" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,2,60,22" Name="btTm0_2" Show="false" Text="Attack">
+        <Hint Text="All: Attack the target I have selected (also while holding)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,2,60,22" Name="btTm0_3" Show="false" Text="Follow">
+        <Hint Text="All: Follow me on / off" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,2,60,22" Name="btTm0_4" Show="false" Text="Mount">
+        <Hint Text="All: Mount / dismount" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,2,60,22" Name="btTm0_5" Show="false" Text="Start">
+        <Hint Text="All: Start / stop the bot of each character" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 5);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,26,60,22" Name="btTm0_6" Show="false" Text="Hold">
+        <Hint Text="All: Stay at the position where each character is now (click again: free to move)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 6);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,26,60,22" Name="btTm0_7" Show="false" Text="Back">
+        <Hint Text="All: Stop attacking and move away from the boss, then hold there" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 7);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,26,60,22" Name="btTm0_8" Show="false" Text="Mail">
+        <Hint Text="All: Go mail the Mail items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 8);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,26,60,22" Name="btTm0_9" Show="false" Text="Sell">
+        <Hint Text="All: Go sell the Auto sell items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 9);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,26,60,22" Name="btTm0_10" Show="false" Text="Reset">
+        <Hint Text="All: Reset bot and come again: reload the WBOT of each character and Start" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(0, 10);</OnLClick>
+        </Scripts>
+      </Button>
+      <Label Inherit="" Location="0,26,24,18" Name="lbTm0Nome" Show="true" Text="All" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="13" />
+      <Button Inherit="PushButton" Location="28,50,60,22" Name="btTm0_11" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="91,50,60,22" Name="btTm0_12" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="154,50,60,22" Name="btTm0_13" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="217,50,60,22" Name="btTm0_14" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="280,50,60,22" Name="btTm0_15" Show="false" Text="" />
+    </Form>
+    <Form Inherit="NoTitleBarForm" Location="0,0,344,74" MouseEvent="true" Name="frmWBotTm1" ClipChildren="false" Pick="false" Show="false" Size="344,74">
+      <Label BackgroundColor="#A0000000" Inherit="" Location="24,0,320,74" Name="lbTm1Fundo" Show="false" />
+      <Button Location="0,4,20,18" Name="btTm1Mais" Show="true">
+        <NormalImage Blend="true" File="tz_010" Source="8,485,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="143,485,20,18" />
+        <Hint Text="Open menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Location="0,4,20,18" Name="btTm1Menos" Show="false">
+        <NormalImage Blend="true" File="tz_010" Source="8,455,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="176,485,20,18" />
+        <Hint Text="Close menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,2,60,22" Name="btTm1_1" Show="false" Text="Come">
+        <Hint Text="Come to me" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,2,60,22" Name="btTm1_2" Show="false" Text="Attack">
+        <Hint Text="Attack the target I have selected (also while holding)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,2,60,22" Name="btTm1_3" Show="false" Text="Follow">
+        <Hint Text="Follow me on / off" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,2,60,22" Name="btTm1_4" Show="false" Text="Mount">
+        <Hint Text="Mount / dismount" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,2,60,22" Name="btTm1_5" Show="false" Text="Start">
+        <Hint Text="Start / stop the bot of this character" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 5);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,26,60,22" Name="btTm1_6" Show="false" Text="Hold">
+        <Hint Text="Stay at the position where this character is now (click again: free to move)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 6);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,26,60,22" Name="btTm1_7" Show="false" Text="Back">
+        <Hint Text="Stop attacking and move away from the boss, then hold there" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 7);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,26,60,22" Name="btTm1_8" Show="false" Text="Mail">
+        <Hint Text="Go mail the Mail items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 8);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,26,60,22" Name="btTm1_9" Show="false" Text="Sell">
+        <Hint Text="Go sell the Auto sell items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 9);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,26,60,22" Name="btTm1_10" Show="false" Text="Reset">
+        <Hint Text="Reset bot and come again: reload the WBOT of this character and Start" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(1, 10);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,50,60,22" Name="btTm1_11" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="91,50,60,22" Name="btTm1_12" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="154,50,60,22" Name="btTm1_13" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="217,50,60,22" Name="btTm1_14" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="280,50,60,22" Name="btTm1_15" Show="false" Text="" />
+    </Form>
+    <Form Inherit="NoTitleBarForm" Location="0,0,344,74" MouseEvent="true" Name="frmWBotTm2" ClipChildren="false" Pick="false" Show="false" Size="344,74">
+      <Label BackgroundColor="#A0000000" Inherit="" Location="24,0,320,74" Name="lbTm2Fundo" Show="false" />
+      <Button Location="0,4,20,18" Name="btTm2Mais" Show="true">
+        <NormalImage Blend="true" File="tz_010" Source="8,485,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="143,485,20,18" />
+        <Hint Text="Open menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Location="0,4,20,18" Name="btTm2Menos" Show="false">
+        <NormalImage Blend="true" File="tz_010" Source="8,455,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="176,485,20,18" />
+        <Hint Text="Close menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,2,60,22" Name="btTm2_1" Show="false" Text="Come">
+        <Hint Text="Come to me" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,2,60,22" Name="btTm2_2" Show="false" Text="Attack">
+        <Hint Text="Attack the target I have selected (also while holding)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,2,60,22" Name="btTm2_3" Show="false" Text="Follow">
+        <Hint Text="Follow me on / off" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,2,60,22" Name="btTm2_4" Show="false" Text="Mount">
+        <Hint Text="Mount / dismount" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,2,60,22" Name="btTm2_5" Show="false" Text="Start">
+        <Hint Text="Start / stop the bot of this character" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 5);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,26,60,22" Name="btTm2_6" Show="false" Text="Hold">
+        <Hint Text="Stay at the position where this character is now (click again: free to move)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 6);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,26,60,22" Name="btTm2_7" Show="false" Text="Back">
+        <Hint Text="Stop attacking and move away from the boss, then hold there" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 7);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,26,60,22" Name="btTm2_8" Show="false" Text="Mail">
+        <Hint Text="Go mail the Mail items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 8);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,26,60,22" Name="btTm2_9" Show="false" Text="Sell">
+        <Hint Text="Go sell the Auto sell items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 9);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,26,60,22" Name="btTm2_10" Show="false" Text="Reset">
+        <Hint Text="Reset bot and come again: reload the WBOT of this character and Start" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(2, 10);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,50,60,22" Name="btTm2_11" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="91,50,60,22" Name="btTm2_12" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="154,50,60,22" Name="btTm2_13" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="217,50,60,22" Name="btTm2_14" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="280,50,60,22" Name="btTm2_15" Show="false" Text="" />
+    </Form>
+    <Form Inherit="NoTitleBarForm" Location="0,0,344,74" MouseEvent="true" Name="frmWBotTm3" ClipChildren="false" Pick="false" Show="false" Size="344,74">
+      <Label BackgroundColor="#A0000000" Inherit="" Location="24,0,320,74" Name="lbTm3Fundo" Show="false" />
+      <Button Location="0,4,20,18" Name="btTm3Mais" Show="true">
+        <NormalImage Blend="true" File="tz_010" Source="8,485,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="143,485,20,18" />
+        <Hint Text="Open menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Location="0,4,20,18" Name="btTm3Menos" Show="false">
+        <NormalImage Blend="true" File="tz_010" Source="8,455,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="176,485,20,18" />
+        <Hint Text="Close menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,2,60,22" Name="btTm3_1" Show="false" Text="Come">
+        <Hint Text="Come to me" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,2,60,22" Name="btTm3_2" Show="false" Text="Attack">
+        <Hint Text="Attack the target I have selected (also while holding)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,2,60,22" Name="btTm3_3" Show="false" Text="Follow">
+        <Hint Text="Follow me on / off" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,2,60,22" Name="btTm3_4" Show="false" Text="Mount">
+        <Hint Text="Mount / dismount" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,2,60,22" Name="btTm3_5" Show="false" Text="Start">
+        <Hint Text="Start / stop the bot of this character" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 5);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,26,60,22" Name="btTm3_6" Show="false" Text="Hold">
+        <Hint Text="Stay at the position where this character is now (click again: free to move)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 6);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,26,60,22" Name="btTm3_7" Show="false" Text="Back">
+        <Hint Text="Stop attacking and move away from the boss, then hold there" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 7);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,26,60,22" Name="btTm3_8" Show="false" Text="Mail">
+        <Hint Text="Go mail the Mail items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 8);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,26,60,22" Name="btTm3_9" Show="false" Text="Sell">
+        <Hint Text="Go sell the Auto sell items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 9);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,26,60,22" Name="btTm3_10" Show="false" Text="Reset">
+        <Hint Text="Reset bot and come again: reload the WBOT of this character and Start" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(3, 10);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,50,60,22" Name="btTm3_11" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="91,50,60,22" Name="btTm3_12" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="154,50,60,22" Name="btTm3_13" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="217,50,60,22" Name="btTm3_14" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="280,50,60,22" Name="btTm3_15" Show="false" Text="" />
+    </Form>
+    <Form Inherit="NoTitleBarForm" Location="0,0,344,74" MouseEvent="true" Name="frmWBotTm4" ClipChildren="false" Pick="false" Show="false" Size="344,74">
+      <Label BackgroundColor="#A0000000" Inherit="" Location="24,0,320,74" Name="lbTm4Fundo" Show="false" />
+      <Button Location="0,4,20,18" Name="btTm4Mais" Show="true">
+        <NormalImage Blend="true" File="tz_010" Source="8,485,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="143,485,20,18" />
+        <Hint Text="Open menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Location="0,4,20,18" Name="btTm4Menos" Show="false">
+        <NormalImage Blend="true" File="tz_010" Source="8,455,20,18" />
+        <PushedImage Blend="true" File="tz_010" Source="176,485,20,18" />
+        <Hint Text="Close menu" />
+        <Scripts>
+          <OnLClick>WBOT_TmAlternar(4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,2,60,22" Name="btTm4_1" Show="false" Text="Come">
+        <Hint Text="Come to me" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 1);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,2,60,22" Name="btTm4_2" Show="false" Text="Attack">
+        <Hint Text="Attack the target I have selected (also while holding)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 2);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,2,60,22" Name="btTm4_3" Show="false" Text="Follow">
+        <Hint Text="Follow me on / off" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 3);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,2,60,22" Name="btTm4_4" Show="false" Text="Mount">
+        <Hint Text="Mount / dismount" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 4);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,2,60,22" Name="btTm4_5" Show="false" Text="Start">
+        <Hint Text="Start / stop the bot of this character" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 5);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,26,60,22" Name="btTm4_6" Show="false" Text="Hold">
+        <Hint Text="Stay at the position where this character is now (click again: free to move)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 6);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="91,26,60,22" Name="btTm4_7" Show="false" Text="Back">
+        <Hint Text="Stop attacking and move away from the boss, then hold there" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 7);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="154,26,60,22" Name="btTm4_8" Show="false" Text="Mail">
+        <Hint Text="Go mail the Mail items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 8);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="217,26,60,22" Name="btTm4_9" Show="false" Text="Sell">
+        <Hint Text="Go sell the Auto sell items and come back (not inside caves)" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 9);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="280,26,60,22" Name="btTm4_10" Show="false" Text="Reset">
+        <Hint Text="Reset bot and come again: reload the WBOT of this character and Start" />
+        <Scripts>
+          <OnLClick>WBOT_TmClique(4, 10);</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="28,50,60,22" Name="btTm4_11" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="91,50,60,22" Name="btTm4_12" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="154,50,60,22" Name="btTm4_13" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="217,50,60,22" Name="btTm4_14" Show="false" Text="" />
+      <Button Inherit="PushButton" Location="280,50,60,22" Name="btTm4_15" Show="false" Text="" />
+    </Form>
     <Form Inherit="NoTitleBarForm" Location="180,120,990,480" MouseEvent="true" MouseMove="true" Movable="true" Name="frmWBot" ClipChildren="false" Pick="false" Show="false" Size="990,480">
       <Label BackgroundColor="#A0000000" Inherit="" Location="0,0,990,480" Name="lbFundo" Show="true" />
-      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.182">
+      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v2.237">
         <BackgroundImage Blend="true" File="tz_012" Source="366,368,147,24" />
         <Scripts>
           <OnLDown>WBOT_Arrastar_Inicio(self)</OnLDown>
@@ -179,42 +600,47 @@
           <OnLClick>WBOT_Pagina('quest');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,80,98,32" Name="btAbaTeam" Show="true" Text="Team">
+      <Button Inherit="PushButton" Location="14,76,98,32" Name="btAbaTeam" Show="true" Text="Team">
         <Scripts>
           <OnLClick>WBOT_Pagina('team');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,120,98,32" Name="btAbaLoot" Show="true" Text="Loot">
+      <Button Inherit="PushButton" Location="14,112,98,32" Name="btAbaLoot" Show="true" Text="Loot">
         <Scripts>
           <OnLClick>WBOT_Pagina('loot');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,160,98,32" Name="btAbaFay" Show="true" Text="Fay">
+      <Button Inherit="PushButton" Location="14,148,98,32" Name="btAbaFay" Show="true" Text="Fay">
         <Scripts>
           <OnLClick>WBOT_Pagina('fay');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,200,98,32" Name="btAbaCaves" Show="true" Text="Caves">
+      <Button Inherit="PushButton" Location="14,184,98,32" Name="btAbaCaves" Show="true" Text="Caves">
         <Scripts>
           <OnLClick>WBOT_Pagina('caves');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,240,98,32" Name="btAbaTrava" Show="true" Text="Target">
+      <Button Inherit="PushButton" Location="14,220,98,32" Name="btAbaHell" Show="true" Text="Hell Print">
+        <Scripts>
+          <OnLClick>WBOT_Pagina("hell");</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="14,256,98,32" Name="btAbaTrava" Show="true" Text="Target">
         <Scripts>
           <OnLClick>WBOT_Pagina('trava');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,280,98,32" Name="btAbaEnc" Show="true" Text="Enhance">
+      <Button Inherit="PushButton" Location="14,292,98,32" Name="btAbaEnc" Show="true" Text="Enhance">
         <Scripts>
           <OnLClick>WBOT_Pagina('enc');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,320,98,32" Name="btAbaCam" Show="true" Text="Camera">
+      <Button Inherit="PushButton" Location="14,328,98,32" Name="btAbaCam" Show="true" Text="Camera">
         <Scripts>
           <OnLClick>WBOT_CameraLivre();</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,360,98,32" Name="btAbaBest" Show="true" Text="Bestiary">
+      <Button Inherit="PushButton" Location="14,364,98,32" Name="btAbaBest" Show="true" Text="Bestiary">
         <Scripts>
           <OnLClick>WBOT_Pagina("best");</OnLClick>
         </Scripts>
@@ -224,7 +650,7 @@
           <OnLClick>WBOT_Pagina("save");</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,440,98,32" Name="btAbaCyc" Show="true" Text="Cyclopedia">
+      <Button Inherit="PushButton" Location="14,436,98,32" Name="btAbaCyc" Show="true" Text="Cyclopedia">
         <Scripts>
           <OnLClick>WBOT_Pagina("cyc");</OnLClick>
         </Scripts>
@@ -361,6 +787,12 @@
           </Scripts>
         </CheckButton>
         <Label Inherit="" Location="242,104,170,20" Name="lbQTodas" Show="true" Text="Do all first, then deliver" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="218,128,20,20" Name="cbQLider" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_QLiderClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="242,128,176,20" Name="lbQLider" Show="true" Text="Team: do leader's quests" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
         <CheckButton Inherit="DefaultChkBtn" Location="218,176,20,20" Name="cbQPonto" Show="true">
           <Scripts>
             <OnLClick>WBOT_CvClique(self, "WBotQPontoOn")</OnLClick>
@@ -482,7 +914,7 @@
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbTeam" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagT" Show="true" />
         <Label BackgroundColor="#40384050" Inherit="" Location="4,4,300,432" Name="lbTSec1" Show="true" />
-        <Label BackgroundColor="#50305070" Inherit="" Location="312,4,304,334" Name="lbFollowFundo" Show="true" />
+        <Label BackgroundColor="#50305070" Inherit="" Location="312,4,304,382" Name="lbFollowFundo" Show="true" />
         <Label Inherit="" Location="10,8,290,20" Name="lbTituloT" Show="true" Text="Team" TextColor="#FF80E0FF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,32,290,20" Name="lbTm1" Show="true" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,54,290,20" Name="lbTm2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
@@ -546,20 +978,20 @@
           </Scripts>
         </CheckButton>
         <Label Inherit="" Location="342,116,200,20" Name="lbFollowMonta" Show="true" Text="Sync Mount" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="318,140,20,20" Name="cbFollowCharm" Show="true">
+        <CheckButton Inherit="DefaultChkBtn" Location="318,164,20,20" Name="cbFollowCharm" Show="true">
           <Scripts>
             <OnLClick>WBOT_FollowScClique(self, 1)</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="342,140,190,20" Name="lbFollowCharm" Show="true" Text="Stone City: Return Charm key" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="536,140,70,20" MaxChar="12" Name="ebFollowCharm" Show="true" />
-        <CheckButton Inherit="DefaultChkBtn" Location="318,164,20,20" Name="cbFollowToken" Show="true">
+        <Label Inherit="" Location="342,164,190,20" Name="lbFollowCharm" Show="true" Text="Stone City 2nd: Return Charm key" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="536,164,70,20" MaxChar="12" Name="ebFollowCharm" Show="true" />
+        <CheckButton Inherit="DefaultChkBtn" Location="318,140,20,20" Name="cbFollowToken" Show="true">
           <Scripts>
             <OnLClick>WBOT_FollowScClique(self, 2)</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="342,164,190,20" Name="lbFollowToken" Show="true" Text="Stone City: Guild Token key" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="536,164,70,20" MaxChar="12" Name="ebFollowToken" Show="true" />
+        <Label Inherit="" Location="342,140,190,20" Name="lbFollowToken" Show="true" Text="Stone City 1st: Guild Token key" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="536,140,70,20" MaxChar="12" Name="ebFollowToken" Show="true" />
         <CheckButton Inherit="DefaultChkBtn" Location="318,188,20,20" Name="cbFollowQuest" Show="true">
           <Scripts>
             <OnLClick>WBOT_FollowQuestClique(self)</OnLClick>
@@ -590,7 +1022,20 @@
           </Scripts>
         </CheckButton>
         <Label Inherit="" Location="342,284,270,20" Name="lbFollowCorreio" Show="true" Text="Mail items with followed" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="318,310,290,20" Name="lbFollowSt" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="318,308,20,20" Name="cbFollowDef" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_FollowDefClique(self, "WBotFollowDef")</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="342,308,270,20" Name="lbFollowDef" Show="true" Text="Defend team members" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="342,332,20,20" Name="cbFollowDefHp" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_FollowDefClique(self, "WBotFollowDefHpOn")</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="366,332,184,20" Name="lbFollowDefHp" Show="true" Text="Only when his HP is below %" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="560,332,44,20" MaxChar="3" Name="ebFollowDefHp" NumberOnly="true" Show="true" />
+        <Label Inherit="" Location="318,358,290,20" Name="lbFollowSt" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
       </Widget>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbBloq" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagB" Show="true" />
@@ -2574,6 +3019,12 @@
         <Label Inherit="" Location="9,262,220,18" Name="lbLeNota1" Show="true" Text="Click an item to set its price." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="9,280,220,18" Name="lbLeNota2" Show="true" Text="Right click removes." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="9,298,220,18" Name="lbLeNota3" Show="true" Text="Red = no price saved yet." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="9,324,20,20" Name="cbLeSo" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_LeSoClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="33,324,200,20" Name="lbLeSo" Show="true" Text="Read only my Auction items" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="9,354,224,36" Name="lbLeSt" Show="true" Text="" TextColor="#FF80FF80" TextFont="$L:1$" TextSize="13" />
         <Button Inherit="PushButton" Location="9,400,108,28" Name="btIrLeilao" Show="true" Text="Go auctioneer">
           <Scripts>
@@ -2916,15 +3367,21 @@
         </Button>
         <Label BackgroundColor="#50305070" Inherit="" Location="8,276,400,120" Name="lbCvGeralFundo" Show="true" />
         <Label Inherit="" Location="14,280,380,20" Name="lbCvGeral" Show="true" Text="Cave options (all caves)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="14,304,20,20" Name="cbCvReset" Show="true">
+        <CheckButton Inherit="DefaultChkBtn" Location="14,300,20,20" Name="cbCvReset" Show="true">
           <Scripts>
             <OnLClick>WBOT_ResetClique(self);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="38,304,366,20" Name="lbCvReset" Show="true" Text="Reset cave (then run it again)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="38,328,366,20" Name="lbCvReset2" Show="true" Text="No team: waits 65 s outside the cave." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-        <Label Inherit="" Location="38,348,366,20" Name="lbCvReset3" Show="true" Text="Team: all leave cave and team, leader invites again." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-        <Label Inherit="" Location="38,368,366,20" Name="lbCvReset4" Show="true" Text="Check it on every character (same PC)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="38,300,366,20" Name="lbCvReset" Show="true" Text="Reset cave (then run it again)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="38,319,366,18" Name="lbCvReset2" Show="true" Text="No team: waits 65 s outside the cave." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="38,335,366,18" Name="lbCvReset3" Show="true" Text="Team: all leave cave and team, leader invites again." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="38,351,366,18" Name="lbCvReset4" Show="true" Text="Check it on every character (same PC)." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="14,372,20,20" Name="cbCvPonto" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_CavePontoClique(self);</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="38,372,366,20" Name="lbCvPonto" Show="true" Text="Hunt point after cave (point = &quot;Set here&quot;, next to Start)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,408,60,20" Name="lbCvPag" Show="true" Text="1/1" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Button Inherit="PushButton" Location="74,404,80,26" Name="btCvPgUp" Show="true" Text="PgUp">
           <Scripts>
@@ -2942,57 +3399,289 @@
         <Label Inherit="" Location="426,70,186,20" Name="lbCvInfo3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
         <Label Inherit="" Location="426,90,186,20" Name="lbCvInfo4" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
         <Label Inherit="" Location="426,110,186,20" Name="lbCvInfo5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,140,20,20" Name="cbCvOp1" Show="false">
+        <CheckButton Inherit="DefaultChkBtn" Location="426,94,20,20" Name="cbCvOp1" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvOpcao(self, 1);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,140,162,20" Name="lbCvOp1" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,166,20,20" Name="cbCvOp2" Show="false">
+        <Label Inherit="" Location="450,94,162,20" Name="lbCvOp1" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,116,20,20" Name="cbCvOp2" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvOpcao(self, 2);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,166,162,20" Name="lbCvOp2" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,192,20,20" Name="cbCvOp3" Show="false">
+        <Label Inherit="" Location="450,116,162,20" Name="lbCvOp2" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,138,20,20" Name="cbCvOp3" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvOpcao(self, 3);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,192,162,20" Name="lbCvOp3" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,218,20,20" Name="cbCvOp4" Show="false">
+        <Label Inherit="" Location="450,138,162,20" Name="lbCvOp3" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,160,20,20" Name="cbCvOp4" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvOpcao(self, 4);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,218,162,20" Name="lbCvOp4" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="426,264,186,20" Name="lbCRInfo" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-        <Label Inherit="" Location="426,284,186,20" Name="lbCRInfo2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-        <Label Inherit="" Location="426,312,186,20" Name="lbCvBossTit" Show="false" Text="Bosses (Virulent 1st, Ice 2nd)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,336,20,20" Name="cbCvB1" Show="false">
+        <Label Inherit="" Location="450,160,162,20" Name="lbCvOp4" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,300,20,20" Name="cbGqPega" Show="false">
+          <Scripts>
+            <OnLClick>WBOT_GqClique(self, "WBotGqPega");</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="450,300,166,20" Name="lbGqPega" Show="false" Text="Guild: take and deliver" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,322,20,20" Name="cbGqRepu" Show="false">
+          <Scripts>
+            <OnLClick>WBOT_GqClique(self, "WBotGqRepu");</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="450,322,166,20" Name="lbGqRepu" Show="false" Text="Reputation quest too" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,344,20,20" Name="cbGqRep" Show="false">
+          <Scripts>
+            <OnLClick>WBOT_GqClique(self, "WBotGqRep");</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="450,344,166,20" Name="lbGqRep" Show="false" Text="Repeat (guild: 3 a day)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="426,376,186,20" Name="lbCRInfo" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="426,396,186,20" Name="lbCRInfo2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="426,162,186,20" Name="lbCvBossTit" Show="false" Text="Bosses (Virulent 1st, Ice 2nd)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,184,20,20" Name="cbCvB1" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvBoss(self, 1);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,336,162,20" Name="lbCvB1" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,360,20,20" Name="cbCvB2" Show="false">
+        <Label Inherit="" Location="450,184,166,20" Name="lbCvB1" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,206,20,20" Name="cbCvB2" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvBoss(self, 2);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,360,162,20" Name="lbCvB2" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,384,20,20" Name="cbCvB3" Show="false">
+        <Label Inherit="" Location="450,206,166,20" Name="lbCvB2" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,228,20,20" Name="cbCvB3" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvBoss(self, 3);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,384,162,20" Name="lbCvB3" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="426,408,20,20" Name="cbCvB4" Show="false">
+        <Label Inherit="" Location="450,228,166,20" Name="lbCvB3" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,250,20,20" Name="cbCvB4" Show="false">
           <Scripts>
             <OnLClick>WBOT_CvBoss(self, 4);</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="450,408,162,20" Name="lbCvB4" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="450,250,166,20" Name="lbCvB4" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="426,272,20,20" Name="cbCvB5" Show="false">
+          <Scripts>
+            <OnLClick>WBOT_CvBoss(self, 5);</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="450,272,166,20" Name="lbCvB5" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      </Widget>
+      <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbHell" Pick="true" Show="false">
+        <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagHl" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="4,4,200,432" Name="lbHlSec1" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="208,4,204,432" Name="lbHlSec2" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="416,4,200,432" Name="lbHlSec3" Show="true" />
+        <Label Inherit="" Location="10,8,190,20" Name="lbHlT1" Show="true" Text="DAMAGE (leader)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,32,20,20" Name="cbHlDano" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellCaixa(self, 'WBotHlDano')</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="34,32,166,20" Name="lbHlDano" Show="true" Text="Go to the cave as Damage" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="34,50,166,18" Name="lbHlDano2" Show="true" Text="Tide Cave, then press Start" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,74,20,20" Name="cbHlStele" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellCaixa(self, 'WBotHlStele')</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="34,74,166,20" Name="lbHlStele" Show="true" Text="Go to Green Scarp with" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="34,92,166,18" Name="lbHlStele2" Show="true" Text="Teleport Stone (or set it)" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,120,190,20" Name="lbHlPk" Show="true" Text="Pick Mode (new team)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,142,20,20" Name="cbHlPk1" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellPick(1)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="34,142,160,20" Name="lbHlPk1" Show="true" Text="Free" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,164,20,20" Name="cbHlPk2" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellPick(2)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="34,164,160,20" Name="lbHlPk2" Show="true" Text="Dice" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,186,20,20" Name="cbHlPk3" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellPick(3)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="34,186,160,20" Name="lbHlPk3" Show="true" Text="Teamleader" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="10,216,190,20" Name="lbHlT4" Show="true" Text="Status" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="10,236,190,18" Name="lbHlSt1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="10,254,190,18" Name="lbHlSt2" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,272,190,18" Name="lbHlSt3" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,290,190,18" Name="lbHlSt4" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,308,190,18" Name="lbHlSt5" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,326,190,18" Name="lbHlSt6" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,344,190,18" Name="lbHlSt7" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,362,190,18" Name="lbHlSt8" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,392,190,14" Name="lbHlNota1" Show="true" Text="Up to 4 apps at a time. The team" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,406,190,14" Name="lbHlNota2" Show="true" Text="never stays alone in the cave" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,420,190,14" Name="lbHlNota3" Show="true" Text="(60 s without a team = reset)." TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="214,8,196,20" Name="lbHlT2" Show="true" Text="APPS LOGIN (accounts)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="214,28,196,16" Name="lbHlT2b" Show="true" Text="Saved password needed (Accounts)" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,48,20,20" Name="cbHlA1" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 1)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,48,170,20" Name="lbHlA1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,64,170,14" Name="lbHlA1b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,78,20,20" Name="cbHlA2" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 2)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,78,170,20" Name="lbHlA2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,94,170,14" Name="lbHlA2b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,108,20,20" Name="cbHlA3" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 3)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,108,170,20" Name="lbHlA3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,124,170,14" Name="lbHlA3b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,138,20,20" Name="cbHlA4" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 4)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,138,170,20" Name="lbHlA4" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,154,170,14" Name="lbHlA4b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,168,20,20" Name="cbHlA5" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 5)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,168,170,20" Name="lbHlA5" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,184,170,14" Name="lbHlA5b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,198,20,20" Name="cbHlA6" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 6)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,198,170,20" Name="lbHlA6" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,214,170,14" Name="lbHlA6b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,228,20,20" Name="cbHlA7" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 7)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,228,170,20" Name="lbHlA7" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,244,170,14" Name="lbHlA7b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,258,20,20" Name="cbHlA8" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 8)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,258,170,20" Name="lbHlA8" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,274,170,14" Name="lbHlA8b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,288,20,20" Name="cbHlA9" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 9)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,288,170,20" Name="lbHlA9" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,304,170,14" Name="lbHlA9b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="214,318,20,20" Name="cbHlA10" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellConta(self, 10)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="238,318,170,20" Name="lbHlA10" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="238,334,170,14" Name="lbHlA10b" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Button Inherit="PushButton" Location="214,352,60,24" Name="btHlPgUp" Show="true" Text="PgUp">
+          <Scripts>
+            <OnLClick>WBOT_HellPg(-1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="278,352,60,24" Name="btHlPgDn" Show="true" Text="PgDown">
+          <Scripts>
+            <OnLClick>WBOT_HellPg(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="344,356,66,20" Name="lbHlPag" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="214,380,94,24" Name="btHlTodas" Show="true" Text="Check all">
+          <Scripts>
+            <OnLClick>WBOT_HellTodas(true);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="312,380,96,24" Name="btHlNenhuma" Show="true" Text="Uncheck all">
+          <Scripts>
+            <OnLClick>WBOT_HellTodas(false);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="214,408,194,24" Name="btHlRefresh" Show="true" Text="Refresh list">
+          <Scripts>
+            <OnLClick>WBOT_HellDesenhar(true);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="422,8,190,20" Name="lbHlT3" Show="true" Text="COLLECT HELL PRINT" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,32,20,20" Name="cbHlColeta" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellCaixa(self, 'WBotHlColeta')</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,32,166,20" Name="lbHlColeta" Show="true" Text="Take + deliver quest" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="446,50,166,18" Name="lbHlColeta2" Show="true" Text="(checked accounts log in)" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="422,76,190,20" Name="lbHlG" Show="true" Text="Log in how many at once" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,98,20,20" Name="cbHlG1" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellGrupo(1)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,98,166,20" Name="lbHlG1" Show="true" Text="1 at a time" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,120,20,20" Name="cbHlG2" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellGrupo(2)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,120,166,20" Name="lbHlG2" Show="true" Text="2 at a time" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,142,20,20" Name="cbHlG3" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellGrupo(3)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,142,166,20" Name="lbHlG3" Show="true" Text="3 at a time" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,164,20,20" Name="cbHlG4" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellGrupo(4)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,164,166,20" Name="lbHlG4" Show="true" Text="4 at a time" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,186,20,20" Name="cbHlG5" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellGrupo(5)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,186,166,20" Name="lbHlG5" Show="true" Text="5 at a time" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="422,208,20,20" Name="cbHlG6" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_HellGrupo(6)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="446,208,166,20" Name="lbHlG6" Show="true" Text="All at once" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="422,232,190,14" Name="lbHlRisco1" Show="false" Text="RISK: many accounts at once =" TextColor="#FFFF5050" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="422,246,190,14" Name="lbHlRisco2" Show="false" Text="login queue, drops, server" TextColor="#FFFF5050" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="422,260,190,14" Name="lbHlRisco3" Show="false" Text="kicks. Use small groups." TextColor="#FFFF5050" TextFont="$L:1$" TextSize="12" />
+        <Button Inherit="PushButton" Location="422,284,190,28" Name="btHlColeta" Show="true" Text="Start collecting">
+          <Scripts>
+            <OnLClick>WBOT_HellColetaClique();</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="422,318,190,18" Name="lbHlCo1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="422,336,190,18" Name="lbHlCo2" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="422,354,190,18" Name="lbHlCo3" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="422,372,190,18" Name="lbHlCo4" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="422,390,190,18" Name="lbHlCo5" Show="true" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
       </Widget>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbTrava" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagTr" Show="true" />
@@ -3037,24 +3726,54 @@
         <Label Inherit="" Location="250,6,360,18" Name="lbEncSt" Show="true" Text="Energy ?/?" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="250,24,360,18" Name="lbEncSt2" Show="true" Text="Hunting: finishes the fight, stops, enhances, goes on." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
         <Label BackgroundColor="#40384050" Inherit="" Location="4,48,300,388" Name="lbEnSec" Show="true" />
-        <Label Inherit="" Location="10,54,290,20" Name="lbEnTit" Show="true" Text="1. WHAT to enhance (in this order)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="10,80,20,20" Name="cbEncArma" Show="true">
-          <Scripts>
-            <OnLClick>WBOT_EncCaixa(self, "WBotEncArma")</OnLClick>
-          </Scripts>
-        </CheckButton>
-        <Label Inherit="" Location="36,80,260,20" Name="lbEncArma" Show="true" Text="Equipped weapon (whatever is on now)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="10,104,20,20" Name="cbEncAssist" Show="true">
-          <Scripts>
-            <OnLClick>WBOT_EncCaixa(self, "WBotEncAssist")</OnLClick>
-          </Scripts>
-        </CheckButton>
-        <Label Inherit="" Location="36,104,260,20" Name="lbEncAssist" Show="true" Text="Equipped assistants (1 and 2)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="10,134,290,18" Name="lbEncMais" Show="true" Text="Extra items (when the ones above are full):" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="12,156,38,38" Name="lbEncFundo" Show="true">
+        <Label Inherit="" Location="10,54,290,20" Name="lbEnTit" Show="true" Text="1. ALWAYS EQUIPPED after enhancing" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="12,76,66,16" Name="lbEncFixN1" Show="true" Text="Weapon" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="18,94,38,38" Name="lbEncFixF1" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,36,36" />
         </Label>
-        <Button DragIn="true" Inherit="" Location="13,157,36,36" MouseEvent="true" MouseMove="true" Name="btEnc" Show="true">
+        <Button DragIn="true" Inherit="" Location="19,95,36,36" MouseEvent="true" MouseMove="true" Name="btEncFix1" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_EncFixDragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_EncFixLimpar(self);</OnRClick>
+            <OnHint>WBOT_EncFixHint(self);</OnHint>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="80,76,66,16" Name="lbEncFixN2" Show="true" Text="Assistant 1" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="86,94,38,38" Name="lbEncFixF2" Show="true">
+          <BackgroundImage File="tz_011" Source="297,0,36,36" />
+        </Label>
+        <Button DragIn="true" Inherit="" Location="87,95,36,36" MouseEvent="true" MouseMove="true" Name="btEncFix2" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_EncFixDragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_EncFixLimpar(self);</OnRClick>
+            <OnHint>WBOT_EncFixHint(self);</OnHint>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="148,76,66,16" Name="lbEncFixN3" Show="true" Text="Assistant 2" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="154,94,38,38" Name="lbEncFixF3" Show="true">
+          <BackgroundImage File="tz_011" Source="297,0,36,36" />
+        </Label>
+        <Button DragIn="true" Inherit="" Location="155,95,36,36" MouseEvent="true" MouseMove="true" Name="btEncFix3" Show="true">
+          <HighlightImage File="tz_010" Source="186,376,48,48" />
+          <Scripts>
+            <OnDragIn>WBOT_EncFixDragIn(self, drag);</OnDragIn>
+            <OnRClick>WBOT_EncFixLimpar(self);</OnRClick>
+            <OnHint>WBOT_EncFixHint(self);</OnHint>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="214,98,84,28" Name="btEncFixAtual" Show="true" Text="Use equipped">
+          <Scripts>
+            <OnLClick>WBOT_EncFixAtual();</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="10,136,290,18" Name="lbEncFixNota" Show="true" Text="(empty = what the bot took off goes back)" TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,166,290,20" Name="lbEnTit1b" Show="true" Text="2. ENHANCE these (in this order)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="12,190,38,38" Name="lbEncFundo" Show="true">
+          <BackgroundImage File="tz_011" Source="297,0,36,36" />
+        </Label>
+        <Button DragIn="true" Inherit="" Location="13,191,36,36" MouseEvent="true" MouseMove="true" Name="btEnc" Show="true">
           <HighlightImage File="tz_010" Source="186,376,48,48" />
           <Scripts>
             <OnDragIn>WBOT_EncDragIn(self, drag);</OnDragIn>
@@ -3062,10 +3781,10 @@
             <OnHint>WBOT_EncHint(self);</OnHint>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="60,156,38,38" Name="lbEncFundo2" Show="true">
+        <Label Inherit="" Location="60,190,38,38" Name="lbEncFundo2" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,36,36" />
         </Label>
-        <Button DragIn="true" Inherit="" Location="61,157,36,36" MouseEvent="true" MouseMove="true" Name="btEnc2" Show="true">
+        <Button DragIn="true" Inherit="" Location="61,191,36,36" MouseEvent="true" MouseMove="true" Name="btEnc2" Show="true">
           <HighlightImage File="tz_010" Source="186,376,48,48" />
           <Scripts>
             <OnDragIn>WBOT_EncDragIn(self, drag);</OnDragIn>
@@ -3073,10 +3792,10 @@
             <OnHint>WBOT_EncHint(self);</OnHint>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="108,156,38,38" Name="lbEncFundo3" Show="true">
+        <Label Inherit="" Location="108,190,38,38" Name="lbEncFundo3" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,36,36" />
         </Label>
-        <Button DragIn="true" Inherit="" Location="109,157,36,36" MouseEvent="true" MouseMove="true" Name="btEnc3" Show="true">
+        <Button DragIn="true" Inherit="" Location="109,191,36,36" MouseEvent="true" MouseMove="true" Name="btEnc3" Show="true">
           <HighlightImage File="tz_010" Source="186,376,48,48" />
           <Scripts>
             <OnDragIn>WBOT_EncDragIn(self, drag);</OnDragIn>
@@ -3084,10 +3803,10 @@
             <OnHint>WBOT_EncHint(self);</OnHint>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="156,156,38,38" Name="lbEncFundo4" Show="true">
+        <Label Inherit="" Location="156,190,38,38" Name="lbEncFundo4" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,36,36" />
         </Label>
-        <Button DragIn="true" Inherit="" Location="157,157,36,36" MouseEvent="true" MouseMove="true" Name="btEnc4" Show="true">
+        <Button DragIn="true" Inherit="" Location="157,191,36,36" MouseEvent="true" MouseMove="true" Name="btEnc4" Show="true">
           <HighlightImage File="tz_010" Source="186,376,48,48" />
           <Scripts>
             <OnDragIn>WBOT_EncDragIn(self, drag);</OnDragIn>
@@ -3095,10 +3814,10 @@
             <OnHint>WBOT_EncHint(self);</OnHint>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="204,156,38,38" Name="lbEncFundo5" Show="true">
+        <Label Inherit="" Location="204,190,38,38" Name="lbEncFundo5" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,36,36" />
         </Label>
-        <Button DragIn="true" Inherit="" Location="205,157,36,36" MouseEvent="true" MouseMove="true" Name="btEnc5" Show="true">
+        <Button DragIn="true" Inherit="" Location="205,191,36,36" MouseEvent="true" MouseMove="true" Name="btEnc5" Show="true">
           <HighlightImage File="tz_010" Source="186,376,48,48" />
           <Scripts>
             <OnDragIn>WBOT_EncDragIn(self, drag);</OnDragIn>
@@ -3106,10 +3825,10 @@
             <OnHint>WBOT_EncHint(self);</OnHint>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="252,156,38,38" Name="lbEncFundo6" Show="true">
+        <Label Inherit="" Location="252,190,38,38" Name="lbEncFundo6" Show="true">
           <BackgroundImage File="tz_011" Source="297,0,36,36" />
         </Label>
-        <Button DragIn="true" Inherit="" Location="253,157,36,36" MouseEvent="true" MouseMove="true" Name="btEnc6" Show="true">
+        <Button DragIn="true" Inherit="" Location="253,191,36,36" MouseEvent="true" MouseMove="true" Name="btEnc6" Show="true">
           <HighlightImage File="tz_010" Source="186,376,48,48" />
           <Scripts>
             <OnDragIn>WBOT_EncDragIn(self, drag);</OnDragIn>
@@ -3117,51 +3836,54 @@
             <OnHint>WBOT_EncHint(self);</OnHint>
           </Scripts>
         </Button>
-        <Label Inherit="" Location="10,198,290,18" Name="lbEncMais2" Show="true" Text="(drag from the bag or equipment; right click clears)" TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
-        <CheckButton Inherit="DefaultChkBtn" Location="10,224,20,20" Name="cbEncBag" Show="true">
+        <Label Inherit="" Location="10,232,290,18" Name="lbEncMais2" Show="true" Text="(drag from the bag or equipment; right click clears)" TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,256,20,20" Name="cbEncBag" Show="true">
           <Scripts>
             <OnLClick>WBOT_EncBagClique(self)</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="36,224,260,20" Name="lbEncBag" Show="true" Text="All full: anything enhanceable in the bag" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="36,256,260,20" Name="lbEncBag" Show="true" Text="All full: anything enhanceable in the bag" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="10,296,290,18" Name="lbEncNota3" Show="true" Text="Mounted: the bot gets off first (Mount / key)." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="10,316,290,18" Name="lbEncNota4" Show="true" Text="The enhanced item is always released (Stop)." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
         <Label BackgroundColor="#40384050" Inherit="" Location="308,48,308,388" Name="lbEnSec2" Show="true" />
-        <Label Inherit="" Location="314,54,290,20" Name="lbEnTit2" Show="true" Text="2. WHEN to enhance" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="314,80,20,20" Name="cbEncCheia" Show="true">
+        <Label Inherit="" Location="314,54,290,20" Name="lbEnTit2" Show="true" Text="3. WHEN to enhance" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="314,80,130,20" Name="lbEncMin" Show="true" Text="Minimum energy" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="446,80,40,20" MaxChar="3" Name="ebEncPct" NumberOnly="true" Show="true" />
+        <Label Inherit="" Location="492,80,30,20" Name="lbEncPct" Show="true" Text="%" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="314,102,296,18" Name="lbEncMinNota" Show="true" Text="Nothing below it, whatever the option." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        <CheckButton Inherit="DefaultChkBtn" Location="314,128,20,20" Name="cbEncCheia" Show="true">
           <Scripts>
             <OnLClick>WBOT_EncCaixa(self, "WBotEncCheia")</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="340,80,110,20" Name="lbEncCheia" Show="true" Text="Energy at least" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="452,80,40,20" MaxChar="3" Name="ebEncPct" NumberOnly="true" Show="true" />
-        <Label Inherit="" Location="498,80,30,20" Name="lbEncPct" Show="true" Text="%" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="314,104,20,20" Name="cbEncMorte" Show="true">
+        <Label Inherit="" Location="340,128,260,20" Name="lbEncCheia" Show="true" Text="As soon as the energy reaches it" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="314,152,20,20" Name="cbEncMorte" Show="true">
           <Scripts>
             <OnLClick>WBOT_EncCaixa(self, "WBotEncMorte")</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="340,104,260,20" Name="lbEncMorte" Show="true" Text="After dying" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="314,128,20,20" Name="cbEncQuest" Show="true">
+        <Label Inherit="" Location="340,152,260,20" Name="lbEncMorte" Show="true" Text="After dying" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="314,176,20,20" Name="cbEncQuest" Show="true">
           <Scripts>
             <OnLClick>WBOT_EncCaixa(self, "WBotEncQuest")</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="340,128,260,20" Name="lbEncQuest" Show="true" Text="After a quest (not reputation)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="314,152,20,20" Name="cbEncAway" Show="true">
+        <Label Inherit="" Location="340,176,260,20" Name="lbEncQuest" Show="true" Text="After a quest (not reputation)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <CheckButton Inherit="DefaultChkBtn" Location="314,200,20,20" Name="cbEncAway" Show="true">
           <Scripts>
             <OnLClick>WBOT_EncCaixa(self, "WBotEncAway")</OnLClick>
           </Scripts>
         </CheckButton>
-        <Label Inherit="" Location="340,152,260,20" Name="lbEncAway" Show="true" Text="When I am away 5 min (bot stopped)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="314,194,290,20" Name="lbEnTit3" Show="true" Text="3. AFTER" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
-        <CheckButton Inherit="DefaultChkBtn" Location="314,220,20,20" Name="cbEncEquip" Show="true">
+        <Label Inherit="" Location="340,200,260,20" Name="lbEncAway" Show="true" Text="When I am away 5 min (bot stopped)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="314,230,296,18" Name="lbEncSegNota" Show="true" Text="Following someone: only within 10 of him." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="314,266,290,20" Name="lbEnTit3" Show="true" Text="4. ITEM STUCK (in use)?" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="314,290,220,28" Name="btEncSoltar" Show="true" Text="Release items (stop enhancing)">
           <Scripts>
-            <OnLClick>WBOT_EncEquipClique(self)</OnLClick>
+            <OnLClick>WBOT_EncSoltar();</OnLClick>
           </Scripts>
-        </CheckButton>
-        <Label Inherit="" Location="340,220,260,20" Name="lbEncEquip" Show="true" Text="Put bag items on after enhancing" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-        <Label Inherit="" Location="314,250,296,18" Name="lbEncNota1" Show="true" Text="Items the bot takes off always go back on." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
-        <Label Inherit="" Location="314,270,296,18" Name="lbEncNota2" Show="true" Text="100 % = only when the energy is full." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
-        <Label Inherit="" Location="314,290,296,18" Name="lbEncNota3" Show="true" Text="Mounted: the bot gets off first (Mount / key)." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        </Button>
+        <Label Inherit="" Location="314,324,296,18" Name="lbEncSoltaNota" Show="true" Text="Frees items the game keeps in enhancing" TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
+        <Label Inherit="" Location="314,342,296,18" Name="lbEncSoltaNota2" Show="true" Text="(e.g. the Blacksmith does not take them)." TextColor="#FF909090" TextFont="$L:1$" TextSize="12" />
       </Widget>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbBest" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagBs" Show="true" />
@@ -3384,6 +4106,20 @@
         <Label Inherit="" Location="10,208,240,20" Name="lbSvInfo5" Show="true" Text="Not saved (per character):" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,230,240,20" Name="lbSvInfo6" Show="true" Text="checked quests, hunt point," TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="10,252,240,20" Name="lbSvInfo7" Show="true" Text="enhance item, cave links." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="10,288,240,20" Name="lbReTit" Show="true" Text="CONNECTION (official client)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+        <CheckButton Inherit="DefaultChkBtn" Location="10,314,20,20" Name="cbRecon" Show="true">
+          <Scripts>
+            <OnLClick>WBOT_ReconClique(self)</OnLClick>
+          </Scripts>
+        </CheckButton>
+        <Label Inherit="" Location="34,314,216,20" Name="lbRecon" Show="true" Text="Reconnect if the connection drops" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="34,334,216,20" Name="lbRecon2" Show="true" Text="(login again, same world and char)" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+        <Button Inherit="PushButton" Location="10,364,170,26" Name="btRelogin" Show="true" Text="Re-Login (char select)">
+          <Scripts>
+            <OnLClick>WBOT_ReloginClique()</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="10,396,240,36" Name="lbReSt" Show="true" Text="Needs WBOT.bat and the saved password." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
         <Label Inherit="" Location="264,8,340,20" Name="lbSvLTit" Show="true" Text="Saves (all characters on this PC)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="264,36,340,20" Name="lbSvVazio" Show="true" Text="No save yet." TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
         <Label Inherit="" Location="264,38,262,20" Name="lbSv1" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
@@ -3692,86 +4428,106 @@
       </Widget>
       <Label BackgroundColor="#40384050" Inherit="" Location="748,32,234,440" Name="lbCorpoFundo" Show="true" />
       <Label Inherit="" Location="756,38,220,20" Name="lbEstado" Show="true" Text="Stopped" TextColor="#FFFFD700" TextFont="$L:1$" TextSize="13" />
-      <Label Inherit="" Location="756,66,118,20" Name="lbSkills" Show="true" Text="Skill keys" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,66,100,20" MaxChar="10" Name="ebSkills" NumberOnly="true" Show="true" />
-      <Label Inherit="" Location="756,94,118,20" Name="lbHp" Show="true" Text="HP fight pot / %" TextColor="#FFFF6060" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,94,30,20" MaxChar="1" Name="ebHpTecla" NumberOnly="true" Show="true" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,94,64,20" MaxChar="2" Name="ebHpPct" NumberOnly="true" Show="true" />
-      <Label Inherit="" Location="756,122,118,20" Name="lbMp" Show="true" Text="MP fight pot / %" TextColor="#FF60A0FF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,122,30,20" MaxChar="1" Name="ebMpTecla" NumberOnly="true" Show="true" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,122,64,20" MaxChar="2" Name="ebMpPct" NumberOnly="true" Show="true" />
-      <Label Inherit="" Location="756,150,118,20" Name="lbRHp" Show="true" Text="HP rest pot / %" TextColor="#FFFF9090" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,150,30,20" MaxChar="1" Name="ebRHpTecla" NumberOnly="true" Show="true" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,150,64,20" MaxChar="2" Name="ebRHpPct" NumberOnly="true" Show="true" />
-      <Label Inherit="" Location="756,178,118,20" Name="lbRMp" Show="true" Text="MP rest pot / %" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,178,30,20" MaxChar="1" Name="ebRMpTecla" NumberOnly="true" Show="true" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,178,64,20" MaxChar="2" Name="ebRMpPct" NumberOnly="true" Show="true" />
-      <Label Inherit="" Location="756,206,118,20" Name="lbVolta" Show="true" Text="Back to fight %" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,206,100,20" MaxChar="3" Name="ebVolta" NumberOnly="true" Show="true" />
-      <Label Inherit="" Location="756,234,118,20" Name="lbRaio" Show="true" Text="Hunt radius" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,234,100,20" MaxChar="3" Name="ebRaio" NumberOnly="true" Show="true" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,262,20,20" Name="cbRev" Show="true">
+      <Label Inherit="" Location="756,62,118,20" Name="lbSkills" Show="true" Text="Skill keys" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,62,100,20" MaxChar="10" Name="ebSkills" NumberOnly="true" Show="true" />
+      <Label Inherit="" Location="756,85,118,20" Name="lbHp" Show="true" Text="HP fight pot / %" TextColor="#FFFF6060" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,85,30,20" MaxChar="1" Name="ebHpTecla" NumberOnly="true" Show="true" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,85,64,20" MaxChar="2" Name="ebHpPct" NumberOnly="true" Show="true" />
+      <Label Inherit="" Location="756,108,118,20" Name="lbMp" Show="true" Text="MP fight pot / %" TextColor="#FF60A0FF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,108,30,20" MaxChar="1" Name="ebMpTecla" NumberOnly="true" Show="true" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,108,64,20" MaxChar="2" Name="ebMpPct" NumberOnly="true" Show="true" />
+      <Label Inherit="" Location="756,131,118,20" Name="lbRHp" Show="true" Text="HP rest pot / %" TextColor="#FFFF9090" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,131,30,20" MaxChar="1" Name="ebRHpTecla" NumberOnly="true" Show="true" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,131,64,20" MaxChar="2" Name="ebRHpPct" NumberOnly="true" Show="true" />
+      <Label Inherit="" Location="756,154,118,20" Name="lbRMp" Show="true" Text="MP rest pot / %" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,154,30,20" MaxChar="1" Name="ebRMpTecla" NumberOnly="true" Show="true" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="912,154,64,20" MaxChar="2" Name="ebRMpPct" NumberOnly="true" Show="true" />
+      <Label Inherit="" Location="756,177,118,20" Name="lbVolta" Show="true" Text="Back to fight %" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,177,100,20" MaxChar="3" Name="ebVolta" NumberOnly="true" Show="true" />
+      <Label Inherit="" Location="756,200,118,20" Name="lbRaio" Show="true" Text="Hunt radius" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,200,100,20" MaxChar="3" Name="ebRaio" NumberOnly="true" Show="true" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,224,20,20" Name="cbRev" Show="true">
         <Scripts>
           <OnLClick>WBOT_RevClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="782,262,190,20" Name="lbRev" Show="true" Text="Revive and keep trying" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,288,20,20" Name="cbMonta" Show="true">
+      <Label Inherit="" Location="782,224,190,20" Name="lbRev" Show="true" Text="Revive and keep trying" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,246,20,20" Name="cbMonta" Show="true">
         <Scripts>
           <OnLClick>WBOT_MontaClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="782,288,90,20" Name="lbMonta" Show="true" Text="Mount / key" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,288,100,20" MaxChar="12" Name="ebMonta" Show="true" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,314,20,20" Name="cbVoltaMorte" Show="true">
+      <Label Inherit="" Location="782,246,90,20" Name="lbMonta" Show="true" Text="Mount / key" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="876,246,100,20" MaxChar="12" Name="ebMonta" Show="true" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,268,20,20" Name="cbVoltaMorte" Show="true">
         <Scripts>
           <OnLClick>WBOT_VoltaMorteClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="782,314,196,20" Name="lbVoltaMorte" Show="true" Text="Back to start after each kill" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,338,20,20" Name="cbEsperaTime" Show="true">
+      <Label Inherit="" Location="782,268,196,20" Name="lbVoltaMorte" Show="true" Text="Back to start after each kill" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,290,20,20" Name="cbEsperaTime" Show="true">
         <Scripts>
           <OnLClick>WBOT_EsperaTimeClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="782,338,196,20" Name="lbEsperaTime" Show="true" Text="Wait for team members" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,362,20,20" Name="cbCvAtac" Show="true">
+      <Label Inherit="" Location="782,290,196,20" Name="lbEsperaTime" Show="true" Text="Wait for team members" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,312,20,20" Name="cbEco" Show="true">
         <Scripts>
-          <OnLClick>WBOT_CvClique(self, "WBotCvAtac")</OnLClick>
+          <OnLClick>WBOT_EcoClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="780,362,76,20" Name="lbCvAtac" Show="true" Text="Fight back" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <CheckButton Inherit="DefaultChkBtn" Location="856,362,20,20" Name="cbCvHp" Show="true">
+      <Label Inherit="" Location="782,312,196,20" Name="lbEco" Show="true" Text="Economy: walk, no teleport" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,334,20,20" Name="cbFbFora" Show="true">
+        <Scripts>
+          <OnLClick>WBOT_CvClique(self, "WBotFbFora")</OnLClick>
+        </Scripts>
+      </CheckButton>
+      <Label Inherit="" Location="782,334,116,20" Name="lbFbFora" Show="true" Text="Fight back outside" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="900,334,20,20" Name="cbFbCave" Show="true">
+        <Scripts>
+          <OnLClick>WBOT_CvClique(self, "WBotFbCave")</OnLClick>
+        </Scripts>
+      </CheckButton>
+      <Label Inherit="" Location="924,334,56,20" Name="lbFbCave" Show="true" Text="in caves" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,378,20,20" Name="cbCorre" Show="true">
+        <Scripts>
+          <OnLClick>WBOT_CvClique(self, "WBotCorre")</OnLClick>
+        </Scripts>
+      </CheckButton>
+      <Label Inherit="" Location="782,378,196,20" Name="lbCorre" Show="true" Text="Died: run back, no fight" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <Label Inherit="" Location="782,399,156,20" Name="lbCorreHp" Show="true" Text="leave rest at HP %" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="942,399,36,20" MaxChar="3" Name="ebCorre" NumberOnly="true" Show="true" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,356,20,20" Name="cbCvHp" Show="true">
         <Scripts>
           <OnLClick>WBOT_CvClique(self, "WBotCvHpOn")</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="880,362,70,20" Name="lbCvHp" Show="true" Text="Pull at HP%" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="950,362,30,20" MaxChar="3" Name="ebCvHp" NumberOnly="true" Show="true" />
-      <Button Inherit="PushButton" Location="756,392,70,26" Name="btLigar" Show="true" Text="Start">
+      <Label Inherit="" Location="782,356,150,20" Name="lbCvHp" Show="true" Text="Pull only at HP % &gt;=" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="942,356,36,20" MaxChar="3" Name="ebCvHp" NumberOnly="true" Show="true" />
+      <Button Inherit="PushButton" Location="756,422,70,26" Name="btLigar" Show="true" Text="Start">
         <Scripts>
           <OnLClick>WBOT_LigarDesligar();</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="830,392,64,26" Name="btQPonto" Show="true" Text="Set here">
+      <Button Inherit="PushButton" Location="830,422,64,26" Name="btQPonto" Show="true" Text="Set here">
         <Scripts>
           <OnLClick>WBOT_QPontoMarcar();</OnLClick>
         </Scripts>
       </Button>
-      <Label Inherit="" Location="898,388,82,16" Name="lbQPontoXY" Show="true" Text="(no point)" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-      <Label Inherit="" Location="898,404,82,16" Name="lbQPontoXY2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
-      <CheckButton Inherit="DefaultChkBtn" Location="756,430,20,20" Name="cbEntra" Show="true">
+      <Label Inherit="" Location="898,419,82,16" Name="lbQPontoXY" Show="true" Text="(no point)" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+      <Label Inherit="" Location="898,435,82,16" Name="lbQPontoXY2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="12" />
+      <CheckButton Inherit="DefaultChkBtn" Location="756,451,20,20" Name="cbEntra" Show="true">
         <Scripts>
           <OnLClick>WBOT_EntraClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="782,430,198,20" Name="lbEntra" Show="true" Text="Auto enter after login queue" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
-      <CheckButton Inherit="DefaultChkBtn" Location="772,454,20,20" Name="cbEntraStart" Show="true">
+      <Label Inherit="" Location="782,451,124,20" Name="lbEntra" Show="true" Text="Auto enter (login)" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <CheckButton Inherit="DefaultChkBtn" Location="908,451,20,20" Name="cbEntraStart" Show="true">
         <Scripts>
           <OnLClick>WBOT_EntraClique(self)</OnLClick>
         </Scripts>
       </CheckButton>
-      <Label Inherit="" Location="798,454,182,20" Name="lbEntraStart" Show="true" Text="then open WBOT and Start" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      <Label Inherit="" Location="932,451,48,20" Name="lbEntraStart" Show="true" Text="+ Start" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
     </Form>
   </Layer>
 </Ui>

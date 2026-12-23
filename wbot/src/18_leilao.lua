@@ -19,7 +19,22 @@ WBOT_LE_RESPOSTA = 6           -- s esperando o servidor depois de anunciar
 WBOT_LE_TENTA = 2              -- tentativas por item
 WBOT_LE_MERC_ESPERA = 8        -- s esperando a lista da busca
 WBOT_LE_MERC_PASSO = 1.5       -- s entre uma busca e outra (devagar, para nao ser derrubado)
-WBOT_LE_ARQ = "wbot_leilao.txt"
+WBOT_LE_ARQ = "wbot_leilao.txt"   -- v2.208: so o nome antigo; cada personagem le/grava o seu (WBOT_LeArq)
+
+-- v2.208 (pedido do usuario): o mercado lido era um arquivo comum do PC e os clients se misturavam.
+-- Agora cada personagem tem o seu: ui/wbot_leilao_<nome>.txt.
+function WBOT_LeArq()
+	local nome = WBOT_CfgNome and WBOT_CfgNome()
+	if nome == nil then return nil, nil end
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	return WBOT_CFG_DIR .. "wbot_leilao_" .. limpo .. ".txt", nome
+end
+
+-- v2.208: "Read only my Auction items" = so as buscas pelo nome dos itens da grade (sem as categorias)
+function WBOT_LeSoGrade() return WBOT_GetCfg("WBotLeSo") == "1" end
+function WBOT_LeSoClique(self)
+	WBOT_SetCfg("WBotLeSo", self:getChecked() == true and "1" or "0")
+end
 WBOT_LE_SUG_DESCONTO = 0.95    -- compra ja sugerida = menor preco por unidade do mercado x isso
 WBOT_LE_SUG_LANCE = 0.7        -- lance inicial sugerido = compra ja x isso (so sem lance no mercado)
 WBOT_LE_NOMES_MAX = 30         -- v2.123: no maximo isso de buscas pelo nome (itens da grade)
@@ -74,10 +89,29 @@ end
 -- preco salvo do tipo (nil = sem preco)
 function WBOT_LeilaoPreco(c)
 	WBOT_LeilaoGarante()
-	for _, p in pairs(WBOT_LEILAO) do
-		if p.c == c and p.i and p.i > 0 then return p end
+	for k = 1, WBOT_LE_N do   -- v2.209: na ordem da grade (pairs podia pegar outro espaco do mesmo item)
+		local p = WBOT_LEILAO[k]
+		if p and p.c == c and p.i and p.i > 0 then return p end
 	end
 	return nil
+end
+
+-- v2.209 (pedido do usuario: "x stack nao soma, coloca preco de 1x por 99x"): a linha da quantidade mostra o
+-- total que vai para a maior pilha da bolsa quando o preco e por unidade
+function WBOT_LeQtdTxt(c, un, i, b)
+	local q, pilhas, maior = 0, 0, 0
+	for _, it in ipairs(WBOT_BolsaItens()) do
+		if it.cid == c then
+			local n = WBOT_LeQtd(it.oid)
+			q = q + n; pilhas = pilhas + 1
+			if n > maior then maior = n end
+		end
+	end
+	local t = string.format("In bag: %d (%d slot%s)", q, pilhas, pilhas == 1 and "" or "s")
+	if un and maior > 1 and i and i > 0 then
+		t = t .. string.format(". x%d = %s / %s", maior, WBOT_LeTxtDinheiro(i * maior), WBOT_LeTxtDinheiro((b or 0) * maior))
+	end
+	return t
 end
 
 function WBOT_LeilaoTem(c)
@@ -219,6 +253,9 @@ end
 
 function WBOT_LeilaoUnClique(self)
 	WBOT.leUn = self:getChecked() == true
+	local p = WBOT.leSel and WBOT_LEILAO[WBOT.leSel]
+	local lb = WBOT_Filho("lbLeQtd")
+	if p and lb then lb:SetText(WBOT_LeQtdTxt(p.c, WBOT.leUn, WBOT_LeLerDinheiro("ebLeI"), WBOT_LeLerDinheiro("ebLeB"))) end
 end
 
 function WBOT_LeSt(txt)
@@ -229,9 +266,10 @@ end
 
 -- mercado lido (arquivo comum do PC): [tipo] = {n anuncios, min compra ja por unidade, min lance por unidade, quando}
 function WBOT_LeilaoMercLer()
-	WBOT.leMerc, WBOT.leMercT = {}, nil
-	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
-	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_LE_ARQ, "r")
+	local arq, dono = WBOT_LeArq()
+	WBOT.leMerc, WBOT.leMercT, WBOT.leMercDono = {}, nil, dono
+	if io == nil or io.open == nil or arq == nil then return end
+	local ok, f = pcall(io.open, arq, "r")
 	if not ok or f == nil then return end
 	for l in f:lines() do
 		local _, _, t = string.find(l, "^T (%d+)")
@@ -252,7 +290,7 @@ function WBOT_LeilaoMercLer()
 end
 
 function WBOT_LeMerc(c)
-	if WBOT.leMerc == nil then WBOT_LeilaoMercLer() end
+	if WBOT.leMerc == nil or WBOT.leMercDono ~= (WBOT_CfgNome and WBOT_CfgNome()) then WBOT_LeilaoMercLer() end
 	return WBOT.leMerc[c]
 end
 
@@ -281,6 +319,8 @@ end
 function WBOT_LeilaoDesenhar()
 	WBOT_LeilaoGarante()
 	for i = 1, WBOT_LE_N do WBOT_Leilao_Desenha(i) end
+	local cbSo = WBOT_Filho("cbLeSo")
+	if cbSo then cbSo:SetChecked(WBOT_LeSoGrade()) end
 	local dur = WBOT_LeDuracoes()
 	for k = 1, 3 do
 		local lb = WBOT_Filho("lbLeD" .. k)
@@ -302,12 +342,7 @@ function WBOT_LeilaoDesenhar()
 	else
 		local info = uiItemGetItemClassInfoByTableIndex(p.c)
 		txt("lbLeNome", tostring(info and info.Name or ("#" .. p.c)))
-		local q, pilhas = 0, 0
-		local lst = WBOT_BolsaItens()
-		for _, it in ipairs(lst) do
-			if it.cid == p.c then q = q + WBOT_LeQtd(it.oid); pilhas = pilhas + 1 end
-		end
-		txt("lbLeQtd", string.format("In bag: %d (%d slot%s)", q, pilhas, pilhas == 1 and "" or "s"))
+		txt("lbLeQtd", WBOT_LeQtdTxt(p.c, p.u == 1, p.i, p.b))
 		WBOT_LeSetDinheiro("ebLeI", p.i)
 		WBOT_LeSetDinheiro("ebLeB", p.b)
 		WBOT_LeEditorDur(p.d or 3)
@@ -415,6 +450,9 @@ function WBOT_LeilaoIr(fase)
 			WBOT_LeSt(algum and "Items in the bag have no price saved." or "Nothing in the bag is in the Auction grid.")
 			return
 		end
+	elseif fase == "mercado" and WBOT_LeSoGrade() and table.getn(WBOT_LeilaoNomesBusca()) == 0 then
+		WBOT_LeSt("Read only my items: the Auction grid is empty.")
+		return
 	end
 	if WBOT_BolsaNpc("auction") == nil then
 		WBOT_LeSt("No Auctioneer known on this map.")
@@ -500,6 +538,8 @@ function WBOT_LeilaoVender(agora, B)
 				return
 			end
 			B.leTent[it.oid] = (B.leTent[it.oid] or 0) + 1
+			if WBOT_Log then pcall(WBOT_Log, string.format("AUCTION list %s x%d: %s, start %d, buy now %d (saved %d/%d)",
+				nome, qtd, p.u == 1 and "per unit" or "whole stack", i, b, p.i or 0, p.b or 0)) end
 			uiAuctionSaleItem()
 			B.le = {oid = it.oid, cid = it.cid, nome = nome, qtd = qtd, i = i, b = b, taxa = taxa, desde = agora,
 				dur = WBOT_LeDuracoes()[p.d or 3]}
@@ -515,7 +555,7 @@ end
 function WBOT_LeilaoMercado(agora, B)
 	local M = B.merc
 	if M == nil then
-		M = {passo = 0, lidos = {}, n = 0, prox = 0, nomes = WBOT_LeilaoNomesBusca(), porNome = {}}
+		M = {passo = 0, lidos = {}, n = 0, prox = 0, nomes = WBOT_LeilaoNomesBusca(), porNome = {}, so = WBOT_LeSoGrade()}
 		M.passo = -table.getn(M.nomes)   -- v2.123: passos negativos = busca pelo nome de cada item da grade
 		B.merc = M
 	end
@@ -556,7 +596,7 @@ function WBOT_LeilaoMercado(agora, B)
 		return
 	end
 	if agora < M.prox then return end
-	if M.passo > table.getn(WBOT_LE_CATS) then
+	if M.passo > table.getn(WBOT_LE_CATS) or (M.so and M.passo >= 0) then
 		WBOT_LeilaoMercGravar(M)
 		B.mercLidos = M.n
 		B.feita = "mercado"
@@ -569,7 +609,11 @@ function WBOT_LeilaoMercado(agora, B)
 	if M.passo > 0 then tipo = WBOT_LeGlobal(WBOT_LE_CATS[M.passo]) end
 	if M.passo < 0 then nome = M.nomes[table.getn(M.nomes) + M.passo + 1][2] end
 	if tipo == nil then M.passo = M.passo + 1; return end
-	if M.passo < 0 and uiAuctionSetBrowseName == nil then M.passo = 0; return end
+	if M.passo < 0 and uiAuctionSetBrowseName == nil then
+		M.passo = 0
+		if M.so then M.so = nil end   -- sem busca por nome: le tudo
+		return
+	end
 	if uiAuctionSetBrowseItemType then pcall(uiAuctionSetBrowseItemType, tipo, todos) end
 	if uiAuctionSetBrowseName then pcall(uiAuctionSetBrowseName, nome) end
 	if uiAuctionSetBrowseColor and WBOT_LeGlobal("EV_AUCTION_BROWSE_COLOR_ALL") then pcall(uiAuctionSetBrowseColor, WBOT_LeGlobal("EV_AUCTION_BROWSE_COLOR_ALL")) end
@@ -611,14 +655,30 @@ function WBOT_LeilaoNomesBusca()
 end
 
 function WBOT_LeilaoMercGravar(M)
-	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
-	local ok, f = pcall(io.open, WBOT_CFG_DIR .. WBOT_LE_ARQ, "w")
+	local arq = WBOT_LeArq()
+	if io == nil or io.open == nil or arq == nil then return end
+	-- v2.208: so os itens da grade = os outros itens ja lidos antes continuam no arquivo
+	local manter = {}
+	if M.so then
+		local buscados = {}
+		for _, a in ipairs(M.nomes) do buscados[a[1]] = true end
+		local ok0, f0 = pcall(io.open, arq, "r")
+		if ok0 and f0 then
+			for l in f0:lines() do
+				local _, _, c = string.find(l, "^L (%d+) ")
+				if c and not buscados[tonumber(c)] then table.insert(manter, l) end
+			end
+			f0:close()
+		end
+	end
+	local ok, f = pcall(io.open, arq, "w")
 	if not ok or f == nil then return end
 	f:write("T " .. tostring(os and os.time and os.time() or 0) .. "\n")
 	f:write("# L tipo cor qtd lance_inicial compra_ja lance_atual duracao passou dono\n")
 	for _, r in pairs(M.lidos) do
 		f:write(string.format("L %d %d %d %d %d %d %d %d %s\n", r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]))
 	end
+	for _, l in ipairs(manter) do f:write(l .. "\n") end
 	f:close()
 	WBOT_LeilaoMercLer()
 end

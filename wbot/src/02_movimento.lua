@@ -86,6 +86,7 @@ WBOT_ANDAR_TROCAS = 10
 
 function WBOT_Andar(fonte, cena, x, y, hint)
 	if x == nil or y == nil then return end
+	if WBOT.segura and string.sub(tostring(fonte), 1, 5) ~= "ordem" then return end   -- v2.234: Hold: ninguem tira do lugar
 	local agora = WBOT_Agora()
 	local M = WBOT.mover
 	local mudou = M == nil or M.fonte ~= fonte or M.cena ~= cena or math.abs((M.x or 0) - x) + math.abs((M.y or 0) - y) > 8
@@ -131,6 +132,9 @@ function WBOT_Perseguir(agora, fonte, cena, x, y, rapido)
 	local P = WBOT.perseguir
 	if P and P.fonte ~= fonte then P = nil end
 	local pedir = P == nil or P.cena ~= cena
+	-- v2.206: outro pedido de caminho (ida ao NPC, rota) veio depois do meu = o personagem vai para la, nao para ele
+	local MV = WBOT.mover
+	if not pedir and MV and MV.fonte ~= fonte and (MV.quando or 0) > (P.quando or 0) then pedir = true end
 	local dmim = math.sqrt((x - mx) * (x - mx) + (y - my) * (y - my))
 	local dmov = P and math.sqrt((x - P.x) * (x - P.x) + (y - P.y) * (y - P.y)) or 0
 	-- cheguei no destino pedido e ele ja saiu de la: pede de novo na hora (sem isso fico parado esperando)
@@ -197,6 +201,71 @@ function WBOT_BotaoDaTecla(tecla)
 	return nil
 end
 
+-- v2.217: segundos que a montaria do atalho leva para montar (item.dat; WBOT_MONTA_LENTA_O/_N so tem as de mais de 1 s)
+function WBOT_MontaTempo()
+	local tecla = WBOT_MontaTecla()
+	local bt = tecla and WBOT_BotaoDaTecla(tecla)
+	local ok, cid = pcall(function() return bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) end)
+	cid = ok and tonumber(cid or 0) or 0
+	local t
+	if WBOT_FORM_OBJ == nil then t = WBOT_MONTA_LENTA_N else t = WBOT_MONTA_LENTA_O end
+	return t and t[cid] or 1
+end
+
+-- v2.224 (pedido do usuario): dentro de cave o jogo so deixa montar com a montaria +7 ou mais, ou com o Rider's Charm
+-- 5982 em efeito (8000). O + vem do SmithingLevel do item do atalho (o campo que a janela do Blacksmith usa). Sem
+-- conseguir ler o +: tenta uma vez por ida a cave; nao montou = a pe ate sair dela (WBOT.montaCaveNao = cena).
+WBOT_MONTA_CAVE_PLUS = 7
+WBOT_EFEITO_MONTA_CAVE = 8000
+
+-- + da montaria da tecla "Mount / key" ou nil (nao deu para ler)
+function WBOT_MontaPlus()
+	local tecla = WBOT_MontaTecla()
+	local bt = tecla and WBOT_BotaoDaTecla(tecla)
+	if bt == nil then return nil end
+	local ok, oid, cid = pcall(function() return bt:Get(EV_UI_SHORTCUT_OBJECTID_KEY), bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) end)
+	if not ok then return nil end
+	local function ler(id)
+		if id == nil or tonumber(id) == 0 then return nil end
+		local ok2, it = pcall(uiItemGetBagItemInfoByObjectId, id)
+		if ok2 and type(it) == "table" then return tonumber(it.SmithingLevel) end
+		return nil
+	end
+	local v = ler(oid)
+	if v == nil and tonumber(cid or 0) ~= 0 then        -- atalho com o id de objeto velho: acha pelo tipo
+		local ok3, _, o = pcall(WBOT_AcharItem, tonumber(cid))
+		if ok3 then v = ler(o) end
+	end
+	return v
+end
+
+-- posso montar onde estou? (fora de cave: sempre)
+function WBOT_MontaPode()
+	local c = WBOT_Posicao()
+	if c == nil or not WBOT_FollowEhCave(c) then
+		if c then WBOT.montaCaveNao, WBOT.montaCaveLog = nil, nil end
+		return true
+	end
+	local lista = uiGetMyInfo("EffectList")
+	if type(lista) == "table" then
+		for _, e in pairs(lista) do if tonumber(e) == WBOT_EFEITO_MONTA_CAVE then return true end end
+	end
+	local p = WBOT_MontaPlus()
+	local pode
+	if p == nil then pode = WBOT.montaCaveNao ~= c else pode = p >= WBOT_MONTA_CAVE_PLUS end
+	local txt = c .. (p and (" +" .. p) or " +?") .. (pode and " can mount" or " on foot")
+	if WBOT.montaCaveLog ~= txt then
+		WBOT.montaCaveLog = txt
+		if WBOT_Log then pcall(WBOT_Log, "CAVE mount: map " .. txt) end
+	end
+	return pode
+end
+
+-- s esperando o efeito depois de apertar: montaria de 5 s nao pode ser apertada de novo aos 4 (cancelava)
+function WBOT_MontaEspera()
+	return math.max(4, WBOT_MontaTempo() + 2)
+end
+
 -- aperta a tecla da montaria; false = nao achou o botao (ou vazio)
 function WBOT_ApertarMontaria(tecla)
 	local bt = WBOT_BotaoDaTecla(tecla)
@@ -211,6 +280,7 @@ WBOT_DESMONTAR_ESPERA = 3
 WBOT_DESMONTAR_MAX = 3
 
 function WBOT_Desmontar(agora)
+	if WBOT_Correndo(agora) then return false end   -- v2.228: voltando depois de morrer: nao desce
 	-- v1.168: no Follow so desce quando o seguido esta em batalha (ou eu apanhando) e eu perto dele
 	if agora < (WBOT.followMontadoAte or 0) then return false end
 	local tecla = WBOT_MontaTecla()
@@ -239,6 +309,7 @@ WBOT_MONTA_FALHOU = 30       -- v1.80: s sem tentar montar de novo depois de uma
 
 -- devolve o texto do estado ("Walking", "Stuck, path again (n)", "Mounting")
 function WBOT_Ir(agora, chave, pedir)
+	WBOT_FbAviso(agora)   -- v2.228
 	local c, x, y = WBOT_Posicao()
 	local a = WBOT.anda
 	if a == nil or a.chave ~= chave then
@@ -250,7 +321,7 @@ function WBOT_Ir(agora, chave, pedir)
 		local aPe = string.sub(chave, 1, 2) == "q:" and WBOT.qIrAPe   -- v1.74: quest na mesma area
 		local rota = string.sub(chave, 1, 5) == "rota:"
 		-- v2.28: na rota monta tambem logo depois da luta (so nao monta apanhando)
-		if WBOT_MontaTecla() and not WBOT_Montado() and not aPe and not (rota and agora < (WBOT.hpCaiuAte or 0)) then
+		if WBOT_MontaTecla() and not WBOT_Montado() and not aPe and not (rota and agora < (WBOT.hpCaiuAte or 0)) and WBOT_MontaPode() then
 			a.montar = true                 -- primeiro monta; o caminho sai depois
 		else
 			pedir()
@@ -282,7 +353,14 @@ function WBOT_Ir(agora, chave, pedir)
 			return "In battle, waiting to mount"
 		end
 		-- v1.84: aperta e confere o efeito; sem efeito em WBOT_MONTAR_CONFERE s, aperta de novo (ate WBOT_MONTAR_VEZES)
-		if a.apertou == nil or (agora - a.apertou > WBOT_MONTAR_CONFERE and (a.vezes or 0) < WBOT_MONTAR_VEZES) then
+		-- v2.224: em cave sem saber o + da montaria: apertou e nao montou = a pe ate sair da cave
+		if a.apertou and agora - a.apertou > WBOT_MontaEspera() and c and WBOT_FollowEhCave(c) and WBOT_MontaPlus() == nil then
+			a.montar = nil
+			WBOT.montaCaveNao = c
+			pedir()
+			return "Cannot mount in this cave, walking"
+		end
+		if a.apertou == nil or (agora - a.apertou > WBOT_MontaEspera() and (a.vezes or 0) < WBOT_MONTAR_VEZES) then
 			local tecla = WBOT_MontaTecla()
 			if tecla == nil or not WBOT_ApertarMontaria(tecla) then
 				a.montar = nil
@@ -293,7 +371,7 @@ function WBOT_Ir(agora, chave, pedir)
 			a.apertou, a.vezes = agora, (a.vezes or 0) + 1
 			return "Mounting (" .. a.vezes .. ")"
 		end
-		if agora - a.apertou > WBOT_MONTAR_CONFERE then
+		if agora - a.apertou > WBOT_MontaEspera() then
 			a.montar = nil
 			WBOT.montaFalhouAte = agora + WBOT_MONTA_FALHOU
 			pedir()
@@ -308,7 +386,7 @@ function WBOT_Ir(agora, chave, pedir)
 		local aPe = string.sub(chave, 1, 2) == "q:" and WBOT.qIrAPe
 		local rota = string.sub(chave, 1, 5) == "rota:"
 		if c and WBOT_MontaTecla() and not WBOT_Montado() and not aPe and not (rota and agora < (WBOT.hpCaiuAte or 0))
-				and agora >= (WBOT.montaFalhouAte or 0) then
+				and agora >= (WBOT.montaFalhouAte or 0) and WBOT_MontaPode() then
 			a.montar, a.apertou, a.mov = true, nil, agora
 			return "Mounting again"
 		end

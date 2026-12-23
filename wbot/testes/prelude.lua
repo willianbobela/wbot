@@ -15,6 +15,8 @@ function Widget.SetChecked(self, v) self._marcado = (v == true) end
 function Widget.Show(self) self._visivel = true end
 function Widget.ShowAndFocus(self) self._visivel = true end
 function Widget.Hide(self) self._visivel = false end
+function Widget.Enable(self) self._inativo = false end
+function Widget.Disable(self) self._inativo = true end
 function Widget.getVisible(self) return self._visivel == true end
 function Widget.IsVisible(self) return self._visivel == true end
 function Widget.Get(self, k) local d = rawget(self, "_dados"); return d and d[k] end
@@ -62,9 +64,9 @@ layWorld = setmetatable({}, {__index = function(t, k) return SIM_WIDGET(k) end})
 local btMonta = SIM_WIDGET("btShortcut1")
 btMonta._dados = {EV_UI_SHORTCUT_TYPE_KEY = "EV_SHORTCUT_OBJECT_ITEM", EV_UI_SHORTCUT_CLASSID_KEY = 13185,
 	EV_UI_SHORTCUT_OBJECTID_KEY = 1, EV_UI_SHORTCUT_OWNER_KEY = "EV_UI_SHORTCUT_OWNER_ITEM"}
--- v2.33: itens de viagem: atalho 2 = tecla J (Stone City Return Charm 4000), atalho 3 = tecla K (Guild Token 4001)
+-- v2.33: itens de viagem: atalho 2 = tecla J (Stone City Return Charm 1089), atalho 3 = tecla K (Guild Token 4034)
 local btUsos = {}
-for i, cl in ipairs({4000, 4001}) do
+for i, cl in ipairs({1089, 4034}) do
 	local b = SIM_WIDGET("btShortcut" .. (i + 1))
 	b._dados = {EV_UI_SHORTCUT_TYPE_KEY = "EV_SHORTCUT_OBJECT_ITEM", EV_UI_SHORTCUT_CLASSID_KEY = cl,
 		EV_UI_SHORTCUT_OBJECTID_KEY = 10 + i, EV_UI_SHORTCUT_OWNER_KEY = "EV_UI_SHORTCUT_OWNER_ITEM"}
@@ -104,7 +106,7 @@ function uiSkill_NormalAttack() PY.atacar() end
 EV_UI_SHORTCUT_OBJECTID_MISC_SIT = 1
 function uiSkill_MiscAction(n) if n == EV_UI_SHORTCUT_OBJECTID_MISC_SIT then PY.sentar() end end   -- v2.96: X
 function uiWorldMap_AutoWalk(c, x, y) PY.andar(c, x, y) end
-function uiTaskActiveLocate(c, x, y) PY.andar(c, x, y) end
+function uiTaskActiveLocate(c, x, y) PY.andar_ap(c, x, y) end
 function uiTeamGetMemberInfo(n) return PY.membro(n) end
 function uiTeamInviteByName(n) PY.convidar(n) end
 function uiUserHelpFindNpcObjectIdListByTableId(tipo) return PY.npcs_tipo(tipo) end
@@ -125,6 +127,9 @@ function uiSendTestEvent(ev)
 	if ev == "WBOTC" then PY.clique_centro() return end            -- v2.9: clique direito no centro da tela                 -- clique de verdade (Accept da janela da quest)
 	if ev == "WBOTL" then PY.sair_time() return end                 -- v2.49
 	if ev == "WBOTU" then PY.aceitar_reviver() return end           -- v2.156: aceita o Revive da Fay
+	local _, _, evz = string.find(ev, "^WBOTZ(%d+)$")              -- v2.225
+	if evz then PY.passar_lider(evz) return end
+	if ev == "WBOTYA" then PY.armar("A") return end               -- v2.205
 	local _, _, evid = string.find(ev, "^WBOTY(%d*)$")
 	if evid then PY.armar(evid) return end
 	local _, _, oid = string.find(ev, "^WBOTI(%d+)$")             -- clique no NPC pelo id do objeto

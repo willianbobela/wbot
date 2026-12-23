@@ -21,6 +21,7 @@ function WBOT_EntraClique()
 	end
 	WBOT_SetCfg("WBotEntra", (a:getChecked() == true) and "1" or "0")
 	WBOT_SetCfg("WBotEntraStart", (b:getChecked() == true) and "1" or "0")
+	if b:getChecked() == true and WLOGIN_MUNDO_ATUAL then WBOT_SetCfg("WBotEntraMundo", WLOGIN_MUNDO_ATUAL) end
 end
 
 function WBOT_EntraTick(agora)
@@ -29,6 +30,11 @@ function WBOT_EntraTick(agora)
 	if WBOT.entraDono ~= eu then
 		WBOT.entraDono, WBOT.entraDesde = eu, agora
 		if WBOT_GetCfg("WBotEntra") == "1" and os and os.time then WBOT_SetCfg("WBotEntraT", tostring(os.time())) end
+	end
+	-- v2.184: mundo do personagem (o cfg e por nome): gravado ao marcar "then open WBOT and Start" e, se vazio, com o bot
+	-- ligado. O Start automatico depois do login so vale nesse mundo.
+	if WLOGIN_MUNDO_ATUAL and WBOT.ligado and (WBOT_GetCfg("WBotEntraMundo") or "") == "" then
+		WBOT_SetCfg("WBotEntraMundo", WLOGIN_MUNDO_ATUAL)
 	end
 	if WBOT_ENTRA_PEDIDO == nil or agora - WBOT.entraDesde < WBOT_ENTRA_START then return end
 	local nome = WBOT_ENTRA_PEDIDO

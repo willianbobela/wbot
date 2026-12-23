@@ -74,7 +74,10 @@ class Emu:
 
     def _val(self, op):
         if op.type == x86.X86_OP_REG:
-            return self.r[self.ins.reg_name(op.reg)]
+            n = self.ins.reg_name(op.reg)
+            if n in ("al", "cl", "dl", "bl"):               # v2.214
+                return self.r["e" + n[0] + "x"] & 0xFF
+            return self.r[n]
         if op.type == x86.X86_OP_IMM:
             return op.imm & 0xFFFFFFFF
         a = self._ea(op)
@@ -141,12 +144,14 @@ class Emu:
                 v = a + b if m == "add" else a - b
                 self._por(ops[0], v)
                 self.zf = (v & 0xFFFFFFFF) == 0
+                self.cf = v > 0xFFFFFFFF or v < 0
             elif m in ("inc", "dec"):
                 v = (self._val(ops[0]) + (1 if m == "inc" else -1)) & 0xFFFFFFFF
                 self._por(ops[0], v)
                 self.zf = v == 0
-            elif m == "xor":
-                v = self._val(ops[0]) ^ self._val(ops[1])
+            elif m in ("xor", "or", "and"):   # v2.205: or/and (convite de time)
+                a, b = self._val(ops[0]), self._val(ops[1])
+                v = a ^ b if m == "xor" else (a | b if m == "or" else a & b)
                 self._por(ops[0], v)
                 self.zf, self.cf = v == 0, False
             elif m == "test":
@@ -166,6 +171,33 @@ class Emu:
                 prox = self.pop()
                 if ops:
                     self.r["esp"] = (self.r["esp"] + ops[0].imm) & 0xFFFFFFFF
+            elif m in ("movss", "subss", "mulss", "addss", "comiss"):   # v2.214 (montar_npc): xmm como numero
+                x = self.__dict__.setdefault("xmm", {})
+
+                def fv(op):
+                    if op.type == x86.X86_OP_REG:
+                        return x.get(ins.reg_name(op.reg), 0.0)
+                    return struct.unpack("<f", self.ler(self._ea(op), 4))[0]
+                b = fv(ops[1])
+                if m == "comiss":
+                    a = fv(ops[0])
+                    self.zf, self.cf = a == b, a < b
+                elif ops[0].type == x86.X86_OP_MEM:
+                    self.escrever(self._ea(ops[0]), struct.pack("<f", b))
+                else:
+                    a = fv(ops[0])
+                    x[ins.reg_name(ops[0].reg)] = {"movss": b, "subss": a - b, "mulss": a * b, "addss": a + b}[m]
+            elif m == "cvttsd2si":
+                self._por(ops[0], int(struct.unpack("<d", self.ler(self._ea(ops[1]), 8))[0]))
+            elif m == "pause":
+                pass
+            elif m == "mul":                                # v2.225: id de 64 bits (WBOTY / WBOTZ)
+                v = self.r["eax"] * self._val(ops[0])
+                self.r["eax"], self.r["edx"] = v & 0xFFFFFFFF, (v >> 32) & 0xFFFFFFFF
+            elif m == "imul":
+                self._por(ops[0], self._val(ops[1]) * self._val(ops[2]))
+            elif m == "adc":
+                self._por(ops[0], self._val(ops[0]) + self._val(ops[1]) + (1 if self.cf else 0))
             elif m == "rep stosb":
                 while self.r["ecx"]:
                     self.escrever(self.r["edi"], bytes([self.r["eax"] & 0xFF]))

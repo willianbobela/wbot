@@ -215,6 +215,26 @@ end
 -- v1.185: time no modo Quest (pedido do usuario): o lider (capitao) faz a rota de quests; os membros pegam a mesma quest
 -- (se der), senao acompanham o lider e ajudam (o Sync da v1.119-1.148, religado so para isso; WBotTimeQuest = "0"
 -- desliga). Quest aceita e DESMARCADA no painel de qualquer um do time = todos ignoram (wbot_qdes_<nome>.txt).
+-- v2.221 (usuario: Char25 com uma quest marcada, "Start quests", foi pegar a 459 do lider e entrou na cave dela: "era so
+-- ele completar a quest"): caixa "Team: do the leader's quests" (cbQLider, WBotQLider, desligada por padrao) no OPTIONS
+-- da aba Quest. Desligada, o membro no modo Quest faz so as quests dele, sem seguir o lider, e o lider nao espera por
+-- ele (nao grava o wbot_sync_). Quem segue pelo Follow nao muda.
+function WBOT_QLiderLigado()
+	return WBOT_GetCfg("WBotQLider") == "1"
+end
+
+function WBOT_QSozinho()   -- modo Quest por conta propria (so vale para quem nao e o capitao)
+	return WBOT.ligado and WBOT.modoQuest and not WBOT_SyncLigado() and not WBOT_QLiderLigado()
+end
+
+function WBOT_QLiderClique(self)
+	WBOT_SetCfg("WBotQLider", (self:getChecked() == true) and "1" or "0")
+	-- comeca limpo: larga o que estava fazendo pelo lider (ou por conta propria)
+	WBOT.syncQ, WBOT.syncAcompanha, WBOT.syncSoEntrega, WBOT.qAtual = nil, nil, nil, nil
+	if WBOT.qProx and WBOT.qProx.sync then WBOT.qProx = nil end
+	if WBOT.ligado and WBOT.modoQuest then WBOT_IrFim() end
+end
+
 function WBOT_TimeQuestLigado()
 	return WBOT_GetCfg("WBotTimeQuest") ~= "0"
 end
@@ -461,6 +481,13 @@ function WBOT_SyncTick(agora)
 	WBOT_SYNC.prox = agora + WBOT_SYNC_GRAVA
 	local me = WBOT_CfgNome()
 	if me == nil or io == nil or io.open == nil then return end
+	if WBOT_QSozinho() and WBOT_TimeQuestLigado() then   -- v2.221: por conta propria: o lider nao me espera
+		local ms, lid = WBOT_SyncTime()
+		if lid and lid ~= me then
+			pcall(WBOT_QTemGravar, agora, me)
+			return
+		end
+	end
 	local c, x, y = WBOT_Posicao()
 	local i = 0
 	if WBOT.ligado and WBOT.qRota and WBOT.qRota.cena == c and agora < (WBOT.rotaCaveAte or 0) then i = WBOT.qRota.i end
@@ -500,6 +527,7 @@ function WBOT_SyncPapel(agora)
 	local membros, lider, me = WBOT_SyncTime()
 	if lider == nil or me == nil then return nil end
 	if lider == me then return "lider", nil, membros end
+	if WBOT_QSozinho() then return nil end   -- v2.221
 	return "membro", WBOT_SyncLer(agora, lider), membros, lider
 end
 
@@ -540,7 +568,7 @@ function WBOT_SyncEspera(agora, R, membros, cena, p)
 	local quem = WBOT_SyncFalta(agora, membros, cena, p)
 	if quem == nil then return false end
 	if R.syncPonto ~= R.i then R.syncPonto, R.syncDesde = R.i, agora end
-	if agora - (R.syncDesde or agora) >= WBOT_SYNC_ESPERA_MAX then return false end
+	if agora - (R.syncDesde or agora) >= (membros.espera or WBOT_SYNC_ESPERA_MAX) then return false end
 	WBOT_Estado((membros.caveTime and "Team: waiting " or "Sync: waiting ") .. quem)
 	return true
 end
@@ -911,6 +939,18 @@ function WBOT_SyncMontar(agora, lider, d)
 	if c and WBOT_FollowEhCave and WBOT_FollowEhCave(c) then return end
 	local _, _, _, montLider = WBOT_FollowLerLuta(agora, lider)
 	local quer
+	local lento = WBOT_MontaTempo() > 1 and not WBOT_Montado()
+	-- v2.217: montaria lenta: parado ate o efeito aparecer (andar cancela); true = o membro nao anda neste tick
+	if lento and WBOT.syncMontando and agora < WBOT.syncMontando and agora >= (WBOT.hpCaiuAte or 0) then return true end
+	WBOT.syncMontando = nil
+	if montLider ~= true and lento and d > WBOT_SYNC_MONTA_LONGE then   -- v2.217: montaria lenta so com ele fora da visao
+		local id
+		for i = 1, 4 do
+			local ok, _, oid, _, _, _, _, nome = pcall(uiTeamGetMemberInfo, i)
+			if ok and nome ~= nil and tostring(nome) == lider then id = oid end
+		end
+		if WBOT_LiderVisto(agora, lider, id, d) ~= false then return end
+	end
 	if d > WBOT_SYNC_MONTA_LONGE or montLider == true then quer = true
 	elseif montLider == false then quer = false
 	else return end
@@ -931,8 +971,10 @@ function WBOT_SyncMontar(agora, lider, d)
 		WBOT_Desmontar(agora)
 	end
 	WBOT.syncMontaN = (WBOT.syncMontaN or 0) + 1
-	WBOT.syncMontaProx = agora + 4
+	WBOT.syncMontaProx = agora + (quer and WBOT_MontaEspera() or 4)
+	if quer and lento then WBOT.syncMontando = agora + WBOT_MontaTempo() + 1 end
 	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST team mount: %s (leader %s, %s mounted=%s)", quer and "mount" or "dismount", lider, tostring(math.floor(d)), tostring(montLider))) end
+	return WBOT.syncMontando ~= nil
 end
 
 function WBOT_SyncQuest(agora)
@@ -1037,7 +1079,7 @@ function WBOT_SyncQuest(agora)
 		-- sozinho; sem nenhuma, espera o lider ali (antes caia no fluxo normal: desligava ou cacava longe do time)
 		WBOT.syncQ, WBOT.syncAcompanha, WBOT.syncSoEntrega = nil, nil, nil
 		if WBOT_QTemPropria(agora) then return false end
-		if WBOT_Apanhando(agora) then
+		if WBOT_Apanhando(agora) and not WBOT_Correndo(agora) then
 			WBOT.ini = {c, x, y}
 			return "cacar"
 		end
@@ -1116,7 +1158,7 @@ function WBOT_SyncQuest(agora)
 	-- v2.52 (print do usuario: em time so um personagem catava os itens de quest): o membro ajudava o lider e, com o
 	-- mob morto, ia direto a "with the leader" sem passar pelo WBOT_Loot da caca. Corpo do alvo morto (ou loot em
 	-- andamento) = devolve a caca, que abre o corpo e pega
-	if WBOT.loot or (WBOT_LootLigado() and ((tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid])
+	if WBOT.loot or (WBOT_LootLigado() and WBOT_LootFilaTem(agora)) or (WBOT_LootLigado() and ((tid and tid ~= 0 and thp and thp <= 0 and not WBOT.lootados[tid])
 			or (WBOT.ultimoAlvo and not WBOT.lootados[WBOT.ultimoAlvo] and (tid == nil or tid == 0)))) then
 		WBOT.ini = {c, x, y}
 		return "cacar"
@@ -1126,7 +1168,7 @@ function WBOT_SyncQuest(agora)
 	-- apanhando: luta perto do lider ou com um alvo vivo; longe dele e sem alvo, volta para o lider (o mob que vier
 	-- atras apanha do time junto; antes o membro cacava ali para sempre: cada TAB puxava outro mob)
 	local alvoVivo = tid and tid ~= 0 and thp and thp > 0
-	if WBOT_Apanhando(agora) and (d <= WBOT_SYNC_SEGUIR or alvoVivo) then
+	if WBOT_Apanhando(agora) and not WBOT_Correndo(agora) and (d <= WBOT_SYNC_SEGUIR or (alvoVivo and WBOT_FbLigado())) then   -- v2.228
 		WBOT.ini = {c, x, y}
 		WBOT_Estado("Sync: fighting attacker")
 		return "cacar"
@@ -1144,7 +1186,11 @@ function WBOT_SyncQuest(agora)
 		WBOT.ini = {c, x, y}
 		return "cacar"
 	end
-	pcall(WBOT_SyncMontar, agora, liderNome, d)   -- v1.189
+	local okMt, rMt = pcall(WBOT_SyncMontar, agora, liderNome, d)   -- v1.189
+	if okMt and rMt then   -- v2.217
+		WBOT_Estado("Sync: mounting")
+		return true
+	end
 	-- v2.2: faixa de folga (junto do lider, so volta a andar a mais de 1,8x WBOT_SYNC_JUNTO)
 	local limJunto = WBOT.syncJunto and WBOT_SYNC_JUNTO * 1.8 or WBOT_SYNC_JUNTO
 	WBOT.syncJunto = d <= limJunto
@@ -1154,7 +1200,7 @@ function WBOT_SyncQuest(agora)
 		-- WBOT_FOLLOW_TELE_MIN) tambem na mesma cena usa o planejador de viagem (estacoes de teleporte, Return Charm), o
 		-- mesmo do lider; o destino vai arredondado (WBOT_SYNC_TELE_GRADE) para o plano nao recomecar a cada passo dele
 		local g = WBOT_SYNC_TELE_GRADE
-		local destino = {L[1], math.floor(L[3] / g + 0.5) * g, math.floor(L[4] / g + 0.5) * g, "leader"}
+		local destino = {L[1], math.floor(L[3] / g + 0.5) * g, math.floor(L[4] / g + 0.5) * g, "leader", ganho = WBOT_FOLLOW_GANHO}
 		if L[1] ~= c then
 			WBOT_QIr(agora, {L[1], L[3], L[4], "leader"})
 		elseif (d > WBOT_FOLLOW_TELE_MIN or (WBOT.follow and WBOT.follow.tele)) and WBOT_QViagem(agora, destino) then

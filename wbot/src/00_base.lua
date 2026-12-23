@@ -8,13 +8,18 @@
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.182"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "2.237"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 -- v2.177: o -wbotr recarrega com o bot parado; se estava ligado, o tick liga de novo (o Char6 parou de cacar
 -- depois do -wbotr das 02:56 de 09/12)
 WBOT_RELIGAR = nil
-if WBOT and WBOT.ligado then WBOT_RELIGAR = {quest = WBOT.modoQuest, rota = WBOT.qPorRota} end   -- @carga-anterior
+-- v2.191/2.225: volta depois da queda (frm_wbot_fila.lua, WLOGIN_Reativar): liga como estava
+if WLOGIN_RELIGAR and WLOGIN_RELIGAR.t and os and os.time and os.time() - WLOGIN_RELIGAR.t < 60 then WBOT_RELIGAR = WLOGIN_RELIGAR end
+-- v2.234: "Reset" do menu do time (54_ordens): liga mesmo se estava parado
+if WBOT_ORDEM_RELIGAR and os and os.time and os.time() - WBOT_ORDEM_RELIGAR.t < 30 then WBOT_RELIGAR = WBOT_ORDEM_RELIGAR end   -- @carga-anterior
+WBOT_ORDEM_RELIGAR = nil
+if WBOT and WBOT.ligado then WBOT_RELIGAR = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay} end   -- @carga-anterior
 
 WBOT = {
 	ligado = false,
@@ -39,6 +44,8 @@ function WBOT_Agora()
 end
 
 function WBOT_Estado(texto)
+	-- v2.228: andando sem revidar (Fight back desligado / voltando depois de morrer): o status diz isso
+	if texto and WBOT.fbAvisoAte and WBOT_Agora() < WBOT.fbAvisoAte then texto = WBOT.fbAvisoTxt end
 	WBOT.estadoTick = texto   -- v2.0: vigia de loop (03_alvo) olha o ultimo estado de cada tick
 	WBOT.estadoTexto = texto
 	if WBOT.minimizado then   -- v2.3: janela minimizada: status no titulo
@@ -48,8 +55,12 @@ function WBOT_Estado(texto)
 	-- v1.58: no log, so quando muda (os numeros nao contam: "Cave path 3/78 (12)" igual a "Cave path 3/78 (11)")
 	if WBOT_Log and texto then
 		local chave = string.gsub(tostring(texto), "[%d%.%-]+", "#")
-		if WBOT.logEstado ~= chave then
+		-- v2.228: com o tick rapido os pares de estado da luta enchiam o log: o mesmo estado no maximo a cada 3 s
+		WBOT.logEstT = WBOT.logEstT or {}
+		local ag = WBOT_Agora()
+		if WBOT.logEstado ~= chave and ag - (WBOT.logEstT[chave] or -99) >= 3 then
 			WBOT.logEstado = chave
+			WBOT.logEstT[chave] = ag
 			pcall(WBOT_Log, "STATE " .. tostring(texto))
 		end
 	end
@@ -166,7 +177,7 @@ end
 
 -- v1.180: o -wbotlog nao funciona no client oficial (nenhum wbot_log_* foi criado); estas linhas vao sempre para o
 -- arquivo do WBOT_FollowLog (estado do bot, rota da cave, quests, follow)
-WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET"}
+WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET", "ASTAR", "RECON", "RUN", "ORDER"}
 function WBOT_Log(txt)
 	local t0 = tostring(txt)
 	for _, pf in ipairs(WBOT_LOG_SEMPRE) do

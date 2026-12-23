@@ -48,6 +48,13 @@ end
 -- indice, nome, motivo (quando nao ha quem entrar)
 function WLOGIN_Escolher()
 	local n = WLOGIN_Quantos()
+	-- v2.191/2.225: volta depois da queda: sempre o mesmo personagem (mesmo com Off ou sem marca)
+	if WLOGIN_REATIVAR and WLOGIN_REATIVAR ~= "" then
+		for i = 0, n - 1 do
+			local nome = WLOGIN_Personagem(i)
+			if nome and string.lower(nome) == string.lower(WLOGIN_REATIVAR) then return i, nome end
+		end
+	end
 	if WLOGIN.modo == "off" then return nil, nil, "Off" end
 	local pos = WLOGIN_INDICE[WLOGIN.modo]
 	if pos then
@@ -138,7 +145,7 @@ function WLOGIN_Tick(self, delta)
 		WLOGIN_Caixa(self, nil)
 		return
 	end
-	if W.modo == "off" then WLOGIN_Cancelar(); return end
+	if W.modo == "off" and not (WLOGIN_REATIVAR and WLOGIN_REATIVAR ~= "") then WLOGIN_Cancelar(); return end
 	if W.fase == nil then
 		local i, nome, motivo = WLOGIN_Escolher()
 		if i == nil then
@@ -182,6 +189,53 @@ end
 -- ===== opcional: abrir o WBOT e dar Start ao chegar no mundo =====
 -- Nao ha chat nem widget nosso no mundo ainda: embrulha por um instante uma funcao que o jogo chama o tempo todo no
 -- mundo (coordenadas do minimapa) e devolve a original assim que o WBOT foi pedido.
+-- v2.191/2.225: o WBOT.bat entrou de novo depois da queda ("jogar ... R"): o bot volta como estava (WBotVivo do cfg,
+-- gravado a cada 10 s com o bot ligado e apagado no Stop). Devolve true se cuidou do Start.
+function WLOGIN_Reativar(eu, cfg)
+	local alvo = WLOGIN_REATIVAR
+	if alvo == nil then return false end
+	if alvo ~= "" and string.lower(alvo) ~= string.lower(eu) then return false end
+	WLOGIN_REATIVAR = nil
+	local _, _, t, mundo, modo = string.find(cfg.WBotVivo or "", "^(%d+);(.-);(%a*)$")
+	if t == nil then return false end                 -- o bot estava parado: nada a ligar
+	if os.time() - tonumber(t) > 86400 then return false end
+	local R = {quest = string.find(modo, "q") ~= nil, rota = string.find(modo, "r") ~= nil, recon = true}
+	pcall(uiClientMsg, "WBOT: reconnected after the drop, starting the bot again" .. (R.quest and " (quests)" or ""), true)
+	if WBOT_Tick ~= nil and WBOT ~= nil then
+		if not WBOT.ligado then WBOT_RELIGAR = R end   -- o WBOT continua carregado: o tick liga de novo
+		return true
+	end
+	R.t = os.time()
+	WLOGIN_RELIGAR = R
+	uiSendTestEvent("WBOTR")
+	return true
+end
+
+-- v2.233 (Char21/Char23, 23/12: reabertos depois da queda e o bot veio desligado): o embrulho da funcao do minimapa nunca
+-- disparou no client oficial. Quem chama agora e o frm_wbot_sys.lua (WSYS_Chegou), que o jogo carrega ao entrar no
+-- mundo; o embrulho fica de reserva. Vale uma vez por entrada.
+function WLOGIN_Chegou(eu)
+	local alvo = WLOGIN_ALVO
+	if alvo == nil and WLOGIN_REATIVAR == nil then return end
+	WLOGIN_ALVO = nil
+	local volta = WLOGIN_REATIVAR ~= nil
+	local function diz(t) if WCONTA_Log then pcall(WCONTA_Log, "in the world with " .. tostring(eu) .. ": " .. t) end end
+	local cfg = WLOGIN_Cfg(eu)
+	if WLOGIN_Reativar(eu, cfg) then diz("starting the bot again as it was"); return end   -- volta depois da queda
+	WLOGIN_REATIVAR = nil
+	if volta then diz("the bot was stopped before the drop: not starting it") end
+	if eu ~= alvo or cfg.WBotEntraStart ~= "1" then return end
+	-- v2.184: o wbot_<nome>.cfg e por nome; o mesmo nome em outro mundo (ex.: personagem de teste) nao da Start
+	if WLOGIN_MUNDO_ATUAL == nil or cfg.WBotEntraMundo == nil or cfg.WBotEntraMundo ~= WLOGIN_MUNDO_ATUAL then
+		pcall(uiClientMsg, "WBOT: auto Start skipped (" .. tostring(WLOGIN_MUNDO_ATUAL) .. " is not the world saved for " .. eu .. ": " .. tostring(cfg.WBotEntraMundo) .. ")", true)
+		return
+	end
+	if volta then return end       -- parado com Stop antes da queda: nem o "+ Start" liga
+	diz("auto Start")
+	WBOT_ENTRA_PEDIDO = eu
+	if WBOT_OnTick == nil and WBOT_Tick == nil then uiSendTestEvent("WBOTR") end
+end
+
 function WLOGIN_Mundo(nome)
 	local chave = "layWorld_frmMapEx_lbUserPos_OnUpdate"
 	local orig = getfenv(0)[chave]
@@ -199,8 +253,6 @@ function WLOGIN_Mundo(nome)
 		getfenv(0)[chave] = orig
 		WLOGIN_EMBRULHO = nil
 		WLOGIN_Cancelar()
-		if eu ~= WLOGIN_ALVO or WLOGIN_Cfg(eu).WBotEntraStart ~= "1" then return end
-		WBOT_ENTRA_PEDIDO = eu
-		if WBOT_OnTick == nil and WBOT_Tick == nil then uiSendTestEvent("WBOTR") end
+		WLOGIN_Chegou(eu)
 	end
 end

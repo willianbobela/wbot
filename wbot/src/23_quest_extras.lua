@@ -164,7 +164,7 @@ function WBOT_QFalaNaCave(agora, cena)
 		return true
 	end
 	-- apanhando no caminho (secao CAVE): luta antes
-	if agora < (WBOT.atacadoAte or 0) and WBOT_GetCfg("WBotCvAtac") ~= "0" then
+	if agora < (WBOT.atacadoAte or 0) and WBOT_FbRevida(agora, true) then
 		WBOT.ini = {cc, cx, cy}
 		WBOT_IrFim()
 		return false

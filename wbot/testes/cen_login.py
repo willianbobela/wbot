@@ -10,6 +10,7 @@
   login_lista_contas      a lista (ordem, cor das logadas, paginas, ocultar, minimizar, avisos so com o quadro na tela)
 """
 import os
+import time
 import struct
 import sys
 import tempfile
@@ -19,7 +20,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.join(AQUI, "..", "..")
 sys.path.insert(0, AQUI)
 sys.path.insert(0, os.path.join(AQUI, "..", "_libs"))
-sys.path.insert(0, os.path.join(RAIZ, "inlay"))
+sys.path.insert(0, os.path.join(RAIZ, "release", "WBOT"))
 from emu_x86 import Emu  # noqa: E402
 
 
@@ -37,8 +38,8 @@ class Relatorio:
 
 
 def _wbc():
-    sys.path.insert(0, os.path.join(RAIZ, "inlay"))
-    spec = importlib.util.spec_from_file_location("wbc_login", os.path.join(RAIZ, "inlay", "wbot_client.py"))
+    sys.path.insert(0, os.path.join(RAIZ, "release", "WBOT"))
+    spec = importlib.util.spec_from_file_location("wbc_login", os.path.join(RAIZ, "release", "WBOT", "wbot_client.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -144,8 +145,8 @@ class ClientEmu:
     CAVE = 0x30000000
     LAY, OBJ, EDT = 0x50000000, 0x50001000, 0x50002000
 
-    def __init__(self, wbc, L=None):
-        self.wbc, self.p = wbc, wbc.OFICIAL_6403
+    def __init__(self, wbc, L=None, p=None):
+        self.wbc, self.p = wbc, (p or wbc.OFICIAL_6403)
         self.e = Emu()
         self.L = L or _lua()
         if L is None:
@@ -160,10 +161,11 @@ class ClientEmu:
         e.escrever(self.CAVE + 0x380, b"".join(wbc.SENHA_NOMES))
         self.tela(True)
         e.p32(self.LAY, p["login_vt"])
-        e.p32(self.LAY + 0x2AC, self.OBJ)
+        e.p32(self.LAY + p.get("login_script", 0x2AC), self.OBJ)
         e.p32(self.LAY + 0xC4, self.EDT)
         e.stubs[p["lua_chama"]] = self._lua_chama
-        e.stubs[p["senha_letra"]] = self._letra
+        if p.get("senha_letra"):
+            e.stubs[p["senha_letra"]] = self._letra
         e.stubs[p["ok_login"]] = self._ok
 
     def tela(self, sim):
@@ -209,11 +211,11 @@ def login_senha_nativa():
     wbc.montar_tab(a, p, 0x20001000, 0x20002000)
     wbc.montar_chat(a, p, 0x20002000, 0x20003000, 0x20004000)
     cod = a.bytes()
-    r.checa(bytes.fromhex("80f94a") in cod and bytes.fromhex("80f947") not in cod and bytes.fromhex("80f948") not in cod,
-            "uiSendTestEvent tem o WBOTJ e nao tem mais o WBOTG/WBOTH (ler/inserir no campo)")
+    r.checa(bytes.fromhex("80f94a") in cod and bytes.fromhex("80f948") not in cod,
+            "uiSendTestEvent tem o WBOTJ e nao tem mais o WBOTH (inserir no campo)")
     r.checa(wbc.PATCH_VER >= b"WBOTP2180", "marca do patch nova (os clients sao refeitos)")
     C = ClientEmu(wbc)
-    senha = "Bobela#2025x"
+    senha = "Testes#99abx"
     # estado sujo: falsas presas (jogo atras) e uma tentativa anterior na copia escondida
     C.L.execute("PE_LIGADO = true; math.randomseed(3)")
     for i, ch in enumerate("abc"):
@@ -266,6 +268,64 @@ def login_senha_nativa():
     return r
 
 
+def login_senha_nimbus():
+    """v2.210: o client Nimbus (003) tem o mesmo script de protecao; WBOTJ com os enderecos dele, sem desenhar letra
+    (os asteriscos vao pelo Lua), e o menu de entrada gravado nos XML do client."""
+    r = Relatorio("Login Nimbus: senha salva pelo WBOTJ + menu de entrada permanente")
+    wbc = _wbc()
+    p = wbc.NIMBUS
+    a = wbc.Asm(0x20000000)
+    wbc.montar_tab(a, p, 0x20001000)
+    r.checa(bytes.fromhex("80f94a") in a.bytes(), "uiSendTestEvent do Nimbus tem o WBOTJ")
+    C = ClientEmu(wbc, p=p)
+    senha = "Teste1#88"
+    C.L.execute("PE_LIGADO = true; math.randomseed(5)")
+    for i, ch in enumerate("zz"):
+        C.L.globals().OnKC(0, i, 3, ord(ch))
+        C.L.globals().LGS_Eventos(False)
+    C.L.execute("PE_LIGADO = false")
+    C.e.escrever(C.DIAG + 0x130, senha.encode("latin-1"))
+    C.wbotj("1")
+    r.checa(C.status() == 0x100 + len(senha), "status = 0x100 + %d (%#x)" % (len(senha), C.status()))
+    r.checa(C.campo == "", "sem desenhar letra no campo (Nimbus: asteriscos pelo Lua)")
+    r.checa(C.oks == 1 and C.enviadas == [senha], "OK com a senha exata pelo script (%s)" % C.enviadas)
+    mem = {p["lua_chama"]: p["lua_chama_orig"], p["ok_login"]: p["ok_login_orig"],
+           p["pe_fn"]: p["pe_orig"], p["si_fn"]: p["si_orig"]}
+    ler0 = wbc.ler
+    wbc.ler = lambda h, ad, n: mem.get(ad, bytes(n))[:n]
+    try:
+        r.checa(wbc.com_senha(1, p), "bytes do 003 conferidos: recurso ligado")
+        mem[p["ok_login"]] = bytes(8)
+        r.checa(not wbc.com_senha(1, p), "003 diferente: sem o recurso")
+    finally:
+        wbc.ler = ler0
+    # menu de entrada nos XML (copia dos XML reais do 003)
+    import shutil, tempfile, xml.etree.ElementTree as ET
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    import nimbus_menu
+    c003 = os.path.join(RAIZ, "..", "Nimbus Talisman Client (With Path 11 include) - Copia (3)")
+    tmp = tempfile.mkdtemp()
+    os.makedirs(os.path.join(tmp, "ui"))
+    for n in ("lay_login.xml", "lay_select_character2.xml", "Frm_gamewatting.xml"):
+        shutil.copyfile(nimbus_menu.achar(os.path.join(c003, "ui"), n), os.path.join(tmp, "ui", n))
+    nimbus_menu.instalar(tmp)
+    r.checa(nimbus_menu.instalar(tmp) == [], "instalar de novo nao muda nada (sem duplicar)")
+    for n, w in (("lay_login.xml", "wbWConta"), ("lay_select_character2.xml", "wbWMundo"),
+                 ("lay_select_character2.xml", "wbWLogin2"), ("Frm_gamewatting.xml", "wbWLogin")):
+        f = os.path.join(tmp, "ui", n)
+        raiz = ET.parse(f).getroot()
+        r.checa(len([x for x in raiz.iter("Widget") if x.get("Name") == w]) == 1, "%s tem 1 %s" % (n, w))
+    t = open(os.path.join(tmp, "ui", "lay_login.xml"), encoding="utf-8").read()
+    r.checa("WCONTA_NIMBUS = true" in t and "@DIR@" not in t, "lista Accounts marcada como Nimbus, caminhos ui/")
+    shutil.rmtree(tmp, True)
+    # Lua: no Nimbus os asteriscos vao pelo SetText antes do WBOTJ
+    fonte = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fila", "frm_wbot_contas.lua"),
+                 encoding="latin-1").read()
+    r.checa("if WCONTA_NIMBUS and n and n > 0 then WCONTA_PorTexto(WCONTA_Campo(\"edtPassword\"), string.rep(\"*\", n))"
+            in fonte, "WCONTA_Entregar poe n asteriscos no Nimbus")
+    return r
+
+
 # --- WBOT.bat (wbot_login.Gerente) com memoria e client falsos
 class AmbFalso:
     def __init__(self, pasta, e=None):
@@ -297,6 +357,23 @@ class AmbFalso:
     def abrir_client(self, pasta, linha):
         self.abertos.append(linha)
         return 900 + len(self.abertos)
+
+    def fechar_client(self, pid):
+        self.fechados = getattr(self, "fechados", []) + [pid]
+        return True
+
+    # v2.225
+    def titulo_mundo(self, pid):
+        return getattr(self, "titulos", {}).get(pid)
+
+    def criado_em(self, h):
+        return getattr(self, "criados", {}).get(8, 555)
+
+    def em_sandbox(self, h):
+        return False
+
+    def saiu_de_proposito(self, pid):
+        return pid in getattr(self, "sairam", ())
 
     def tecla(self, vk):
         return self.teclas.get(vk, 0)
@@ -642,6 +719,84 @@ def login_lista_contas():
     return r
 
 
+def login_conectando():
+    """v2.193 (pedido do usuario): o OK do mundo sai rapido e, com "Connecting to the server, please wait a moment (N)"
+    por 18 s sem fila nem tela de personagens, o bot aperta o Cancel (Enter) e escolhe o mundo + OK de novo."""
+    import wbot_login as WL
+    r = Relatorio("Login: OK do mundo rapido e Cancel do Connecting em 18 s")
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    d = ui.replace(os.sep, "/") + "/"
+    L = _lua()
+    L.execute(r"""
+    CLIQUES = {}; TESTE = {}; SELLINE = -1; AGREE = true
+    function uiSendTestEvent(e) table.insert(TESTE, e) end
+    function uiGetglobal(n) return nil end
+    SAPI = {GetChild = function() return nil end}
+    """)
+    L.execute(open(os.path.join(AQUI, "..", "fila", "frm_wbot_contas.lua"), encoding="latin-1").read())
+    L.globals().WCONTA_DIR = d
+    L.execute(r"""
+    WCONTA.ficha = "C7"
+    WMUNDO_Clicar = function(w, dx, dy) table.insert(CLIQUES, w.nome) return true end
+    WMUNDO_Achar = function(l, nome) return 0 end
+    WMUNDO_Status = function() end
+    LISTA = {nome = "lista"}
+    function LISTA:SetSelect(i) SELLINE = i end
+    function LISTA:getSelectLine() return SELLINE end
+    OKB = {nome = "ok"}
+    CK = {nome = "agree"}
+    function CK:getChecked() return AGREE end
+    FR = true
+    WMUNDO_Lista = function() if FR then return {}, LISTA, OKB, CK end return nil end
+    WCONTA_Visivel = function() return true end
+    WMUNDO.pend = {cmd = "mundo", nome = "Ruby Lotus (NEW)"}
+    function PASSA(s) local n = math.floor(s / 0.1 + 0.5) for _ = 1, n do WMUNDO_Tick(nil, 100) end end
+    """)
+    L.execute("PASSA(0.1)")
+    L.execute("WMUNDO.pend = {cmd = 'mundo', nome = 'Ruby Lotus (NEW)'}")
+    L.execute("PASSA(1.0)")
+    cl = list(L.eval("CLIQUES").values())
+    r.checa(cl and cl[-1] == "ok", "OK clicado em ate 1 s depois do pedido (%s)" % cl)
+    r.checa(L.eval("WMUNDO.okT ~= nil"), "espera o Connecting depois do OK")
+    L.execute("PASSA(17)")
+    lq = open(d + "wbot_lq_C7.txt").read()
+    r.checa("cancelar" not in lq, "antes de 18 s nao cancela")
+    L.execute("PASSA(1.5)")
+    lq = open(d + "wbot_lq_C7.txt").read()
+    r.checa("\tcancelar" in lq, "18 s ainda na lista: pede o Cancel ao WBOT.bat")
+    L.execute("CLIQUES = {}; TESTE = {}; PASSA(3)")
+    cl = list(L.eval("CLIQUES").values())
+    te = list(L.eval("TESTE").values())
+    r.checa("WBOTX" in te and cl and cl[-1] == "ok", "depois do Cancel fecha as caixas e escolhe + OK de novo (%s %s)" % (te, cl))
+    # fila ou lista sumiu: nao cancela
+    L.execute("FR = false; PASSA(0.2); FR = true; PASSA(20)")
+    lq2 = open(d + "wbot_lq_C7.txt").read()
+    r.checa(lq2.count("cancelar") == lq.count("cancelar"), "saiu da lista (entrou): nao cancela mais")
+    # WBOT.bat: o pedido "cancelar" = Enter na janela do jogo
+    amb = AmbFalso(cli)
+    G = WL.Gerente(amb)
+    D = 0x20005000
+    vivos = {7: (1, D)}
+    t = [100.0]
+
+    def aviso(txt):
+        n = amb.e.ler(D + 12, 1)[0]
+        amb.e.escrever(D + 0x10, b"M" + txt.encode() + b"\0")
+        amb.e.escrever(D + 12, bytes([(n + 1) & 0xFF]))
+        G.passo(t[0], vivos)
+    for _ in range(3):
+        t[0] += 0.5
+        aviso("S\tC8\tL\tRuby Lotus (NEW)")
+    with open(os.path.join(ui, "wbot_lq_C8.txt"), "w", encoding="utf-8") as f:
+        f.write("1\tcancelar\n")
+    t[0] += 0.5
+    aviso("S\tC8\tL\tRuby Lotus (NEW)")
+    r.checa(amb.enters.count(7) == 1, "WBOT.bat aperta Enter (Cancel) uma vez (%s)" % amb.enters)
+    r.checa(WL.RE_MUNDO_ESPERA > 18 + 3, "reserva do WBOT.bat depois do Cancel do Lua (%s s)" % WL.RE_MUNDO_ESPERA)
+    return r
+
+
 def login_mundo_e_jogo():
     """v2.182 (pedidos do usuario): "+ Open" com o mundo escolhido na lista ("Open in:"); depois do mundo o bot entra
     no jogo pelo mesmo Auto enter do WBOT (frm_wbot_fila.lua: personagem marcado), senao o ultimo que entrou."""
@@ -748,4 +903,895 @@ def login_mundo_e_jogo():
     return r
 
 
-TODOS = [login_mundo_e_jogo, login_erro_antigo, login_senha_nativa, login_gerente, login_ponta_a_ponta, login_lista_contas]
+def login_mundo_da_conta():
+    """v2.184 (usuario, 09/12): a account5 tinha um personagem de teste criado no White Horse; depois de uma queda o
+    relogin foi para o White Horse (pasta de mundo mais nova), entrou com o Char30 nivel 1 de la e o WBOT deu Start
+    (o wbot_Char30.cfg e por nome e vale para os dois Char30)."""
+    import time as _t
+    import wbot_login as WL
+    r = Relatorio("Login: mundo da conta (personagem de teste noutro mundo)")
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    d = ui.replace(os.sep, "/") + "/"
+    for c, m in (("beta", "Ruby Lotus (NEW)"), ("beta", "White Horse"), ("delta", "White Horse"),
+                 ("delta", "Ruby Lotus (NEW)")):
+        os.makedirs(os.path.join(cli, "misc", "account", c, m, "Char30"))
+        open(os.path.join(cli, "misc", "account", c, m, "Char30", "client_user.ini"), "w").close()
+        _t.sleep(0.05)
+    with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+        f.write("beta\tB\ndelta\tD\n")
+    with open(os.path.join(ui, "wbot_mundo_contas.txt"), "w") as f:
+        f.write("beta\tWhite Horse\n")       # entrada velha/errada do arquivo antigo
+    amb = AmbFalso(cli)
+    G = WL.Gerente(amb)
+    C = G.contas_de(cli)
+    r.checa(C.mundo("beta") == "Ruby Lotus (NEW)",
+            "pasta: vale o 1o mundo da conta, nao o do personagem de teste (%s)" % C.mundo("beta"))
+    C.guardar_mundo_bot("delta", "Ruby Lotus (NEW)")
+    r.checa(C.mundo("delta") == "Ruby Lotus (NEW)", "mundo em que o bot entrou vem antes da pasta")
+    # client: o jogador escolheu Ruby na lista com a delta (sem tentativa); a conexao cai -> volta para Ruby
+    D = 0x20005000
+    t = [100.0]
+    vivos = {7: (1, D)}
+    G.passo(t[0], vivos)
+
+    def aviso(txt):
+        n = amb.e.ler(D + 12, 1)[0]
+        amb.e.escrever(D + 0x10, b"M" + txt.encode() + b"\0")
+        amb.e.escrever(D + 12, bytes([(n + 1) & 0xFF]))
+        G.passo(t[0], vivos)
+    for txt in ("L\tF1\tdelta", "S\tF1\tL\tRuby Lotus (NEW)", "S\tF1\t-\t"):
+        t[0] += 0.5
+        aviso(txt)
+    c = G.cli[7]
+    c.conta = "delta"
+    for txt in ("S\tF1\tL\tRuby Lotus (NEW)", "S\tF1\t-\t"):
+        t[0] += 0.5
+        aviso(txt)
+    C.guardar_mundo_bot("delta", "White Horse")        # mesmo com outro mundo guardado, o deste client vale
+    c.tent = None
+    c.queda(t[0])
+    r.checa(c.tent and c.tent["mundo"] == "Ruby Lotus (NEW)",
+            "queda sem tentativa: o mundo escolhido neste client (%s)" % (c.tent and c.tent["mundo"]))
+    # Lua: Start automatico so no mundo gravado do personagem
+    with open(d + "wbot_Char30.cfg", "w") as f:
+        f.write("WBotEntraStart=1\nWBotEntraMundo=Ruby Lotus (NEW)\n")
+    for mundo, esperado in (("White Horse", False), ("Ruby Lotus (NEW)", True), (None, False)):
+        W = _lua()
+        W.execute("MSG = nil; function uiClientMsg(m) MSG = m end; function uiSendTestEvent(e) end; "
+                  "QUADRO = nil; layWorld_frmMapEx_lbUserPos_OnUpdate = function() end; "
+                  "function uiGetMyInfo(k) return 'Char30' end")
+        W.globals().WLOGIN_DIR = d
+        W.execute(open(os.path.join(AQUI, "..", "fila", "frm_wbot_fila.lua"), encoding="latin-1").read())
+        W.globals().WLOGIN_MUNDO_ATUAL = mundo
+        W.execute("WBOT_OnTick = true; WLOGIN_Mundo('Char30'); for i = 1, 70 do layWorld_frmMapEx_lbUserPos_OnUpdate() end")
+        pediu = W.eval("WBOT_ENTRA_PEDIDO") == "Char30"
+        r.checa(pediu == esperado, "mundo %s: Start %s (%s)" % (mundo, "sim" if esperado else "nao", W.eval("MSG")))
+    return r
+
+
+def login_relogin_jogo():
+    """v2.185 (pedido do usuario): botao oficial "Re-Login" do menu System e reconectar quando a conexao cai dentro
+    do jogo (antes o OK da caixa "Connection interrupted" fechava o client)."""
+    import wbot_login as WL
+    r = Relatorio("Login: Re-Login e queda dentro do jogo")
+    wbc = _wbc()
+    p = wbc.OFICIAL_6403
+    DIAG, CAVE, XML = 0x20001000, 0x31000000, 0x31000400
+    a = wbc.Asm(0x20000000)
+    wbc.montar_tab(a, p, DIAG, 0x20002000)
+    wbc.montar_chat(a, p, 0x20002000, 0x20003000, 0x20004000)
+    r.checa(bytes.fromhex("80f947") in a.bytes(), "uiSendTestEvent tem o WBOTG (Re-Login)")
+    e = Emu()
+    a = wbc.Asm(CAVE)
+    ganchos, ok_novo, relogin = wbc.montar_jogo(a, p, DIAG, XML)
+    e.escrever(CAVE, a.bytes())
+    r.checa(sorted(g[0] for g in ganchos) == sorted([p["jogo_caixa"], p["jogo_ent"]]), "ganchos na caixa e na entrada")
+    ch = {"troca": [], "lost": 0, "fecha": 0}
+
+    def troca(em, ret):
+        ch["troca"].append((em.r["ecx"], em.cstr(em.arg(0))))
+        return 0, 4
+
+    def lost(em, ret):
+        ch["lost"] += 1
+        return 0, 0
+
+    def fecha(em, ret):
+        ch["fecha"] += 1
+        return 0, 8
+    e.stubs[p["troca_tela"]] = troca
+    e.stubs[p["jogo_lost"]] = lost
+    e.stubs[p["jogo_ok"]] = fecha
+    e.escrever(p["gs_start"], b"gs_start\0")
+    APP, GER, TELA = 0x52000000, 0x52001000, 0x52002000
+    e.p32(p["app"], APP); e.p32(APP + 4, GER); e.p32(GER + 0x60, TELA); e.p32(TELA, p["jogo_vt"])
+
+    def ok_caixa():
+        e.r["esp"] = 0x7FFF0000
+        e.push(0); e.push(0)
+        e.rodar(ok_novo)
+        return e.r["esp"] == 0x7FFF0000
+    r.checa(ok_caixa() and ch["fecha"] == 1 and not ch["troca"], "opcao desligada: o OK fecha o client (original)")
+    e.p32(DIAG + 0x1E0, 1)
+    r.checa(ok_caixa() and ch["troca"] == [(GER, b"gs_start")] and ch["fecha"] == 1 and e.u32(DIAG + 0x1E8) == 1,
+            "opcao ligada: o OK vai a tela de login (gs_start no gerente das telas) %s" % ch["troca"])
+    # Re-Login: so na tela do jogo
+    e.p32(DIAG + 0x1E0, 0)
+    txt = 0x60000000
+    e.escrever(txt, b"WBOTG\0")
+
+    def wbotg():
+        e.r["esp"] = 0x7FFF0000
+        e.push(txt)
+        e.rodar(relogin)
+        return e.r["esp"] == 0x7FFF0000 - 4
+    r.checa(wbotg() and ch["lost"] == 1 and e.u32(DIAG + 0x1E0) == 1 and e.u32(DIAG + 0x1DC) == 1,
+            "WBOTG: chama a rotina de conexao perdida do jogo e o OK passa a ir ao login")
+    e.p32(TELA, 0x12345678)
+    r.checa(wbotg() and ch["lost"] == 1, "WBOTG fora da tela do jogo: nao faz nada")
+    # bytes esperados
+    mem = {p["jogo_lost"]: p["jogo_lost_orig"], p["troca_tela"]: p["troca_tela_orig"], p["gs_start"]: b"gs_start\0",
+           p["jogo_ok"]: bytes.fromhex("6a0090e838b7c875c20800"), p["ui_filho"]: p["ui_filho_orig"],
+           p["jogo_ok_set"]: bytes.fromhex("bbb0b77a00"), p["jogo_caixa"]: p["jogo_caixa_orig"],
+           p["jogo_ent"]: p["jogo_ent_orig"]}
+    ler0 = wbc.ler
+    wbc.ler = lambda h, ad, n: mem.get(ad, bytes(n))[:n]
+    try:
+        r.checa("jogo_lost" in wbc.com_jogo(1, p), "client com os bytes esperados: recurso ligado")
+        mem[p["jogo_caixa"]] = b"\xE9" + bytes(4) + b"\x90\x90"
+        r.checa("jogo_lost" in wbc.com_jogo(1, p), "gancho ja posto por nos: aceita")
+        mem[p["jogo_lost"]] = bytes(6)
+        r.checa("jogo_lost" not in wbc.com_jogo(1, p), "client diferente: sem o recurso")
+    finally:
+        wbc.ler = ler0
+    # WBOT.bat: queda no jogo com a opcao ligada -> OK da caixa, login, mesmo mundo e personagem
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    os.makedirs(os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char30"))
+    open(os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char30", "client_user.ini"), "w").close()
+    with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+        f.write("beta\tB3ta\n")
+    amb = AmbFalso(cli)
+    G = WL.Gerente(amb)
+    D = 0x20005000
+    t = [100.0]
+    vivos = {7: (1, D)}
+    G.passo(t[0], vivos)
+
+    def aviso(txt):
+        n = amb.e.ler(D + 12, 1)[0]
+        amb.e.escrever(D + 0x10, b"M" + txt.encode() + b"\0")
+        amb.e.escrever(D + 12, bytes([(n + 1) & 0xFF]))
+        G.passo(t[0], vivos)
+
+    def passa(s, txt=None):
+        fim = t[0] + s
+        while t[0] < fim:
+            t[0] += 0.5
+            if txt:
+                aviso(txt)
+            else:
+                G.passo(t[0], vivos)
+    c = G.cli[7]
+    c.conta, c.tela = "beta", "jogo"
+    c.ult_mundo["beta"] = "Ruby Lotus (NEW)"
+    passa(1)
+    r.checa(amb.e.u32(D + 0x1E0) == 0, "v2.232: o OK da caixa fecha o client (e o WBOT.bat reabre)")
+    with open(os.path.join(ui, "wbot_reconectar.txt"), "w") as f:
+        f.write("0\n")
+    passa(1)
+    r.checa(amb.e.u32(D + 0x1E0) == 0, "opcao desligada no WBOT: o OK fecha o client")
+    amb.e.p32(D + 0x1D8, 1)
+    passa(3)
+    passa(6)
+    r.checa(not getattr(amb, "fechados", []) and c.tent is None, "queda com a opcao desligada: nao fecha nem reloga")
+    os.remove(os.path.join(ui, "wbot_reconectar.txt"))
+    amb.e.p32(D + 0x1D8, 2)
+    passa(3)
+    r.checa(not getattr(amb, "fechados", []), "queda com a opcao ligada: espera a saida por querer se identificar")
+    r.checa(c.tent and c.tent["fase"] == "voltar" and c.tent["mundo"] == "Ruby Lotus (NEW)" and not c.tent["so_sel"],
+            "tentativa: voltar, mesmo mundo, entra no personagem (%s)" % c.tent)
+    passa(1, "L\tF5\tbeta")
+    resp = _respostas(ui, "F5")
+    r.checa(resp and resp[-1][:2] == ["entrar", "beta"], "na tela de login: entra com a senha salva (%s)" % resp[-1:])
+    passa(1, "S\tF5\tL\tRuby Lotus (NEW)")
+    r.checa(["mundo", "Ruby Lotus (NEW)"] in _respostas(ui, "F5"), "escolhe o mesmo mundo")
+    passa(WL.JOGAR_ESPERA + 1, "S\tF5\t-\t")
+    r.checa(_respostas(ui, "F5")[-1][:2] == ["jogar", "Char30"], "entra no jogo com o mesmo personagem")
+    t[0] += WL.CONTA_LOGADA + 1
+    G.passo(t[0], vivos)
+    # Re-Login: para na selecao de personagem
+    n0 = len(amb.enters)
+    amb.e.p32(D + 0x1DC, 1)
+    amb.e.p32(D + 0x1D8, 3)
+    passa(3)
+    r.checa(len(amb.enters) > n0 and c.tent and c.tent["so_sel"], "Re-Login: aperta o OK e reloga (so ate a selecao)")
+    passa(1, "L\tF6\tbeta")
+    passa(1, "S\tF6\tL\tRuby Lotus (NEW)")
+    passa(WL.JOGAR_ESPERA + 3, "S\tF6\t-\t")
+    r.checa(c.tent is None and not any(x[0] == "jogar" for x in _respostas(ui, "F6")),
+            "Re-Login para na selecao de personagem (nao aperta Enter Game)")
+    # queda sem conta conhecida (WBOT.bat aberto com o jogo ja aberto): vale a conta do campo Account
+    c.conta = None
+    c.tela = "jogo"
+    amb.e.p32(D + 0x1D8, 4)
+    c.campo = None
+    n0 = len(getattr(amb, "fechados", []))
+    passa(8)
+    r.checa(len(getattr(amb, "fechados", [])) == n0, "conta desconhecida: nao fecha o client")
+    # Lua do menu System: o botao aparece e o clique (global ou a mensagem do XML) pede o WBOTG
+    L = _lua()
+    L.execute("""
+    ENV = {}; MSGS = {}
+    BOTAO = {vis = false}; function BOTAO:getVisible() return self.vis end; function BOTAO:Show() self.vis = true end
+    MENU = {vis = true}; function MENU:Hide() self.vis = false end
+    function uiGetglobal(n) if n == "layWorld.frmSystemMenuEx.btReturnSelectCharacter" then return BOTAO end
+      if n == "layWorld.frmSystemMenuEx" then return MENU end end
+    function uiSendTestEvent(e) table.insert(ENV, e) end
+    function uiClientMsg(m) table.insert(MSGS, m) end
+    layWorld_frmSystemMenuEx_btReturnSelectCharacter_OnLClick = function() uiClientMsg("request new version") end
+    """)
+    L.execute(open(os.path.join(AQUI, "..", "fila", "frm_wbot_sys.lua"), encoding="latin-1").read())
+    L.execute("WSYS_Tick(nil, 600)")
+    r.checa(L.eval("BOTAO.vis") is True, "botao Re-Login visivel")
+    L.execute("layWorld_frmSystemMenuEx_btReturnSelectCharacter_OnLClick(BOTAO)")
+    r.checa([x for x in L.globals().ENV.values() if x not in ("WBOTS", "WBOTP")] == ["WBOTG"] and L.eval("MENU.vis") is False, "clique: fecha o menu e WBOTG")
+    L.execute("uiClientMsg('request new version'); uiClientMsg('oi')")
+    r.checa([x for x in L.globals().ENV.values() if x not in ("WBOTS", "WBOTP")] == ["WBOTG", "WBOTG"] and list(L.globals().MSGS.values()) == ["oi"],
+            "mensagem antiga do botao vira Re-Login; outras mensagens seguem")
+    L.execute(open(os.path.join(AQUI, "..", "fila", "frm_wbot_sys.lua"), encoding="latin-1").read())
+    L.execute("WSYS.prox = 0; WSYS_Tick(nil, 600); uiClientMsg('oi2')")
+    r.checa(list(L.globals().MSGS.values()) == ["oi", "oi2"], "carregar de novo nao embrulha duas vezes")
+    return r
+
+
+def login_queda_reativa():
+    """v2.191 (pedido do usuario): queda dentro do jogo = entra de novo sem parar (Retry desligado, fila, Enter Game
+    repetido) e o bot volta como estava; o lider que caiu recebe a lideranca de volta (WBOTZ)."""
+    import wbot_login as WL
+    r = Relatorio("Login: queda no jogo religa o bot e devolve o lider")
+    wbc = _wbc()
+    p = wbc.OFICIAL_6403
+    # 1) WBOTZ<id>: c2s_team_elevate_captain {'I', &id} pelo canal do time (o mesmo parse do WBOTY e o mesmo envio do
+    #    aceite do convite; o emulador de teste nao tem registradores de 8 bits)
+    a = wbc.Asm(0x20000000)
+    wbc.montar_tab(a, p, 0x20001000, 0x20002000)
+    wbc.montar_chat(a, p, 0x20002000, 0x20003000, 0x20004000)
+    cod = a.bytes()
+    ev = p["capitao_evt"].to_bytes(4, "little")
+    k = cod.find(bytes.fromhex("80f95a"))
+    r.checa(k >= 0 and cod.find(b"\x68" + ev, k) > k and cod.find(bytes.fromhex("6a49"), k) > k,
+            "uiSendTestEvent tem o WBOTZ (c2s_team_elevate_captain {'I'})")
+    r.checa(wbc.PATCH_VER >= b"WBOTP2191", "marca do patch nova")
+    # 2) WBOT.bat: queda no jogo com Retry desligado = tenta sem parar; Enter Game repetido sem limite, com "R"
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    os.makedirs(os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char30"))
+    open(os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char30", "client_user.ini"), "w").close()
+    with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+        f.write("beta\tB3ta\n")
+    with open(os.path.join(ui, "wbot_contas_cfg.txt"), "w") as f:
+        f.write("retry=0\n")
+    amb = AmbFalso(cli)
+    G = WL.Gerente(amb)
+    D = 0x20005000
+    t = [100.0]
+    vivos = {7: (1, D)}
+    G.passo(t[0], vivos)
+
+    def aviso(txt):
+        n = amb.e.ler(D + 12, 1)[0]
+        amb.e.escrever(D + 0x10, b"M" + txt.encode() + b"\0")
+        amb.e.escrever(D + 12, bytes([(n + 1) & 0xFF]))
+        G.passo(t[0], vivos)
+
+    def passa(s, txt=None):
+        fim = t[0] + s
+        while t[0] < fim:
+            t[0] += 0.5
+            if txt:
+                aviso(txt)
+            else:
+                G.passo(t[0], vivos)
+    c = G.cli[7]
+    c.conta, c.tela = "beta", "jogo"
+    c.ult_mundo["beta"] = "Ruby Lotus (NEW)"
+    passa(1)
+    amb.e.p32(D + 0x1D8, 1)
+    passa(3)
+    r.checa(c.tent and c.tent.get("reativar"), "queda no jogo: tentativa marcada para religar o bot")
+    passa(1, "L\tF5\tbeta")
+    n1 = sum(1 for x in _respostas(ui, "F5") if x[0] == "entrar")
+    passa(WL.RE_ESPERA * 3 + 2, "L\tF5\tbeta")      # servidor ocupado: continua no login
+    n2 = sum(1 for x in _respostas(ui, "F5") if x[0] == "entrar")
+    r.checa(c.tent and n2 >= n1 + 2, "Retry desligado: a volta da queda tenta de novo (%d -> %d)" % (n1, n2))
+    passa(1, "S\tF5\tL\tRuby Lotus (NEW)")
+    passa(WL.JOGAR_ESPERA + WL.JOGAR_REPETE * (WL.JOGAR_VEZES + 2), "S\tF5\t-\t")   # fila / sem resposta
+    jog = [x for x in _respostas(ui, "F5") if x[0] == "jogar"]
+    r.checa(len(jog) > WL.JOGAR_VEZES and jog[-1] == ["jogar", "Char30", "R"] and c.tent,
+            "Enter Game repetido sem limite, com R (%d vezes)" % len(jog))
+    # tentativa normal (sem queda) continua parando
+    c.tent = {"conta": "beta", "t": t[0], "n": 1, "motivo": "x", "fase": "jogar", "mundo": "Ruby Lotus (NEW)",
+              "prox": 0.0, "jogar_n": WL.JOGAR_VEZES}
+    passa(1, "S\tF5\t-\t")
+    r.checa(c.tent is None, "login comum sem queda ainda para depois de %d Enter Game" % WL.JOGAR_VEZES)
+    # 3) Lua da tela de personagens: religa como estava
+    L = _lua()
+    L.execute("""
+    ENV = {}; MSGS = {}
+    function uiSendTestEvent(e) table.insert(ENV, e) end
+    function uiClientMsg(m) table.insert(MSGS, m) end
+    """)
+    L.execute(open(os.path.join(AQUI, "..", "fila", "frm_wbot_fila.lua"), encoding="latin-1").read())
+    L.execute("WLOGIN_MUNDO_ATUAL = 'Ruby Lotus (NEW)'; WLOGIN_REATIVAR = 'Char30'")
+    agora = int(time.time())
+    r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = '%d;Ruby Lotus (NEW);qr'})" % (agora - 5)) is True and
+            L.eval("WLOGIN_RELIGAR.quest and WLOGIN_RELIGAR.rota and WLOGIN_RELIGAR.recon") is True and
+            list(L.globals().ENV.values()) == ["WBOTR"], "estava no modo Quest pela rota: carrega o WBOT e religa igual")
+    L.execute("WLOGIN_REATIVAR = 'Char30'; WLOGIN_RELIGAR = nil")
+    r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = ''})") is False and L.eval("WLOGIN_RELIGAR") is None,
+            "bot estava parado (Stop apagou): nao liga")
+    L.execute("WLOGIN_REATIVAR = 'Char30'")
+    r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = '%d;White Horse;n'})" % agora) is True,
+            "mundo gravado diferente (ultimo destacado na lista): liga mesmo assim")
+    L.execute("WLOGIN_REATIVAR = nil")
+    r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = '%d;Ruby Lotus (NEW);n'})" % agora) is False,
+            "sem queda (WLOGIN_REATIVAR vazio): o login comum nao liga")
+    # v2.233 (Char21/Char23, 23/12: reabertos e o bot veio desligado): no jogo a funcao do minimapa nao chama o embrulho;
+    # quem religa e o frm_wbot_sys.lua, carregado ao entrar no mundo
+    def mundo(vivo, reativar, extra="", nome="Char30", embrulho=False):
+        M = _lua()
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "wbot_Char30.cfg"), "w") as f:
+            f.write("WBotVivo=%s\n%s" % (vivo, extra))
+        M.execute("""
+        ENV = {}; TELA = {vis = true}; function TELA:getVisible() return self.vis end; NOME = ''
+        function uiGetglobal(n) if n == "laySelectChar" then return TELA end end
+        function uiSendTestEvent(e) table.insert(ENV, e) end
+        function uiClientMsg(m) end
+        function uiGetMyInfo(k) return NOME end
+        """)
+        M.execute("WLOGIN_DIR = [[%s/]]" % d.replace(os.sep, "/"))
+        if embrulho:
+            M.execute("function layWorld_frmMapEx_lbUserPos_OnUpdate() end")
+        for n in ("frm_wbot_fila.lua", "frm_wbot_sys.lua"):
+            M.execute(open(os.path.join(AQUI, "..", "fila", n), encoding="latin-1").read())
+        M.execute("WLOGIN_MUNDO_ATUAL = 'Ruby Lotus (NEW)'")
+        if reativar:
+            M.execute("WLOGIN_REATIVAR = 'Char30'")
+        M.execute("WLOGIN_Mundo('Char30')")
+        M.execute("for i = 1, 20 do WSYS_Tick(nil, 600) end")
+        antes = len(M.globals().ENV)
+        M.execute("TELA.vis = false; NOME = '%s'; for i = 1, 20 do WSYS_Tick(nil, 600) end" % nome)
+        if embrulho:
+            M.execute("for i = 1, 100 do layWorld_frmMapEx_lbUserPos_OnUpdate() end")
+        return M, antes, sum(1 for x in M.globals().ENV.values() if x == "WBOTR")
+    vivo = "%d;Ruby Lotus (NEW);qr" % (agora - 300)
+    M, antes, n = mundo(vivo, True)
+    r.checa(antes == 0 and n == 1 and M.eval("WLOGIN_RELIGAR.quest and WLOGIN_RELIGAR.rota and WLOGIN_RELIGAR.recon") is True,
+            "v2.233: no mundo, carrega o WBOT e religa como estava, uma vez (%d, %d)" % (antes, n))
+    M, _, n = mundo(vivo, True, embrulho=True)
+    r.checa(n == 1, "o embrulho de reserva nao religa de novo (%d)" % n)
+    M, _, n = mundo("", True, "WBotEntraStart=1\nWBotEntraMundo=Ruby Lotus (NEW)\n")
+    r.checa(n == 0, "parado com Stop antes da queda: continua parado (%d)" % n)
+    M, _, n = mundo(vivo, False)
+    r.checa(n == 0 and M.eval("WBOT_ENTRA_PEDIDO") is None, "entrada comum sem '+ Start': nao liga")
+    M, _, n = mundo(vivo, False, "WBotEntraStart=1\nWBotEntraMundo=Ruby Lotus (NEW)\n")
+    r.checa(n == 1 and M.eval("WBOT_ENTRA_PEDIDO") == "Char30", "entrada com '+ Start' marcado: da o Start")
+    M, _, n = mundo(vivo, True, nome="Outro")
+    r.checa(n == 0, "entrou outro personagem: nao liga")
+    # 4) lider que caiu: quem ficou capitao devolve a lideranca quando ele volta
+    L2 = _lua()
+    L2.execute("""
+    WBOT = {ligado = false}; CFG = {}; LOGS = {}; ENV = {}
+    function WBOT_GetCfg(k) return CFG[k] end
+    function WBOT_SetCfg(k, v) CFG[k] = v end
+    function WBOT_CfgNome() return "Char31" end
+    function WBOT_Log(s) table.insert(LOGS, s) end
+    function uiSendTestEvent(e) table.insert(ENV, e) end
+    MEMB = {}
+    function uiTeamGetMemberInfo(n) local m = MEMB[n]; if m == nil then return nil end
+      return m[1], 0, m[3], {}, m[4], "", m[2] end
+    math.mod = math.mod or math.fmod
+    """)
+    L2.execute(open(os.path.join(AQUI, "..", "src", "36_reconexao.lua"), encoding="latin-1").read())
+    L2.execute("MEMB = {{'111', 'Char15', true, true}, {'333', 'Char32', false, true}}; WBOT_ReconTick(1)")
+    L2.execute("MEMB = {{'111', 'Char15', false, false}, {'333', 'Char32', false, true}}; WBOT_ReconTick(3)")
+    r.checa(str(L2.eval("CFG.WBotLiderVolta") or "").startswith("Char15;"), "lider Char15 offline e eu capitao: guardado")
+    L2.execute("WBOT_ReconTick(10)")
+    r.checa(not any(str(x).startswith("WBOTZ") for x in L2.globals().ENV.values()), "offline: ainda nao passa")
+    L2.execute("MEMB = {{'111', 'Char15', false, true}, {'333', 'Char32', false, true}}; WBOT_ReconTick(20); WBOT_ReconTick(23)")
+    r.checa("WBOTZ111" in list(L2.globals().ENV.values()), "Char15 voltou: WBOTZ111 (%s)" % list(L2.globals().ENV.values()))
+    L2.execute("MEMB = {{'111', 'Char15', true, true}, {'333', 'Char32', false, true}}; WBOT_ReconTick(40)")
+    r.checa((L2.eval("CFG.WBotLiderVolta") or "") == "", "Char15 capitao de novo: pronto")
+    L2.execute("ENV = {}; MEMB = {{'333', 'Char32', true, true}, {'111', 'Char15', false, true}}; WBOT_ReconTick(50); WBOT_ReconTick(60)")
+    r.checa(not any(str(x).startswith("WBOTZ") for x in L2.globals().ENV.values()), "lider passou a lideranca online: nada")
+    return r
+
+
+
+def convite_qualquer():
+    """v2.205 (aba Hell Print): o convite de time do patch. WBOTY<id> = so o convite desse id (como antes); WBOTYA (diag
+    +0xE8 = 1) = o proximo convite de qualquer um, uma vez; sem nada armado = a caixa normal do jogo."""
+    r = Relatorio("Patch: convite de time (WBOTY<id> e WBOTYA)")
+    wbc = _wbc()
+    for nome in ("OFICIAL_6403", "NIMBUS"):
+        p = getattr(wbc, nome)
+        DIAG, BASE = 0x20001000, 0x20000000
+        a = wbc.Asm(BASE)
+        ini = wbc.montar_convite(a, p, DIAG)
+        cod = a.bytes()
+
+        class Orig(Exception):
+            pass
+
+        def rodada(e1, e4, e8, quem):
+            e = Emu()
+            e.escrever(BASE, cod)
+            e.p32(DIAG + 0xE0, e1)
+            e.p32(DIAG + 0xE4, e4)
+            e.p32(DIAG + 0xE8, e8)
+            if p.get("time_rede"):
+                e.p32(p["time_rede"], 0x30000000)
+            ids = 0x7000
+            e.p32(ids, quem & 0xFFFFFFFF)
+            e.p32(ids + 4, quem >> 32)
+            enviado = []
+
+            def envia(em, ret):
+                enviado.append(em.arg(1))
+                return 0, 0x10
+
+            def orig(em, ret):
+                raise Orig()
+            e.stubs[p["envia"]] = envia
+            e.stubs[p["convite"] + len(p["convite_orig"])] = orig
+            if not p.get("time_rede"):
+                e.stubs[p["rede"]] = lambda em, ret: (0x30000000, 0)
+            e.r["esp"] = 0x7FFF0000
+            e.push(0x7100)            # nome
+            e.push(ids)               # ponteiro do id
+            try:
+                e.rodar(ini)
+                foi = "aceitou" if enviado else "nada"
+            except Orig:
+                foi = "caixa"
+            return foi, enviado, (e.u32(DIAG + 0xE0), e.u32(DIAG + 0xE4), e.u32(DIAG + 0xE8))
+        LID = (1 << 40) + 77
+        f, env, d = rodada(0, 0, 0, LID)
+        r.checa(f == "caixa", "%s: sem nada armado = caixa do jogo (%s)" % (nome, f))
+        f, env, d = rodada(LID & 0xFFFFFFFF, LID >> 32, 0, LID)
+        r.checa(f == "aceitou" and env == [p["aceita_evt"]] and d == (0, 0, 0), "%s: WBOTY<id> do mesmo id = aceita e desarma" % nome)
+        f, env, d = rodada(LID & 0xFFFFFFFF, LID >> 32, 0, LID + 1)
+        r.checa(f == "caixa", "%s: WBOTY<id> de outro id = caixa" % nome)
+        f, env, d = rodada(0, 0, 1, LID + 5)
+        r.checa(f == "aceitou" and d == (0, 0, 0), "%s: WBOTYA = aceita o de qualquer um, uma vez (%s)" % (nome, d))
+    wbc6 = wbc.OFICIAL_6403
+    a = wbc.Asm(0x20000000)
+    wbc.montar_tab(a, wbc6, 0x20001000, 0x20002000)
+    wbc.montar_chat(a, wbc6, 0x20002000, 0x20003000, 0x20004000)
+    r.checa(bytes.fromhex("80780541") in a.bytes(), "uiSendTestEvent tem o WBOTYA")
+    r.checa(wbc.PATCH_VER >= b"WBOTP2205", "marca do patch nova (os clients sao refeitos)")
+    return r
+
+
+def login_papel_hell():
+    """v2.205 (aba Hell Print): wbot_abrir.txt com #hell abre a conta com esse papel; no jogo o WBOT.bat grava
+    wbot_papel_<ficha>.txt; o pedido "fechar" fecha o client e ele nao e reaberto."""
+    import wbot_login as WL
+    r = Relatorio("WBOT.bat: papel do + Open (Hell Print) e fechar a pedido")
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+        f.write("app1\tx\napp2\ty\n")
+    ct = WL.Contas(cli, ui)
+    with open(os.path.join(ui, "wbot_abrir.txt"), "w") as f:
+        f.write("7\t@Ruby Lotus (NEW)\t#hell\tapp1\tapp2\n")
+    visto = {}
+    ped = ct.pedido_abrir(visto)
+    r.checa(ped == (["app1", "app2"], "Ruby Lotus (NEW)", "hell"), "pedido lido com o papel (%s)" % (ped,))
+    r.checa(ct.pedido_abrir(visto) is None, "o mesmo pedido nao volta")
+    amb = AmbFalso(cli)
+    G = WL.Gerente(amb)
+    G.contas[ui] = ct
+    G.abrir_vistos = {}
+    with open(os.path.join(ui, "wbot_abrir.txt"), "w") as f:
+        f.write("8\t#hell\tapp1\n")
+    G.passo_abrir(100.0)
+    r.checa(len(amb.abertos) == 1 and G.abertos and list(G.abertos.values())[0]["papel"] == "hell", "client aberto com o papel")
+    pid = list(G.abertos)[0]
+    c = G.cliente(pid, 1, 0x20005000)
+    r.checa(c.papel == "hell", "o client recebeu o papel")
+    c.ficha, c.conta, c.tela = "F9", "app1", "jogo"
+    c.canal = WL.Canal(ui, "F9")
+    c.canal.visto = 0
+    c.passo(101.0)
+    arq = os.path.join(ui, "wbot_papel_F9.txt")
+    r.checa(os.path.exists(arq) and open(arq).read() == "hell\tapp1\n", "wbot_papel_F9.txt = hell / app1")
+    with open(os.path.join(ui, "wbot_lq_F9.txt"), "w", encoding="utf-8") as f:
+        f.write("1\tfechar\thell print fim\n")
+    c.passo(102.0)
+    r.checa(getattr(amb, "fechados", []) == [pid] and c.fechado and c.tent is None, "pedido fechar = fecha o client, sem relogin")
+    return r
+
+def npc_nativo_nimbus():
+    """v2.214: as duas funcoes de NPC que o client Nimbus nao tem, registradas pelo WBOTT."""
+    r = Relatorio("Patch Nimbus: achar NPC pelo tipo e falar com ele (WBOTT)")
+    wbc = _wbc()
+    p = wbc.NIMBUS
+    ofi = wbc.Asm(0x20000000)
+    wbc.montar_tab(ofi, wbc.OFICIAL_6403, 0x20001000, 0x20002000)
+    wbc.montar_chat(ofi, wbc.OFICIAL_6403, 0x20002000, 0x20003000, 0x20004000)
+    r.checa(b"uiUserHelpInteractive" not in ofi.bytes(), "client oficial: nada registrado (ele ja tem as funcoes)")
+    a = wbc.Asm(0x20000000)
+    ini = wbc.montar_tab(a, dict(p, cam=0x1300000, revive=0x827F50), 0x20000E00)
+    wbc.montar_convite(a, p, 0x20000E00)
+    cod = a.bytes()
+    r.checa(ini == 0x20000000 and len(cod) <= 0xE00, "o desvio comeca no inicio do cave e cabe (%#x bytes)" % len(cod))
+    import emu_x86; e = emu_x86.Emu()
+    e.escrever(0x20000000, cod)
+    e.r["esp"] = 0x30010000
+    import struct as st
+    L, BASE = 0x40000000, 0x40001000
+    CENA, FIM_L, EU = 0x41000000, 0x41001000, 0x42000000
+    e.p32(p["cena_obj"], CENA)
+    e.p32(p["eu_obj"], EU)
+    e.p32(CENA + 0x160, FIM_L)
+    e.escrever(EU + 0x790, st.pack("<ff", 2370, -2910))
+    # (id, tipo, x, y, flags, criatura)
+    objs = [(51461634, 158, 2340, -2820, 0, 1), (51464652, 180, 2360, -2980, 0, 1), (900, 158, 2350, -2900, 2, 1),
+            (0x40100002, 158, 2370, -2910, 0, 1), (901, 158, 2371, -2911, 0, 0), (777, 180, 2900, -2980, 0, 1)]
+    ant = FIM_L
+    cri = {}
+    for i, (oid, tipo, x, y, fl, c) in enumerate(objs):
+        no, ob = 0x43000000 + i * 0x100, 0x44000000 + i * 0x1000
+        e.p32(ant, no)
+        e.p32(no + 0xC, ob)
+        e.p32(ob + 8, oid)
+        e.p32(ob + 0xC, fl)
+        e.p32(ob + 0x10, tipo)
+        e.escrever(ob + 0x790, st.pack("<ff", x, y))
+        cri[ob] = c
+        ant = no
+    e.p32(ant, FIM_L)
+    regs, pilha, numeros, pacotes = {}, [], [], []
+    S = e.stubs
+    S[p["eh_do_tipo"]] = lambda e, r_: (cri[e.r["ecx"]], 4)
+
+    def texto(e, r_):
+        pilha.append(e.cstr(e.arg(1)))
+        return 0, 0
+
+    def fecho(e, r_):
+        pilha.append((e.arg(1), e.arg(2)))
+        return 0, 0
+
+    def poe(e, r_):
+        assert e.arg(1) == 0xFFFFD8EF
+        fn, nome = pilha.pop(), pilha.pop()
+        regs[nome if isinstance(nome, str) else nome.decode()] = fn
+        return 0, 0
+
+    def inteiro(e, r_):
+        numeros.append((e.arg(0), e.arg(1)))
+        return 0, 0
+
+    def envia(e, r_):
+        pacotes.append((e.arg(0), e.arg(1), e.arg(2) & 0xFF, e.arg(3)))
+        return 0, 0x10
+    S.update({p["lua_texto"]: texto, p["lua_fecho"]: fecho, p["lua_poe"]: poe, p["lua_inteiro"]: inteiro,
+              p["rede"]: lambda e, r_: (0x55, 0), p["envia"]: envia})
+    e.escrever(0x45000000, b"WBOTT\0")
+    e.escrever(L + 4, b"\x08")
+    e.p32(L + 0xC, BASE)
+
+    def chama(ini_, arg):
+        esp = e.r["esp"]
+        e.push(arg)
+        guarda = {k: e.r[k] for k in ("ebx", "esi", "edi", "ebp")}
+        ret = e.rodar(ini_)
+        ok = {k: e.r[k] for k in guarda} == guarda and e.r["esp"] == esp - 4
+        e.r["esp"] = esp
+        return ret, ok
+    e.r["esi"], e.r["edi"] = L, 0x1234
+    chama(0x20000000, 0x45000000)
+    r.checa(not regs, "chamador diferente do esperado: nao registra nada")
+    e.r["edi"] = p["teste"]
+    _, ok = chama(0x20000000, 0x45000000)
+    nl, nf = "uiUserHelpFindNpcObjectIdListByTableId", "uiUserHelpInteractiveByClassId"
+    r.checa(ok and sorted(regs) == sorted([nl, nf]) and not pilha and all(v[1] == 0 for v in regs.values()),
+            "WBOTT registra as duas, pilha e registradores intactos (%s)" % sorted(regs))
+
+    def f(nome, tipo):
+        if tipo is None:
+            e.p32(L + 8, BASE)
+        else:
+            e.p32(L + 8, BASE + 16)
+            e.p32(BASE, 3)
+            e.escrever(BASE + 8, st.pack("<d", tipo))
+        return chama(regs[nome][0], L)
+    ret, ok = f(nl, 158)
+    r.checa(ret == 1 and ok and numeros[-1] == (L, 51461634), "Avatar 158 = %s (ignora o que sai da cena, jogador e nao-criatura)" % (numeros[-1:],))
+    ret, ok = f(nl, 180)
+    r.checa(ret == 1 and ok and numeros[-1][1] == 51464652, "Witch 180: a mais perto das duas")
+    n = len(numeros)
+    r.checa(f(nl, 999) == (0, True) and f(nl, None) == (0, True) and len(numeros) == n, "tipo que nao esta a vista / sem argumento = nada")
+    ret, ok = f(nf, 180)
+    r.checa(ok and pacotes == [(0, p["inter_evt"], ord("d"), 51464652)], "falar = o pacote do clique no NPC (%s)" % pacotes)
+    r.checa(f(nf, 999) == (0, True) and len(pacotes) == 1, "falar com quem nao esta a vista: nao manda nada")
+    e.p32(p["cena_obj"], 0)
+    r.checa(f(nl, 158) == (0, True), "sem cena (carregando): nada")
+    return r
+
+
+def patch_pilha():
+    """v2.225 (Char30, 22/12 17:16:06: o client fechou no "pick mode Free"): cada comando WBOTx que chama uma funcao do jogo
+    roda com a limpeza de pilha REAL dela (ret n lido do client) e tem de devolver a pilha e os registradores."""
+    r = Relatorio("Patch: pilha e registradores intactos em cada comando")
+    wbc = _wbc()
+    for nome in ("OFICIAL_6403", "NIMBUS"):
+        p = dict(getattr(wbc, nome))
+        BASE, DIAG, TXT, CANAL = 0x20000000, 0x20005000, 0x60000000, 0x30000000
+        a = wbc.Asm(BASE)
+        wbc.montar_tab(a, p, DIAG, 0x20006000 if p.get("chat") else None)
+        if p.get("chat"):
+            wbc.montar_chat(a, p, 0x20006000, 0x20007000, 0x20008000)
+        if p.get("convite"):
+            wbc.montar_convite(a, p, DIAG)
+        cod = a.bytes()
+        r.checa(len(cod) <= 0xE00, "%s: codigo cabe (%d bytes)" % (nome, len(cod)))
+
+        def roda(cmd):
+            e = Emu()
+            e.escrever(BASE, cod)
+            e.escrever(TXT, cmd.encode() + b"\0")
+            e.p32(p["time_rede"], CANAL)
+            env = []
+
+            def f(n_args, tira):
+                def g(em, ret):
+                    env.append((em.r["ecx"],) + tuple(em.arg(i) for i in range(n_args)))
+                    return 0, tira
+                return g
+            e.stubs[p["envia0"]] = f(2, 8)
+            e.stubs[p["envia"]] = f(4, 0x10)
+            e.stubs[p["envia2"]] = f(6, 0x18)
+            e.stubs[p["rede"]] = lambda em, ret: (CANAL, 0)
+            e.r["esp"] = 0x7FFF0000
+            for k, v in (("ebx", 0x11), ("esi", 0x22), ("edi", 0x33), ("ebp", 0x44)):
+                e.r[k] = v
+            e.push(TXT)
+            try:
+                e.rodar(BASE)
+            except Exception as ex:      # voltou para um endereco errado = o client cai
+                return False, env, "caiu: %s" % ex, e
+            ok = e.r["esp"] == 0x7FFF0000 - 4 and [e.r[k] for k in ("ebx", "esi", "edi", "ebp")] == [0x11, 0x22, 0x33, 0x44]
+            return ok, env, "esp %#x" % e.r["esp"], e
+        ID = (1 << 40) + 123456789
+        ok, env, t, e = roda("WBOTF1")
+        r.checa(ok and env == [(CANAL, 0, p["attrib_evt"], ord("i"), 1, ord("i"), 1)], "%s: WBOTF1 (Pick Mode Free) %s %s" % (nome, t, env))
+        ok, env, t, e = roda("WBOTL")
+        r.checa(ok and env == [(CANAL, 0, p["sair_evt"])], "%s: WBOTL (sair do time) %s" % (nome, t))
+        ok, env, t, e = roda("WBOTZ%d" % ID)
+        r.checa(ok and len(env) == 1 and env[0][1:4] == (0, p["capitao_evt"], ord("I"))
+                and e.u32(env[0][4]) + (e.u32(env[0][4] + 4) << 32) == ID, "%s: WBOTZ<id> (passar a lideranca) %s" % (nome, t))
+        for cmd in ("WBOTI123456", "WBOTV123456", "WBOTY%d" % ID, "WBOTYA", "WBOTP", "WBOTM"):
+            ok, env, t, e = roda(cmd)
+            r.checa(ok, "%s: %s %s" % (nome, cmd, t))
+    # saida por querer: marca, espera e sai com o codigo proprio
+    p = wbc.OFICIAL_6403
+    DIAG, CAVE, POST = 0x20005000, 0x31000000, 0x768CA310
+    a = wbc.Asm(CAVE)
+    g = wbc.montar_saida(a, p, DIAG, POST)
+    mem = {}
+    for (ad, ini, n) in g:
+        e = Emu()
+        e.escrever(CAVE, a.bytes())
+        cods, voltou = [], []
+        tick = [100]
+        ler0 = e.u32
+
+        def u32(x, ler0=ler0):
+            if x == 0x7FFE0320:
+                tick[0] += 1
+                return tick[0]
+            return ler0(x)
+        e.u32 = u32
+
+        def post(em, ret):
+            cods.append(em.arg(0))
+            return 0, 4
+
+        class Volta(Exception):
+            pass
+
+        def depois(em, ret):
+            voltou.append(em.r["esp"])
+            raise Volta()
+        e.stubs[POST], e.stubs[ad + 8] = post, depois
+        e.r["esp"] = 0x7FFF0000
+        try:
+            e.rodar(ini)
+        except Volta:
+            pass
+        r.checa(cods == [wbc.SAIDA_COD] and voltou == [0x7FFF0000] and e.ler(DIAG + 0x1F0, 4) == b"\1\0\0\0" and tick[0] >= 120,
+                "Exit Game em %#x: marca, espera ~0,3 s e sai com o codigo %#x" % (ad, wbc.SAIDA_COD))
+        mem[ad] = bytes.fromhex("6a0090e8") + ((POST - (ad + 8)) & 0xFFFFFFFF).to_bytes(4, "little")
+    l0 = wbc.ler
+
+    def ler(h, x, n):
+        for b0, d in mem.items():
+            if b0 <= x < b0 + len(d):
+                return d[x - b0:x - b0 + n]
+        return bytes(n)
+    wbc.ler = ler
+    try:
+        r.checa(wbc.alvo_saida(1, p) == POST, "acha o PostQuitMessage no client")
+        cod = a.bytes()
+        mem[CAVE] = cod
+        for ad, ini, n in g:
+            mem[ad] = wbc.desvio(ad, ini, n)
+        r.checa(wbc.alvo_saida(1, p) == POST, "client ja com o gancho (WBOT.bat aberto de novo): acha o mesmo")
+        mem[g[0][0]] = bytes(8)
+        r.checa(wbc.alvo_saida(1, p) is None, "client diferente: sem o recurso (nao reabre)")
+    finally:
+        wbc.ler = l0
+    return r
+
+
+def login_client_fechou_sozinho():
+    """v2.225 (Char30: o client fechou sozinho e nao voltou): reabre a conta, mesmo mundo e personagem, e o bot volta como
+    estava. Quem saiu por querer NUNCA e reaberto."""
+    import wbot_login as WL
+    r = Relatorio("Login: client que fecha sozinho volta; Exit Game nao")
+    MUNDO = "Ruby Lotus (NEW)"
+
+    def cena(preparo=None, saida_on=True, conhecida=False, reconectar=True, senha=True, fim=0):
+        cli = _pasta_client()
+        ui = os.path.join(cli, "ui")
+        for m in (MUNDO, "White Horse"):         # o mesmo nome nos dois mundos (account5)
+            os.makedirs(os.path.join(cli, "misc", "account", "beta", m, "Char30"))
+            open(os.path.join(cli, "misc", "account", "beta", m, "Char30", "client_user.ini"), "w").close()
+        with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+            f.write("beta\tB3ta\n" if senha else "")
+        if not reconectar:
+            with open(os.path.join(ui, "wbot_reconectar.txt"), "w") as f:
+                f.write("0\n")
+        amb = AmbFalso(cli)
+        amb.titulos = {7: MUNDO}
+        G = WL.Gerente(amb)
+        D = 0x20005000
+        amb.e.p32(D + 0x1F4, 1 if saida_on else 0)
+        t = [1000.0]
+        vivos = {7: (1, D)}
+
+        def passa(s):
+            fim_ = t[0] + s
+            while t[0] < fim_:
+                t[0] += 0.5
+                G.passo(t[0], vivos)
+        passa(1)
+        G.cli[7].pers = "Char30"                    # o Lua do WBOT manda o nome
+        if conhecida:
+            G.cli[7].conta, G.cli[7].tela = "beta", "jogo"
+        passa(200)
+        if preparo:
+            preparo(G, amb, D, passa)
+        if 7 in G.cli:
+            G.cli[7].fim = fim
+        vivos.pop(7)
+        passa(10)
+        return G, amb, ui, vivos, passa, t
+    G, amb, ui, vivos, passa, t = cena()
+    r.checa(len(amb.abertos) == 1 and any("closed by itself" in l for l in amb.logs),
+            "WBOT.bat aberto com o Char30 ja no jogo: acha a conta pelo personagem e reabre (%s)" % amb.logs[-2:])
+    # o client novo: login, mundo certo, mesmo personagem, religa o bot
+    D2 = 0x20009000
+    vivos[901] = (1, D2)
+    passa(1)
+
+    def aviso(txt, s=1):
+        fim_ = t[0] + s
+        while t[0] < fim_:
+            t[0] += 0.5
+            n = amb.e.ler(D2 + 12, 1)[0]
+            amb.e.escrever(D2 + 0x10, b"M" + txt.encode() + b"\0")
+            amb.e.escrever(D2 + 12, bytes([(n + 1) & 0xFF]))
+            G.passo(t[0], vivos)
+    aviso("L\tF9\toutra", 2)
+    aviso("S\tF9\tL\tWhite Horse", 2)
+    aviso("S\tF9\t-\t", WL.JOGAR_ESPERA + 2)
+    R = _respostas(ui, "F9")
+    r.checa(any(x[:2] == ["entrar", "beta"] for x in R) and ["mundo", MUNDO] in R and ["jogar", "Char30", "R"] in R,
+            "client novo: entra na conta, no mesmo mundo, com o Char30, e religa o bot (%s)" % [x[:2] for x in R])
+    G, amb, ui, *_ = cena(lambda G, a, D, p: (a.e.p32(D + 0x1F0, 1), p(0.5)))
+    r.checa(not amb.abertos and any("left the game" in l for l in amb.logs), "Exit Game + OK (marca lida): NAO reabre")
+
+    def vigia(G, a, D, p):
+        a.sairam = {7}
+    G, amb, *_ = cena(vigia)
+    r.checa(not amb.abertos, "Exit Game visto so pelo vigia: NAO reabre")
+    G, amb, *_ = cena(fim=WL.SAIDA_COD)
+    r.checa(not amb.abertos, "codigo de saida do Exit Game: NAO reabre")
+    G, amb, *_ = cena(fim=1)
+    r.checa(not amb.abertos, "encerrado pelo Gerenciador de Tarefas: NAO reabre")
+    G, amb, *_ = cena(saida_on=False)
+    r.checa(not amb.abertos, "client que nao avisa a saida: NAO reabre")
+    G, amb, *_ = cena(reconectar=False)
+    r.checa(not amb.abertos, "opcao Reconnect desligada: NAO reabre")
+    G, amb, *_ = cena(senha=False)
+    r.checa(not amb.abertos and any("no saved password" in l for l in amb.logs), "sem senha salva: avisa e nao reabre")
+
+    def queda(G, a, D, p):
+        a.e.p32(D + 0x1D8, 1)
+        p(3)
+    G, amb, *_ = cena(queda, conhecida=True)
+    r.checa(len(amb.abertos) == 1 and any("after the drop" in l for l in amb.logs), "caixa Connection interrupted e o client fecha: reabre")
+    G, amb, *_ = cena(lambda G, a, D, p: (queda(G, a, D, p), a.e.p32(D + 0x1F0, 1), p(0.5)), conhecida=True)
+    r.checa(not amb.abertos, "caixa da queda e o jogador sai por querer: NAO reabre")
+
+    def tela(nome):
+        def f(G, a, D, p):
+            G.cli[7].tela = nome
+        return f
+    # v2.232 (Char26, 23/12 06:36: 2 h parado na caixa): o WBOT.bat fecha o client caido e abre outro
+    def parado(antes=None):
+        def f(G, a, D, p):
+            if antes:
+                antes(G, a, D)
+            a.e.p32(D + 0x1D8, 1)
+            p(WL.JOGO_FECHA + 2)
+        return f
+    G, amb, *_ = cena(parado(), conhecida=True)
+    r.checa(getattr(amb, "fechados", []) == [7] and len(amb.abertos) == 1 and not amb.enters,
+            "client parado na caixa: fecha sozinho e abre outro (%s)" % amb.logs[-3:])
+    G, amb, *_ = cena(parado())
+    r.checa(getattr(amb, "fechados", []) == [7] and len(amb.abertos) == 1, "conta achada pelo personagem: idem")
+    for nome, kw, antes in (
+            ("saiu por querer", {}, lambda G, a, D: a.e.p32(D + 0x1F0, 1)),
+            ("saida vista so pelo vigia", {}, lambda G, a, D: setattr(a, "sairam", {7})),
+            ("opcao desligada", {"reconectar": False}, None), ("sem senha salva", {"senha": False}, None),
+            ("Sandboxie", {}, lambda G, a, D: setattr(G.cli[7], "caixa", True)),
+            ("ja reabriu 5 vezes", {}, lambda G, a, D: G.reabrir_n.update(beta=[1190.0] * WL.REABRIR_MAX)),
+            ("o OK ja foi ao login", {}, lambda G, a, D: a.e.p32(D + 0x1E8, 1))):
+        G, amb, *_ = cena(parado(antes), conhecida=True, **kw)
+        r.checa(not getattr(amb, "fechados", []), "caixa da queda, %s: NAO fecha o client" % nome)
+    # WBOT.bat aberto com o client ja parado na caixa
+    amb = AmbFalso(amb.pasta)
+    with open(os.path.join(amb.pasta, "ui", "wbot_senhas.txt"), "w") as f:
+        f.write("beta\tB3ta\n")
+    amb.titulos = {7: MUNDO}
+    G = WL.Gerente(amb)
+    D3 = 0x2000D000
+    amb.e.p32(D3 + 0x1D8, 1)
+    c = G.cliente(7, 1, D3)
+    c.conta, c.pers = "beta", "Char30"
+    for k in range(20):
+        G.passo(2000 + k * 0.5, {7: (1, D3)})
+    r.checa(getattr(amb, "fechados", []) == [7], "WBOT.bat aberto depois da queda: percebe a caixa (%s)" % amb.logs)
+    for n in ("login", "mundo"):
+        G, amb, *_ = cena(tela(n), conhecida=True)
+        r.checa(not amb.abertos, "fechou na tela %s: NAO reabre" % n)
+    # WBOT.bat reaberto: lembra a conta (processo + hora de criacao)
+    G, amb, ui, vivos, passa, t = cena(lambda G, a, D, p: None, conhecida=True)
+    cli = amb.pasta
+    G1 = WL.Gerente(amb)
+    amb.e.p32(0x2000B000 + 0x1F4, 1)
+    amb.titulos[8] = MUNDO
+    v = {8: (1, 0x2000B000)}
+    G1.passo(1, v)
+    G1.cli[8].conta, G1.cli[8].pers = "beta", "Char30"
+    G1.passo(10, v)
+    G1.passo(20, v)
+    G2 = WL.Gerente(amb)
+    G2.passo(30, v)
+    r.checa(G2.cli[8].conta == "beta" and G2.cli[8].pers == "Char30", "WBOT.bat reaberto: lembra a conta de cada client")
+    amb.criados = {8: 999}
+    G3 = WL.Gerente(amb)
+    G3.passo(40, v)
+    r.checa(G3.cli[8].conta != "beta" or G3.cli[8].pers is None, "mesmo numero de processo, outro client: nao confunde")
+    return r
+
+
+TODOS = [patch_pilha, login_client_fechou_sozinho, login_queda_reativa, npc_nativo_nimbus, convite_qualquer, login_papel_hell, login_relogin_jogo, login_mundo_da_conta, login_mundo_e_jogo, login_erro_antigo, login_senha_nativa, login_senha_nimbus, login_gerente, login_ponta_a_ponta, login_lista_contas]

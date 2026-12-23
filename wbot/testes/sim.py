@@ -29,7 +29,7 @@ REPLANEJAR = 0.8          # s parado a cada pedido de caminho novo (o jogo repla
 EFEITO_MONTARIA = 2001
 PORTAO_TEMPO = 5.0         # v2.38: npc.lua CAI_4352: OnOpen -> Special -> some ~5 s depois
 ITEM_USO = 2.0             # v2.36: Stone City Return Charm (item.dat: 2000 ms)
-ITEM_DESTINO = {4000: (1, 178.0, -516.0), 4001: (1, 241.0, -478.0)}   # Charm / Guild Token
+ITEM_DESTINO = {1089: (1, 178.0, -516.0), 4034: (1, 241.0, -478.0)}   # Charm / Guild Token
 
 
 def dist(a, b):
@@ -104,6 +104,9 @@ class Mundo:
         self.escala_dist = 1.0       # v2.10: escala do uiUserGetTargetDistance (desconhecida no jogo)
         self.portao_seleciona = True  # v2.40: no 003 o clique abriu o Ice Gate sem deixa-lo selecionado
         self.portao_tela = 6.0        # v2.39: raio (mapa) em que um clique na tela acerta o portao
+        self.conversas = []          # v2.214: (personagem, tipo, passo) de cada conversa de chefe de cave
+        self.viradas = []            # v2.214: (t, funcao): NPC da conversa que vira/chama o chefe
+        self.nimbus = False          # v2.214: estacoes com link em Lua (NpcDialog:traffic<id>), como no servidor Nimbus
         self.duelos = []             # v2.127: (personagem, tipo) de cada duelo pedido
         self.compras_abertas = []    # v2.137: quem abriu a janela de compra da loja
         self.esconder_tipos = set()  # v2.38: tipos que a lista de objetos por tipo nao devolve (Ice Gate no 003)
@@ -111,6 +114,9 @@ class Mundo:
         self.portoes_cortados = 0
         self.itens_sem = set()       # v2.36: itens que o personagem nao tem na bolsa (aperta e nada)
         self.itens_cortados = 0
+        self.escala_mob = 1         # v2.218: uiUserGetTargetDistance no jogo = 20 a 25 por unidade
+        self.monta_t = 0            # v2.217: segundos para montar (0 = na hora)
+        self.visao_char = 0         # v2.217: distancia ate onde se seleciona outro jogador (0 = sempre)
         self.rev_pend = []          # v2.156: Revive Spell em preparo (t_fim, fada, alvo, x, y)
         self.rev_cortados = 0
         self.saidas_cave = []          # v2.97: (t, nome) de quem saiu da cave pelo NPC
@@ -118,11 +124,22 @@ class Mundo:
         self.sit_seq = 0
         self.patch_time = True       # v2.49: WBOTL funciona (patch novo no client)
         self.saidas_time, self.convites = [], []
+        self.invocados, self.sethome = [], []      # v2.205: Hell Print usados / Return Spot marcado
         self.paredes = []
+        self.ap_pontos = []        # v2.201: desvio do auto path do jogo (uiTaskActiveLocate) quando a reta bate em parede
+        self.grade = None          # v2.212: {(x, y)} andaveis (bloqueio real da cave); None = tudo livre
+        self.batidas = 0           # passos recusados pela grade
         self.portas = []             # v2.38: (mob portao, segmento) que bloqueia enquanto o portao existe            # v2.33: segmentos ((x1,y1),(x2,y2)) que o personagem nao atravessa (pedra da cave)
 
     def bloqueado(self, a, b):
         """v2.33: o passo de a para b cruza alguma parede? (o uiWorldMap_AutoWalk anda reto e para no obstaculo)"""
+        if self.grade is not None:
+            n = max(1, int(dist(a, b) * 2))
+            for k in range(n + 1):
+                q = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+                if (math.floor(q[0] + 0.5), math.floor(q[1] + 0.5)) not in self.grade:
+                    self.batidas += 1
+                    return True
         def lado(p, q, r):
             return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
         segs = list(self.paredes) + [seg for m, seg in self.portas if m.vivo]   # v2.38: portao fechado bloqueia
@@ -151,7 +168,7 @@ class Mundo:
 
     def add_char(self, nome, classe="EV_PARTY_QC", cena=1, x=0.0, y=0.0, campos=None, cfg=None, dano=60, hp=3000):
         self.prox_id += 1
-        c = Personagem(self, self.prox_id, nome, classe, cena, x, y, campos or {}, cfg or {}, dano, hp)
+        c = Personagem(self, self.prox_id, nome, classe, cena, x, y, campos or {}, dict({"WBotQLider": "1"}, **(cfg or {})), dano, hp)   # v2.221
         self.chars[nome] = c
         return c
 
@@ -160,6 +177,11 @@ class Mundo:
         for n in nomes:
             self.chars[n].time = nomes
             self.chars[n].lider = lider
+
+    def pode_hoje(self, c, qid):
+        """v2.223: quest com limite por dia (chave "dia")"""
+        lim = self.quests[qid].get("dia")
+        return lim is None or len([1 for _, q in c.entregues if q == qid]) < lim
 
     def add_quest_matar(self, qid, nome, tipo_mob, nome_mob, cena, x, y, qtd, npc_entrega=None):
         npc = npc_entrega or ("Quest Giver", cena, x + 40, y)
@@ -238,8 +260,19 @@ class Mundo:
     # ---------- passo do mundo ----------
     def passo(self, dt):
         self.t += dt
+        for tv, f in list(self.viradas):                   # v2.214
+            if self.t >= tv:
+                self.viradas.remove((tv, f))
+                f()
         for c in self.chars.values():
             c.mover(dt)
+            mo = getattr(c, 'montando', None)              # v2.217
+            if mo:
+                if dist((c.x, c.y), mo[1:]) > 0.05:
+                    c.montando = None
+                    c.montaria_cortada = getattr(c, 'montaria_cortada', 0) + 1
+                elif self.t >= mo[0]:
+                    c.montando, c.montado = None, True
             if c.usando:                                   # v2.36: uso do item: passo corta, no fim teleporta
                 cl, t0, ux, uy = c.usando
                 # o jogo trata o pedido de andar depois do aperto: pedido no mesmo instante (ou depois) tambem corta
@@ -347,6 +380,7 @@ class Personagem:
         self.alvo = 0
         self.time = None
         self.lider = None
+        self.fora = False         # v2.225: personagem caiu (offline no time)
         self.evid = (1 << 40) + oid   # v2.49: id de 64 bits do personagem
         self.armado = 0
         self.quests = {}
@@ -410,11 +444,14 @@ class Personagem:
             nx, ny = dx, dy
         else:
             nx, ny = self.x + (dx - self.x) / d * v, self.y + (dy - self.y) / d * v
-        if (self.mundo.paredes or self.mundo.portas) and self.mundo.bloqueado((self.x, self.y), (nx, ny)):
+        if (self.mundo.paredes or self.mundo.portas or self.mundo.grade) and self.mundo.bloqueado((self.x, self.y), (nx, ny)):
             return                                   # v2.33: parado na pedra (o destino continua pedido)
         self.sentado = False                         # v2.96: andar levanta
         if d <= v:
             self.x, self.y, self.destino = dx, dy, None
+            fila = getattr(self, 'ap_fila', None)
+            if fila:                                 # v2.201: auto path = segue os pontos de desvio
+                self.destino = fila.pop(0)
         else:
             self.x, self.y = nx, ny
 
@@ -523,6 +560,9 @@ class Personagem:
 
         def set_alvo(oid):
             oid = int(oid or 0)
+            vc = mundo.char_por_id(oid)
+            if vc is not None and mundo.visao_char and (vc.cena != L_ref.cena or dist((vc.x, vc.y), (L_ref.x, L_ref.y)) > mundo.visao_char):
+                return                                   # v2.217: fora da visao o jogo nao seleciona
             L_ref.alvo = oid
             if mundo.char_por_id(oid) is not None and oid != L_ref.id:
                 L_ref.alvos_aliados += 1
@@ -531,7 +571,7 @@ class Personagem:
         def alvo_dist():
             m = mundo.mobs.get(L_ref.alvo)
             if m is not None:
-                return dist((L_ref.x, L_ref.y), (m.x, m.y))
+                return dist((L_ref.x, L_ref.y), (m.x, m.y)) * mundo.escala_mob
             c = mundo.char_por_id(L_ref.alvo)
             if c is not None:
                 return dist((L_ref.x, L_ref.y), (c.x, c.y))
@@ -572,7 +612,20 @@ class Personagem:
                 L_ref.usando = None
                 mundo.itens_cortados += 1
             L_ref.destino = novo
+            L_ref.ap_fila = None
         a.andar = andar
+
+        def andar_ap(cena, x, y):                        # v2.201: auto path do jogo (contorna pela lista de desvio)
+            andar(cena, x, y)
+            if L_ref.destino is None or not mundo.ap_pontos:
+                return
+            alvo = L_ref.destino
+            if mundo.bloqueado((L_ref.x, L_ref.y), alvo[1:]):
+                L_ref.pedidos_ap = getattr(L_ref, 'pedidos_ap', 0) + 1
+                pts = [(alvo[0], px, py) for px, py in mundo.ap_pontos]
+                L_ref.destino = pts[0]
+                L_ref.ap_fila = pts[1:] + [alvo]
+        a.andar_ap = andar_ap
         a.morto = lambda: L_ref.morto
 
         def reviver():                                   # v2.140: revive no ponto de renascer (meia vida)
@@ -588,6 +641,15 @@ class Personagem:
                 return
             if any(m.vivo and m.aggro == L_ref.nome for m in mundo.mobs.values()) and not L_ref.montado:
                 return               # em batalha nao monta (jogo)
+            if mundo.monta_t and not L_ref.montado:      # v2.217: montaria lenta; andar ou apertar de novo corta
+                if getattr(L_ref, 'montando', None):
+                    L_ref.montaria_cortada = getattr(L_ref, 'montaria_cortada', 0) + 1
+                    L_ref.montando = None
+                    return
+                L_ref.destino = None
+                L_ref.montando = (mundo.t + mundo.monta_t, L_ref.x, L_ref.y)
+                L_ref.montou_n = getattr(L_ref, 'montou_n', 0) + 1
+                return
             L_ref.montado = not L_ref.montado
         a.montar = montar
         def usar_item(cl):
@@ -660,7 +722,7 @@ class Personagem:
                 return None
             c = mundo.chars[outros[n - 1]]
             buffs = tab([EFEITO_MONTARIA] if c.montado else [])
-            return (str(c.evid), c.id, c.nome == L_ref.lider, buffs, True, "ic", c.nome, c.nivel, c.classe, c.hp, c.maxhp)
+            return (str(c.evid), c.id, c.nome == L_ref.lider, buffs, not c.fora, "ic", c.nome, c.nivel, c.classe, c.hp, c.maxhp)
         a.membro = membro
 
         # v2.49: sair do time, convidar e aceitar (como o patch: so o convite do id armado, uma vez)
@@ -684,8 +746,16 @@ class Personagem:
                     mundo.chars[x].lider = resto[0]
         a.sair_time = sair_time
 
+        def passar_lider(evid):          # v2.225: WBOTZ<id> (so o capitao, so a quem esta online no time)
+            for x in (L_ref.time or []):
+                o = mundo.chars[x]
+                if str(o.evid) == str(evid) and not o.fora and L_ref.lider == L_ref.nome:
+                    for y in L_ref.time:
+                        mundo.chars[y].lider = x
+        a.passar_lider = passar_lider
+
         def armar(evid):
-            L_ref.armado = int(evid or 0)
+            L_ref.armado = "A" if evid == "A" else int(evid or 0)   # v2.205: WBOTYA = o proximo convite de qualquer um
         a.armar = armar
 
         def convidar(nome):
@@ -693,7 +763,7 @@ class Personagem:
             mundo.convites.append((round(mundo.t, 1), L_ref.nome, str(nome)))
             if o is None or o.time or (L_ref.time and L_ref.lider != L_ref.nome):
                 return
-            if o.armado == L_ref.evid:
+            if o.armado == L_ref.evid or o.armado == "A":
                 o.armado = 0
                 nomes = (L_ref.time or [L_ref.nome]) + [o.nome]
                 for x in nomes:
@@ -849,7 +919,7 @@ class Personagem:
                         itens.append('<Item text="Bye" hlink="String:NpcDialog:bye"/>')
                         continue
                     itens.append('<Item text="%s" hlink="String:task:TryFinish?id=%d&amp;npc=%d"/>' % (q["nome"], qid, n["id"]))
-                elif q is None and (qid not in L_ref.feitas or mundo.quests[qid].get("repete")) and mundo.quests[qid].get("pre", 0) in (L_ref.feitas | {0}):
+                elif q is None and (qid not in L_ref.feitas or mundo.quests[qid].get("repete")) and mundo.pode_hoje(L_ref, qid) and mundo.quests[qid].get("pre", 0) in (L_ref.feitas | {0}):
                     itens.append('<Item text="%s" hlink="String:task:TryAccept?id=%d&amp;npc=%d"/>'
                                  % (mundo.quests[qid]["nome"], qid, n["id"]))
             for f in n.get("func", []):                    # v2.110: loja / armazem / correio
@@ -863,14 +933,24 @@ class Personagem:
                 elif f == "auction":                         # v2.120 (o auction_get vem antes, como no oficial)
                     itens.append('<Item text="Get items" hlink="String:auction_get:NA?NA=0"/>')
                     itens.append('<Item text="Auction" hlink="String:auction:NA?NA=0"/>')
+            if n.get("conversa"):                         # v2.214: chefe de cave que comeca pela conversa
+                itens.append('<Item text="Talk" hlink="String:NpcDialog:%s?npc=%d"/>' % (L_ref.passo_conversa.get(n["id"], "Step2"), n["id"]))
             dq = n.get("duelo")                           # v2.127: Nanmu Guard (quest 559): link do duelo
             if dq and dq in L_ref.quests and L_ref.quests[dq]["feito"] < L_ref.quests[dq]["qtd"]:
                 itens.append('<Item text="Duel" hlink="String:NpcDialog:duel"/>')
+            if n.get("sethome"):                          # v2.205: Teleport Stele
+                itens.append('<Item text="Set Return Spot" hlink="String:sethome:home?npc=%d"/>' % n["id"])
+            if n.get("entrada"):                          # v2.205: NPC de entrada da cave
+                itens.append('<Item text="Enter" hlink="String:RequestIntoEctype:Cave?id=%d"/>' % n["entrada"][0])
+            if n.get("guilda"):                           # v2.223: Janitor of Guild Demesne: (link, destino)
+                itens.append('<Item text="Go" hlink="String:%s:NA?NA=0"/>' % n["guilda"][0])
             if n.get("saida"):                            # v2.97: NPC de saida da cave (RequestLeaveEctype)
                 itens.append('<Item text="Leave" hlink="String:RequestLeaveEctype:Cave?id=%d"/>' % n["cena"])
             if n.get("estacao"):                          # v2.87: links das linhas de teleporte
                 for de, para in mundo.linhas:
-                    if de == n["estacao"]:
+                    if de == n["estacao"] and mundo.nimbus:
+                        itens.append('<Item text="St%d" hlink="String:NpcDialog:traffic%d?npc=%d"/>' % (para, para, n["id"]))
+                    elif de == n["estacao"]:
                         itens.append('<Item text="To St%d" hlink="String:traffic:Station?from=%d&amp;to=%d"/>' % (para, de, para))
             texto = "<Line>" + "".join(itens) + "</Line>"
             L_ref.dialogo = n
@@ -885,8 +965,39 @@ class Personagem:
                     return n
             return None
 
+        L_ref.passo_conversa = {}
+
         def post(link):
             link = str(link or "")
+            m = re.match(r"NpcDialog:(Step2|Ready|traffic(\d+))\?npc=(\d+)", link)
+            if m:                                           # v2.214
+                n = next((x for x in mundo.npcs if x["id"] == int(m.group(3))), None)
+                if n is None or n["cena"] != L_ref.cena or dist((L_ref.x, L_ref.y), (n["x"], n["y"])) > 8:
+                    return
+                if m.group(2):
+                    e = mundo.estacoes.get(int(m.group(2)))
+                    if mundo.nimbus and e:
+                        L_ref.cena, L_ref.x, L_ref.y = e["cena"], e["x"], e["y"]
+                        L_ref.destino, L_ref.dialogo = None, None
+                        mundo.teleportes.append((round(mundo.t, 1), L_ref.nome, n.get("estacao"), int(m.group(2))))
+                    return
+                cv = n.get("conversa")
+                if not cv:
+                    return
+                mundo.conversas.append((L_ref.nome, n["tipo"], m.group(1)))
+                if cv.get("dois") and m.group(1) == "Step2":
+                    L_ref.passo_conversa[n["id"]] = "Ready"
+                    falar(n["tipo"])
+                    return
+                n["conversa"] = None
+
+                def vira(n=n, cv=cv):
+                    mundo.npcs.remove(n)
+                    b = mundo.add_mob(cv["tipo"], cv["nome"], n["cena"], n["x"], n["y"], hp=600, dano=cv.get("dano", 5))
+                    b.aggro = L_ref.nome
+                    cv["mob"] = b
+                mundo.viradas.append((mundo.t + cv.get("espera", 3), vira))
+                return
             if link.startswith("NpcDialog:duel"):           # v2.127: o NPC vira inimigo de quem pediu
                 for n in mundo.npcs:
                     if n.get("duelo") and n["cena"] == L_ref.cena and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 8:
@@ -941,6 +1052,31 @@ class Personagem:
                     L_ref.dialogo = None
                     mundo.teleportes.append((round(mundo.t, 1), L_ref.nome, de, para))
                 return
+            if link.startswith("guildterr"):                # v2.223
+                for n in mundo.npcs:
+                    if n.get("guilda") and link.startswith(n["guilda"][0]) and n["cena"] == L_ref.cena \
+                            and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 10:
+                        L_ref.cena, L_ref.x, L_ref.y = n["guilda"][1]
+                        L_ref.destino, L_ref.dialogo = None, None
+                        L_ref.L.execute("SIM_WIDGET('frmDialogerEx')._visivel = false")
+                        return
+                return
+            if link.startswith("sethome:"):                 # v2.205: Teleport Stele "Set Return Spot"
+                mundo.sethome.append((round(mundo.t, 1), L_ref.nome))
+                return
+            if "RequestIntoEctype" in link:                # v2.205: entra na cave (perto do NPC de entrada)
+                for n in mundo.npcs:
+                    if n.get("entrada") and n["cena"] == L_ref.cena and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 10:
+                        if n.get("limite") is not None:        # v2.229: o servidor recusa depois de N entradas
+                            if n["limite"] <= 0:
+                                n["recusas"] = n.get("recusas", 0) + 1
+                                return
+                            n["limite"] -= 1
+                        L_ref.cena, L_ref.x, L_ref.y = n["entrada"]
+                        L_ref.destino, L_ref.dialogo = None, None
+                        L_ref.L.execute("SIM_WIDGET('frmDialogerEx')._visivel = false")
+                        return
+                return
             if "RequestLeaveEctype" in link:               # v2.97: sai da cave (perto do NPC de saida)
                 for n in mundo.npcs:
                     if n.get("saida") and n["cena"] == L_ref.cena and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 10:
@@ -969,6 +1105,8 @@ class Personagem:
                 return False
             del L_ref.quests[int(qid)]
             L_ref.feitas.add(int(qid))
+            for cid, n in mundo.quests[int(qid)].get("da_itens", []):   # v2.205: a entrega da item (Hell Print)
+                L_ref.dar_item(cid, n=n)
             L_ref.entregues.append((round(mundo.t, 1), int(qid)))
             L_ref.eventos.append(("event_update_task", [0]))
             return True
@@ -976,7 +1114,7 @@ class Personagem:
 
         def aceitar(qid=None):
             qid = int(qid or L_ref.aceitar_pendente or 0)
-            if qid and qid in mundo.quests and qid not in L_ref.quests and (qid not in L_ref.feitas or mundo.quests[qid].get("repete")):   # v2.113: reputacao se pega de novo
+            if qid and qid in mundo.quests and qid not in L_ref.quests and (qid not in L_ref.feitas or mundo.quests[qid].get("repete")) and mundo.pode_hoje(L_ref, qid):   # v2.113: reputacao se pega de novo
                 q = dict(mundo.quests[qid])
                 q["feito"] = 0
                 L_ref.quests[qid] = q
@@ -1064,6 +1202,15 @@ class Personagem:
             if not k:
                 return
             i = mundo.itens.get(v["cid"])
+            if i and i.get("teleporta"):                   # v2.205: Teleport Stone: uso parado, nao gasta
+                L_ref.usos.append((mundo.t, v["cid"]))
+                if not L_ref.montado and v["cid"] in ITEM_DESTINO:
+                    L_ref.usando = (v["cid"], mundo.t, L_ref.x, L_ref.y)
+                return
+            if i and i.get("invoca"):                      # v2.205: Hell Print invoca o Hell Fiend ali
+                tp, nm, hp = i["invoca"]
+                mundo.add_mob(tp, nm, L_ref.cena, L_ref.x + 1.5, L_ref.y, hp=hp, dano=5)
+                mundo.invocados.append((round(mundo.t, 1), L_ref.nome))
             if i and i["tipo"] == 70 and L_ref.pet:
                 L_ref.pet["alegria"] = min(100, L_ref.pet["alegria"] + 5)
                 L_ref.pet_comeu += 1
