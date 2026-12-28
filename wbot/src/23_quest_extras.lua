@@ -28,13 +28,13 @@ function WBOT_QDuelo(agora, q)
 			du.fase, du.prox = "ir", agora
 			return true
 		end
-		local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+		local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 		local vivo = tid ~= nil and tid ~= 0 and thp ~= nil and thp > 0
 		if not vivo or not du.oid or tid ~= du.oid then
 			local ids = WBOT_RotaObjs(e[1])
 			if ids[1] then
 				du.oid = ids[1]
-				pcall(uiUserSetTarget, ids[1])
+				pcall(WBOT_AlvoSet, ids[1])
 			end
 		end
 		WBOT.ini = {c, x, y}
@@ -80,6 +80,7 @@ end
 -- v1.77: clique esquerdo de verdade na posicao x,y da UI: o wbot_client.py (janela do WBOT.bat) le "x,y" (copiado pelo
 -- uiSendTestEvent("WBOTE..") para diag+0x10) e clica quando o contador K sobe (uiSendTestEvent("WBOTK"))
 function WBOT_ClicarUI(x, y)
+	WBOT.cliqueT = WBOT_Agora()   -- v2.277: o nome do personagem (41_follow) nao apaga a posicao do clique
 	uiSendTestEvent("WBOTE" .. math.floor(x) .. "," .. math.floor(y))
 	uiSendTestEvent("WBOTK")
 	if WBOT_Log then pcall(WBOT_Log, "CLICK " .. math.floor(x) .. "," .. math.floor(y)) end
@@ -434,7 +435,7 @@ function WBOT_ColetaPegar(agora, C, nome, cena, x, y, cx, cy, fonte)
 	end
 	C.tent = C.tent + 1
 	C.cliquePos = {cx, cy}
-	pcall(uiUserSetTarget, 0)
+	pcall(WBOT_AlvoSet, 0)
 	local o = WBOT_COLETA_VOLTA[C.tent]
 	if o[1] == 0 and o[2] == 0 then
 		C.prox = agora + WBOT_COLETA_ESPERA
@@ -443,7 +444,7 @@ function WBOT_ColetaPegar(agora, C, nome, cena, x, y, cx, cy, fonte)
 		-- v2.18 (pedido do usuario: o personagem parava do lado da fruta): clique direito em volta do centro; o
 		-- ajudante do WBOT.bat le "R<dx>,<dy>" (pixels a partir do centro da tela)
 		C.prox = agora + WBOT_COLETA_ESPERA_VOLTA
-		uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
+		WBOT.cliqueT = WBOT_Agora(); uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
 		uiSendTestEvent("WBOTK")
 	end
 	WBOT_Log(string.format("PICK %s click %d at %d,%d me %.1f,%.1f (screen %+d,%+d)", nome, C.tent, x, y, cx, cy,
@@ -467,11 +468,11 @@ function WBOT_QColetar(agora, e, q)
 	if agora < (WBOT.atacadoAte or 0) then
 		WBOT.ini = {c, x, y}
 		WBOT_IrFim()
-		local tid, tnome = uiUserGetTargetInfo()
+		local tid, tnome = WBOT_AlvoInfo()
 		if tid and tid ~= 0 and tnome == e[2] then   -- objeto selecionado: solta e procura quem bate
-			pcall(uiUserSetTarget, 0)
+			pcall(WBOT_AlvoSet, 0)
 			WBOT.alvoId, WBOT.alvoHp = nil, nil
-			uiSendTestEvent("TargetNearestEnemy")
+			WBOT_AlvoTab()
 			WBOT.proxAlvo = agora + 0.6
 		end
 		C.ajusteDesde, C.ajustou = nil, nil       -- o ultimo passo recomeca depois da luta

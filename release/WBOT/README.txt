@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.237, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.279, work in progress)
 ===========================================================================
 
 Requirements
@@ -53,6 +53,230 @@ Changes in v2.191
 
 Changes in v2.190
 - Follow ("Take leader's quests"): followers now take a quest only after the followed character accepts it (before, opening the quest window was enough).
+
+Changes in v2.279
+- Caves: nobody in the team attacks a mob on the other side of a wall any more (Snake Cave spiral). If a melee character cannot reach the target, the whole team lets it go and moves on.
+- Guild quest + reputation quest: after the cave the guild quest is delivered first; the reputation quest is delivered on the way back to the cave.
+- Cave exit: an old dialog left open no longer blocks leaving the cave.
+- All team members need this version.
+
+Changes in v2.278
+- Gear: "Share gear by itself" (off by default, one box for all characters of the folder in that world). Free gear that someone else needs goes to the keeper; the keeper collects the letters and mails each piece to who gains the most; who receives it collects the letter and wears it.
+- On the keeper, the button becomes "Collect and deliver".
+- Auto sell no longer sells gear the character will still use.
+
+Changes in v2.277
+- Quests: the Accept click no longer gets lost (it was lost when many clients were open); it clicks again if the quest did not enter. The leader no longer waits for a member who cannot take the quest. Run the new WBOT.bat.
+- Gear: the bot wears by itself the best piece that is in the bag (empty slot at any level; replacing up to level 30, you can change it).
+- Gear: choose a keeper per world. "Send unused to keeper" mails the free gear the character will not use. "Send ALL (worn too)" also takes off and mails what is being worn, after a confirmation window.
+- Bound items are never sent.
+
+Changes in v2.276
+- Loot: every body is checked before the next step (quest, Follow, cave). Bodies left behind and mobs killed by team members nearby are looted too, with the same rules (Never pick, Keep, No Auto Loot).
+- Enhance: with the "ENHANCE these" list empty, the bot now enhances the weapon and assistants of part 1 (or the equipped weapon) instead of doing nothing.
+
+Changes in v2.275
+- Guild quests: a character without a guild no longer holds the team. After a few refused tries at the Janitor it waits outside, the leader does not wait for it at the Stone of Sword, and it joins the team for the cave.
+- Follow: a dialog left open from before no longer freezes the follower at a cave entrance.
+- Type -wbotr on all characters.
+
+Changes in v2.274
+- Fixed: WBOT.bat of v2.272 and v2.273 did not open ("No module named '_socket'").
+
+Changes in v2.273
+- Quest route: before going far away, asks the NPCs nearby for quests they may have, even when the game's quest list does not show them.
+- After delivering, asks the same NPC once more; the log now shows every quest it offered and why it was not taken.
+- Start now always chooses the next quest again (it kept the old far trip after Stop/Start). Checking a quest while the bot is going far makes it do that one first.
+- The leader waits at the NPC while the team is still delivering.
+- Fantasy Palace: the last boss can be unchecked (none checked = all).
+
+Changes in v2.272
+- Login: when the login server is offline, WBOT.bat waits for it and logs in again by itself when it is back, one client every 3 seconds (it used to keep clicking all night). The screen shows "Server offline: waiting...".
+- Stuck on the world list with a dead connection: goes back to login and enters again. Never while you are in the queue.
+- When everybody drops at the same time, the "too many reopens" limit no longer leaves clients behind.
+- Close the old WBOT.bat and run the new one.
+
+Changes in v2.271
+- Fixed: with a slow mount (5 s) the bot thought the character was stuck while mounting, took the weapon off and cancelled the mount; the team then came to "defend" it. Characters could lose about a minute in town.
+- Taking an item off no longer counts as being attacked.
+- Gear tab: identified and bound now read from the game data (no more "?"); shows which Identify Gem is needed; defense now uses the real item level.
+- Followers now take the right Transport Fay to the cave the leader entered (Rattan Cave: via Sky Village and Tiger Mountain, not West Suburb). Follow is unchanged everywhere else.
+
+Changes in v2.270
+- Fixed: the bot was closing clients by itself. When a character got stuck, an error stopped the bot from refreshing its position, and it wrongly decided the server was not answering.
+- Unstick (taking one item off and on) now really works; before it failed every time in the game.
+- The client is only reopened after 90 s stuck with no sign from the server at all.
+
+Changes in v2.269
+- New "Gear" tab: equipment report of all your characters, by world. For each part of the body: OK, low level (shows the item for the level), white, or empty.
+- Shows when a better item is already in the bag of that character or of another one in the same world.
+- "Save report" writes ui/wbot_report_<world>.html to see everyone at once in the browser.
+- Each character shows up after it enters once with this version.
+
+Changes in v2.268
+- New box "Help team without quest" (Caves tab): the leader runs the cave even when the stone gives no quest to that character; followers still take and deliver theirs. With Repeat, it goes on until nobody can take the quest.
+
+Changes in v2.267
+- Daily counter of guild quests for every character (leader and followers), shown in the Team tab and the Caves tab. Resets at 00:00 server time.
+- When a character reaches the daily limit, its cave mode is unchecked, also on followers.
+
+Changes in v2.266
+- Stuck characters: the bot now keeps trying until the position is refreshed (it used to give up after 2 tries), and alternates the weapon with boots, armguard, belt, cuff and kneepad.
+- Bag full while stuck: swaps with a bound piece from the bag instead of needing a free slot. Inside caves the bot keeps the last bag slot free.
+- Guild quest: stops when the leader reaches the daily limit, and unchecks that cave mode.
+- Rattan Cave shortcut: also used by followers when the leader is already inside.
+
+Changes in v2.265
+- Rattan Cave: much shorter walk from the Tiger Mountain Transport Fay to the entrance, over the two village bridges (about 320 steps instead of 650). Followers take it too.
+
+Changes in v2.264
+- New cave: Rattan Cave (Caves tab). Modes: Full cave, Guild quest (kill list) and "Or only these bosses" (Golden Macaque Head, Tiger King, Aborigine Officer, Evil Tao Beard).
+- Guild quest "Battle in Rattan Cave": "Guild: take and deliver" and "Repeat (guild: 3 a day)" work as in the Snake Cave. There is no reputation quest for this cave, so that box is hidden here.
+- Caves: if the exit NPC is close but behind a wall, the bot walks around it.
+- All characters must run this version: type -wbotr on all of them.
+
+Changes in v2.263
+- Queue to Login: the account name on the character card is now hidden by default. "Show" / "Hide" button next to it; your choice is remembered.
+- Run the new WBOT.bat.
+
+Changes in v2.262
+- Queue to Login: the character card is now saved for every character that enters the world, even with WBOT closed (before, only with WBOT loaded).
+- Card: item descriptions are shown when you hover the items (they were never saved before).
+- The WBOT version is shown in the queue box.
+- Run the new WBOT.bat. Each character has to enter the world once more to fill its card.
+
+Changes in v2.261
+- Guild window (G): new buttons next to it that walk the character there: Guild warehouse (opens it), Stone of Sword, Stone of Life, Guild shop and Leave demesne. Uses the Guild Token when you have one. The clicked button turns into "Cancel".
+- If the bot is running, the button stops it first; press Start when you are done.
+- Run the new WBOT.bat and type -wbotr.
+
+Changes in v2.260
+- Buying potions while resting (quest mode): on the way back the bot kept restarting its path and hardly moved. It now finishes resting where it is and then goes back to the quest.
+- Type -wbotr to load it.
+
+Changes in v2.259
+- Mini game: the boss no longer flies out of the arena when the queue dropped and came back (the game kept two copies of the panel and both were moving it).
+- Errors of the mini game and of the character card now go to ui/wbot_ajudante.txt.
+- Run the new WBOT.bat. A client that is already in the queue keeps the old panel until it is reopened.
+
+Changes in v2.258
+- Queue to Login: new "Character" card. Shows who will enter with the worn items (hover for the item text), level, class, where it was last seen and the last team. Arrows show the other characters of the account.
+- Each character has to play once with this version (WBOT loaded) to fill its card. Keep WBOT.bat open.
+- Queue to Login: new "Mini game" button. Offline boss fight in the Senior PK Arena while you wait; click to walk, Strike / Heal / Dash. You can change the boss name and portrait. Nothing is sent to the server.
+- Run the new WBOT.bat and type -wbotr on all characters.
+
+Changes in v2.257
+- "All" panel: new row only for the team leader.
+- "Reset team": everyone leaves, the leader invites them again in the same order and pick mode goes to Free. Not while someone is inside a cave. Members without WBOT accept by hand.
+- "Free / Dice / Lead": change the pick mode with one click.
+- Run the new WBOT.bat and type -wbotr on all characters.
+
+Changes in v2.256
+- Cave: after dying, the leader waits for the team at the respawn place before going back (it was running back to the boss alone and dying again and again).
+- Stuck character (the game shows it standing in one place while the server has it somewhere else): the bot takes the weapon off and puts it back on, which refreshes the position. Keep one free slot in the bag.
+- If the server does not answer at all (dead connection), WBOT.bat closes that client and opens it again, same character and world (needs Reconnect on and a saved password).
+- The leader gives more time to a team member who is far but on the way.
+- Run the new WBOT.bat and type -wbotr on all characters.
+
+Changes in v2.255
+- Fay and leader now ignore a team member who is on another map (not healing, not reviving, not waiting for him); he counts again when he comes back.
+- Team tab: a box next to each member. Unchecked = not with us, for all your characters (12 h).
+- Cave mode: chat warning (Fay and leader) when the Fay has no "Revive key"; the dead character's status says why nobody revives.
+- Run WBOT.bat again and type -wbotr on all characters.
+
+Changes in v2.254
+- Follow: when the leader takes two teleports in a row, the follower now takes both in order (it was walking to the second station).
+
+Changes in v2.253
+- "Login server is busy": WBOT.bat no longer closes the client. It keeps trying to log in on the same client (every 5 s, then 10 s) until it gets in.
+- Close WBOT.bat and open the new one (no -wbotr needed for this fix).
+
+Changes in v2.252
+- Auto sell never sells what you are using: any item on a hotkey, potions of the same kind as the ones on your hotkeys, and pet food when "Feed pet" is on. Important with the new selling on every cave run (v2.251) if "Others" white is marked.
+
+Changes in v2.251
+- Cave run now sells: with "Reputation quest too" (Snake Cave, Happiness Hall) the team sells at the Reputation Merchant when taking the quest (before the cave) and when delivering it.
+- Other caves: when leaving with the bag full or almost full (6 free slots or less) it sells at the nearest shop outside the door before going on.
+- "Go sell" clicked inside a cave leaves through the door and sells at the nearest shop; no Guild Token spent.
+- Followers sell together with the leader ("Sell items with followed" on the Team tab). Only what is marked on Auto sell is sold.
+
+Changes in v2.250
+- Hunt point after cave: when the guild quest ended inside the Guild Demesne (daily limit), the bot stayed there with "Failed to auto-path". Now it leaves through the Janitor first and then travels to the hunt point.
+- Same fix for a normal Start inside the Guild Demesne with the hunt point on another map.
+
+Changes in v2.249
+- Bot frozen at "Cave: Ready" for more than a minute after the boss died (Snake Cave): fixed. Each -wbotr without closing the game made every NPC dialog be handled one more time, and the bot waited for all those repeated clicks.
+- Taking / delivering quests, shops and teleport dialogs should also answer faster on clients reloaded many times.
+
+Changes in v2.248
+- Guild quest: characters that follow a follower (A follows B, B follows the leader) now take, deliver and answer the cave reset too. Before, the leader left the team and waited for them forever.
+- Reset cave: the leader only breaks the team after every member answered. No answer in 30 s = the team is kept and the chat says who did not answer.
+- Reset cave: if you put the team back by hand, the bot does not leave it again and goes on.
+- Cave run: the leader also waits for and protects characters that follow a follower.
+
+Changes in v2.247
+- Attack intensity (LOW / MEDIUM / HIGH) now works in every mode: normal hunting, quests, caves and Follow.
+- The "Target" tab is now "Attack": three cards explain what each intensity does.
+- HIGH never stops for mana. MEDIUM rests between fights. LOW rests a few extra seconds before the next mob.
+- Run the new WBOT.bat, then -wbotr on every character.
+
+Changes in v2.246
+- Team tab, Follow: new "Attack intensity" gauge. LOW saves mana, MEDIUM (default) hits the leader's target until it dies, HIGH hits together with the tank and ignores mana.
+- Mana rest is no longer cut short: below the "MP rest pot" % the follower drinks, sits and stays until it is full or the 15 s are over. Only being attacked interrupts it. Works without a potion key too (just sits). Mana classes only.
+- A resting Fay still heals whoever is in range, without moving.
+- The leader running a cave waits for members resting mana ("Wait for team members").
+- Run the new WBOT.bat, then -wbotr on every character.
+
+Changes in v2.245
+- Team tab: the Follow options now show only while Follow is on.
+- The Guild Token / Return Charm keys moved to their own box (they work in every mode, not only in Follow).
+- Run the new WBOT.bat, then -wbotr on every character.
+
+Changes in v2.244
+- Cave bosses: the tank no longer stops hitting a boss that dodges or blocks for a few seconds (it could stand still for a minute, mostly when alone).
+- A boss killed early is marked as done at once; no more searching for it.
+- Follow: when the leader leaves the cave by the exit NPC, the followers leave by the same NPC instead of spending the Guild Token and walking back from Stone City.
+- If you skipped v2.243: run the new WBOT.bat, then -wbotr on every character.
+
+Changes in v2.243
+- Caves in Follow: the leader now counts the members that only follow. If a member is fighting he stops, goes back and helps; he waits for members left behind.
+- A follower with the bot stopped: the leader tells you in the chat and waits 60 s once.
+- The leader no longer pulls the next idle mob (or the boss) right after a kill or loot.
+- Before a boss: everyone alive, 90% HP and Fays with 50% mana. Defends the team first if someone is attacked while waiting.
+- After being revived the leader waits for the team to be healed before going on.
+- Reset button and -wbotr now work every time (before, only the first time after opening WBOT.bat).
+- Run the new WBOT.bat, then -wbotr on every character.
+
+Changes in v2.242
+- Happiness Hall: when the quest is done in the middle of the cave the bot no longer crosses the full rooms. It leaves with the Guild Token, or walks back the way it already cleared, and fights whatever attacks it.
+- The tank no longer walks away right after a kill while other mobs are still on it.
+- Before every cave boss the tank waits until the whole team is at 90% HP; the Fay heals everyone up.
+- Happiness Hall entrance: the team goes around the corridor boss, as far from it as possible.
+- Guild quest mode: the checked bosses are now killed too, even if the quest does not ask for them.
+- Type -wbotr on every character.
+
+Changes in v2.241
+- Guild Demesne: followers now walk around the wall to the Stone of Sword (they were stuck against it).
+- A character stuck in one place while going to an NPC now tries other ways: closes dialogs, steps aside, walks straight, dismounts.
+- Guild quest: the mode no longer stops just because the way to the NPC took too long.
+- Only -wbotr is needed, on every character.
+
+Changes in v2.240
+- Guild quest caves (Snake Cave, Happiness Hall): pressing Start in the middle of the cave now continues from where you are. It checks the quest counters of the whole team and only does what is still missing.
+- It remembers the points, bosses and gates already done in this cave (also after Stop/Start and -wbotr), so it no longer walks back to a dead boss.
+- If something was left behind, it goes back for it once, taking the shorter way.
+- Only -wbotr is needed.
+
+Changes in v2.239
+- Fight back in caves: the tank no longer leaves a fight halfway when the mob takes a few seconds between hits.
+- Follow in caves: followers now take the Snake Head Witch teleport right after the leader (they were walking all the way around and the leader waited 2 minutes).
+- Recovering HP: the character sits (X) while resting and stands up before walking or fighting. Needs WBOT.bat open (official client).
+- Only -wbotr is needed, on every character.
+
+Changes in v2.238
+- Snake Cave spiral: the tank no longer gets stuck aiming at mobs on the other side of the wall.
+- Dropping a target now really works in the whole bot (the game ignores the "clear target" call): less time lost on unreachable or wrong mobs.
+- Only -wbotr is needed.
 
 Changes in v2.237
 - Team menu: a third row of 5 blank buttons on each member and on the "All" panel (no function yet).
@@ -114,7 +338,8 @@ Changes in v2.227
 - Cave run: when the trip to the cave needs two teleports, the bot talks to the Transport Fay again as soon as it arrives. Before, it started walking to the cave, stopped and came back.
 
 Changes in v2.226
-
+- Going to the Snake Cave now uses the right teleport (Stone City > Sky Village > The Wounded Camp), chosen by the real walking distance.
+- Cave run: Start no longer reuses the teleport planned before Stop.
 
 Changes in v2.225
 - Fixed: the leader's client closed by itself when "Reset cave" / guild quest repeat rebuilt the team (Pick Mode "Free").
@@ -125,7 +350,9 @@ Changes in v2.225
 - Open the new WBOT.bat and type -wbotr on all characters.
 
 Changes in v2.224
-
+- Happiness Hall: new mode "Guild quests (kill list)". "Guild: take and deliver" and "Guild: repeat (3 per day)" work there too.
+- Follow in caves: if there is a wall between the follower and the leader, the follower walks around it before attacking.
+- Mount in caves: only when the mount is +7 or higher (or with Rider's Charm active).
 
 Changes in v2.223
 - Snake Cave guild quest, full cycle (Caves tab, Snake Cave): "Guild: take and deliver" goes to the Stone of Sword in the Guild Demesne, takes the quest, runs the cave, comes back with the Guild Token and delivers.
@@ -338,7 +565,9 @@ Changes in v2.163
 - Run the new WBOT.bat.
 
 Changes in v2.162
-
+- Official client: when the connection drops while entering a world, the bot goes back to login, enters again with the saved password and picks the world.
+- "Login server is busy": the login is retried by itself. New box "Retry if busy / disconnected".
+- Cave entry: keeps trying until it gets in.
 
 Changes in v2.161
 - Stop during an automatic trip (out of potions / bag full) now cancels the trip and stops the character. Start again: it buys and comes back to the hunt point.
@@ -406,10 +635,12 @@ Changes in v2.143
 - Fix: going back to the hunt point no longer gets stuck on an unreachable target ("Fighting while going back" / "Skipping unreachable target" loop).
 
 Changes in v2.142
-
+- New Loot > Potions tab: "Buy potions when out" goes to the shop, buys and puts the new potion on the hotkey. "Go buy now" button.
+- Pet: feeds the pet when its happiness is below the %.
+- Follow: followers defend any team member under attack nearby.
 
 Changes in v2.141
-
+- Weapon guard: if the main weapon is not equipped, the bot equips it before any fight.
 
 Changes in v2.140
 - Quests: dying 2 times on the same quest in 10 min sets the quest aside for 30 min. Bosses are also recognized by the Bestiary.

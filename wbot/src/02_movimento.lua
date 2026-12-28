@@ -86,6 +86,7 @@ WBOT_ANDAR_TROCAS = 10
 
 function WBOT_Andar(fonte, cena, x, y, hint)
 	if x == nil or y == nil then return end
+	if WBOT.descSit then WBOT_DescLevantar(WBOT_Agora()) end   -- v2.239: sentado (X) recuperando: levanta antes de andar
 	if WBOT.segura and string.sub(tostring(fonte), 1, 5) ~= "ordem" then return end   -- v2.234: Hold: ninguem tira do lugar
 	local agora = WBOT_Agora()
 	local M = WBOT.mover
@@ -271,7 +272,15 @@ function WBOT_ApertarMontaria(tecla)
 	local bt = WBOT_BotaoDaTecla(tecla)
 	if bt == nil or WBOT_Recarga(bt) == nil then return false end
 	Shortcut_TemplateShortcutShortcutButton_Process(bt, true)
+	-- v2.271: parado montando nao e "travado" (55_destrava). Esta funcao tambem aperta o Charm / Token: so a montaria conta
+	local tm = WBOT_MontaTecla()
+	if tm and WBOT_BotaoDaTecla(tm) == bt then WBOT.montandoAte = WBOT_Agora() + WBOT_MontaEspera() end
 	return true
+end
+
+-- v2.271 (log do Char26, 27/12): tirar uma peca (destravar) baixa a vida maxima e a vida: nao e pancada
+function WBOT_HpDePeca(agora, maxAgora, maxAntes)
+	return agora < (WBOT.pecaHpAte or 0) or (tonumber(maxAgora) ~= nil and tonumber(maxAntes) ~= nil and tonumber(maxAgora) < tonumber(maxAntes))
 end
 
 -- v1.39: chegou (ou vai lutar) montado -> aperta a tecla da montaria de novo para descer; espera o efeito de montaria
@@ -308,6 +317,43 @@ WBOT_MONTA_BATALHA_MAX = 15  -- v1.84: s esperando a batalha acabar para montar;
 WBOT_MONTA_FALHOU = 30       -- v1.80: s sem tentar montar de novo depois de uma falha
 
 -- devolve o texto do estado ("Walking", "Stuck, path again (n)", "Mounting")
+-- v2.241 (log do Char30, 23/12 12:51-13:00: 9 min parado ao lado da Transport Fay de Stone City, pedindo o mesmo caminho): preso
+-- sem sair do lugar, cada nova tentativa muda alguma coisa: fecha dialogos, levanta e da um passo para o lado; anda reto
+-- pelo mapa em vez do auto path; desce da montaria. O log diz como o personagem estava. Nao vale na rota de cave.
+function WBOT_IrDestravar(agora, a, chave, c, x, y)
+	local _, _, dc, dx, dy = string.find(chave, "^q:(%-?%d+):(%-?[%d%.]+):(%-?[%d%.]+)")
+	dc, dx, dy = tonumber(dc), tonumber(dx), tonumber(dy)
+	if dc == nil or dc ~= c or x == nil then return false end
+	a.preso = (a.preso or 0) + 1
+	if a.preso == 1 then a.presoX, a.presoY = x, y end
+	if a.preso == 1 then return false end                 -- 1a vez: so pede de novo, como sempre
+	local passo = math.mod(a.preso - 2, 3)
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	local sentado = WBOT_SentadoEu(agora)
+	if WBOT_Log then
+		pcall(WBOT_Log, string.format("WALK stuck at %d,%d going to %d,%d (%d): mounted=%s sitting=%s dialog=%s, trying %s", x, y, dx, dy, a.preso,
+			tostring(WBOT_Montado()), tostring(sentado), tostring(dlg ~= nil and dlg:getVisible() == true),
+			passo == 0 and "a step aside" or passo == 1 and "a straight walk" or "on foot"))
+	end
+	if passo == 0 then
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		WBOT_QEsconde("layWorld.frmTaskEx")
+		if sentado == true then WBOT_SitApertar("stuck, standing up") end
+		local g = math.atan2(dy - y, dx - x) + (math.mod((a.preso - 2) / 3, 2) == 0 and 0.8 or -0.8)
+		WBOT_Andar("quest:passo", c, x + 6 * math.cos(g), y + 6 * math.sin(g))
+	elseif passo == 1 then
+		WBOT_Andar("quest:reto", c, dx, dy)
+	else
+		local tecla = WBOT_Montado() and WBOT_MontaTecla()
+		if tecla then
+			WBOT.montaFalhouAte = agora + 30
+			WBOT_ApertarMontaria(tecla)
+		end
+		return false                                      -- a pe, pelo auto path
+	end
+	return true
+end
+
 function WBOT_Ir(agora, chave, pedir)
 	WBOT_FbAviso(agora)   -- v2.228
 	local c, x, y = WBOT_Posicao()
@@ -394,11 +440,18 @@ function WBOT_Ir(agora, chave, pedir)
 	if c == nil or x == nil then          -- carregando (troca de mapa): nao conta como parado
 		a.mov = agora
 	elseif c ~= a.c or a.x == nil or math.abs(x - a.x) + math.abs(y - a.y) >= WBOT_ANDA_MOVEU then
+		-- o passo para o lado (6) nao conta como ter saido
+		if a.preso and (c ~= a.c or a.presoX == nil or math.abs(x - a.presoX) + math.abs(y - a.presoY) > 14) then
+			if a.preso > 1 and WBOT_Log then pcall(WBOT_Log, string.format("WALK moving again at %d,%d", x, y)) end
+			a.preso = nil
+		end
 		a.c, a.x, a.y, a.mov = c, x, y, agora
 	end
-	if agora - a.mov >= WBOT_ANDA_PARADO then
+	if agora - a.mov >= ((a.preso or 0) > 1 and WBOT_ANDA_PARADO / 2 or WBOT_ANDA_PARADO) then
 		a.mov, a.n = agora, a.n + 1
-		pedir()
+		local ok, r = pcall(WBOT_IrDestravar, agora, a, chave, c, x, y)
+		if not ok and WBOT_Log then pcall(WBOT_Log, "WALK stuck error: " .. tostring(r)) end
+		if not (ok and r) then pedir() end
 		return "Stuck, path again (" .. a.n .. ")"
 	end
 	if a.n > 0 then return "Walking (retry " .. a.n .. ")" end

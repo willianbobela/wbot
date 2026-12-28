@@ -273,7 +273,24 @@ end
 -- evento da bolsa (registrado no widget do tick, que fica sempre visivel): item novo num espaco -> apaga se o tipo
 -- estiver na grade ou se o filtro de equipamento pegar. So "bag_item_added" (espaco novo): um item que entra numa
 -- pilha que o jogador ja tinha nao e apagado, para nao levar junto as copias dele.
+-- v2.249 (log do Char30 24/12): cada -wbotr deixa um widget do tick antigo no client, e todos recebem os eventos: com 11, um
+-- dialogo virava 11 cliques, e a fila ficava mais de 1 min cheia (bot parado). So conta o widget atual (como no OnUpdate)
+-- e, sem saber qual e, o mesmo dialogo repetido no mesmo instante so vale uma vez
+function WBOT_EventoRepetido(self, event, arg)
+	if WBOT_TICK_OBJ and SAPI.Equal then
+		local ok, igual = pcall(SAPI.Equal, self, WBOT_TICK_OBJ)
+		if ok then return not igual end
+	end
+	if (event ~= "event_interactive_with_npc" and event ~= "event_show_task_dialog") or type(arg) ~= "table" then return false end
+	local k = event .. "|" .. tostring(arg[1]) .. "|" .. tostring(arg[2]) .. "|" .. tostring(arg[3])
+	local u, agora = WBOT.evUlt, WBOT_Agora()
+	if u and u[1] == k and agora - u[2] < 0.1 then return true end
+	WBOT.evUlt = {k, agora}
+	return false
+end
+
 function WBOT_Bloq_OnEvent(self, event, arg)
+	if WBOT_EventoRepetido(self, event, arg) then return end
 	pcall(WBOT_LogEvento, event, arg)       -- v1.58
 	if event == "CEV_ITEM_UPTATE_WEAPON_BEGIN" or event == "CEV_ITEM_UPTATE_WEAPON_END" then
 		WBOT_EncEvento(event)             -- v1.42
@@ -309,6 +326,12 @@ function WBOT_Bloq_OnEvent(self, event, arg)
 	-- v1.106: so drop: id ja visto (desequipou/moveu) ou janela de loja/banco/troca aberta = fica
 	WBOT.conhecidos = WBOT.conhecidos or {}
 	if WBOT.conhecidos[id] then pcall(log, "kept (already had it: moved/unequipped)"); return end
+	-- v2.256: o bot acabou de tirar a arma do corpo (55_destrava); ela pode voltar a bolsa com outro id
+	if WBOT_Agora() < (WBOT.destravaAte or 0) and (c == WBOT.destravaCls or (info and (info.Type == 1 or info.Type == EV_ITEM_TYPE_MAINTRUMP))) then
+		WBOT.conhecidos[id] = true
+		pcall(log, "kept (equipment taken off by the bot)")
+		return
+	end
 	local okj, jan = pcall(WBOT_JanelaNaoDrop)
 	if okj and jan then
 		WBOT.conhecidos[id] = true
@@ -400,6 +423,35 @@ function WBOT_LootBloqueado(corpo, dropid)
 	return false
 end
 
+-- v2.266 (usuario: "box full dentro da cave e ele nao conseguir tirar uma arma"): dentro de cave o ultimo espaco da bolsa
+-- fica livre (o 55_destrava precisa dele). Pega assim mesmo: item que ja tem pilha na bolsa e item de uma quest aceita.
+function WBOT_LootReserva(agora, corpo, dropid)
+	if not WBOT_FollowEhCave(WBOT_Posicao()) then return false end
+	local lst, livres, total = WBOT_BolsaItens()
+	if total == 0 or livres ~= 1 then return false end
+	local _, nome = uiLootBody_GetBodyItemInfo(corpo, dropid)
+	if nome == nil then return false end
+	for _, it in ipairs(lst) do
+		local info = uiItemGetItemClassInfoByTableIndex(it.cid)
+		if info and info.Name and info.Name ~= "" and string.find(nome, info.Name, 1, true) then
+			local ok, inst = pcall(uiItemGetBagItemInfoByObjectId, it.oid)
+			if ok and type(inst) == "table" and (tonumber(inst.Count) or 1) > 1 then return false end
+		end
+	end
+	local okQ, quests = pcall(WBOT_QLista)
+	for _, q in ipairs(okQ and quests or {}) do
+		local okI, info = pcall(uiTaskGetTaskInfo, q[1])
+		local d = okI and info and info.Detail
+		if d and string.find((d["target"] or "") .. (d["request"] or ""), nome, 1, true) then return false end
+	end
+	if agora >= (WBOT.reservaLog or 0) then
+		WBOT.reservaLog = agora + 60
+		if WBOT_Log then pcall(WBOT_Log, "BAG only 1 free slot inside the cave: leaving " .. tostring(nome) .. " on the ground") end
+		pcall(uiClientMsg, "WBOT: bag almost full. Inside the cave the last slot is kept free, so new items stay on the ground.", true)
+	end
+	return true
+end
+
 function WBOT_LootFechar(id)
 	local frm = uiGetglobal("layWorld.frmLootBodyEx")
 	if frm and frm:getVisible() then
@@ -420,9 +472,141 @@ function WBOT_LootParado(agora)
 	if not WBOT_LootLigado() then WBOT.loot = nil; return end
 	if agora < (WBOT.lootParadoProx or 0) then return end
 	WBOT.lootParadoProx = agora + 0.2
-	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	pcall(WBOT_CorpoVer, agora)
+	local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
 	if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) then WBOT.ultimoAlvo = id end
 	WBOT_Loot(agora, id, hp)
+end
+
+-- ===== v2.276 (usuario: "quem esta fazendo uma acao nao cata o item que esta no chao; verifique o chao cada vez que
+-- finalizar um mob"; Char34 28/12 16:29:32: matou o ultimo mob da quest e saiu andando sem abrir o corpo). Antes so o ULTIMO
+-- alvo era lembrado, e o modo Quest / Follow / cave run andavam antes do loot. Agora todo mob em que bati (ou que alguem do
+-- time, com o WBOT, estava matando perto de mim) fica anotado em WBOT.corpos = {[id] = {t, c, x, y, nome}}; quando ele morre ou some do
+-- alvo, o corpo e conferido antes do proximo passo. Valem as mesmas regras de sempre (grade Never pick, Keep, "No Auto
+-- Loot" desligado = nada). No servidor abrir o corpo so exige que ele seja meu/do time, sem distancia (CheckBodyValid).
+WBOT_CORPO_VALE = 60          -- s lembrando de um corpo
+WBOT_CORPO_LONGE = 25
+WBOT_CORPO_SUMIU = 0.6        -- s sem ver o mob vivo como alvo
+WBOT_CORPO_MUITOS = 3         -- com tantos corpos (ou um esperando WBOT_CORPO_VELHO s) nao espera a luta do time acabar
+WBOT_CORPO_VELHO = 12
+
+-- mobs que dao item de uma quest minha ainda incompleta ({[nome] = true}, refeito a cada 2 s)
+function WBOT_CorpoQuest(nome)
+	if nome == nil or nome == "" then return false end
+	local agora = WBOT_Agora()
+	local Q = WBOT.corpoQuest
+	if Q == nil or agora >= Q.ate then
+		Q = {ate = agora + 2, nomes = {}}
+		WBOT.corpoQuest = Q
+		local ok, lista = pcall(WBOT_QLista)
+		for _, v in ipairs(ok and lista or {}) do
+			local d = WBOT_QDADOS and WBOT_QDADOS[v[1]]
+			if d and d.i and uiTaskCanFinishTask(v[1]) ~= true then
+				for _, it in ipairs(d.i) do
+					if it[9] ~= 1 and it[5] then Q.nomes[string.lower(it[5])] = true end
+				end
+			end
+		end
+	end
+	return Q.nomes[string.lower(nome)] == true
+end
+
+-- anota quem esta sendo morto (todo tick)
+function WBOT_CorpoVer(agora)
+	if not WBOT_LootLigado() then WBOT.corpos = nil; return end
+	local C = WBOT.corpos or {}
+	WBOT.corpos = C
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return end
+	local id, nome, _, _, _, _, _, _, hp, maxhp = WBOT_AlvoInfo()
+	hp, maxhp = tonumber(hp), tonumber(maxhp)
+	if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) and (id == WBOT.alvoLuta or (maxhp and hp < maxhp)) then
+		C[id] = {t = agora, c = c, x = x, y = y, nome = nome, meu = true}
+	end
+	if WBOT.ligado and uiTeamGetMemberInfo and agora >= (WBOT.corpoTimeProx or 0) then
+		WBOT.corpoTimeProx = agora + 0.5
+		for i = 1, 4 do
+			local ok, _, _, _, _, online, _, nm = pcall(uiTeamGetMemberInfo, i)
+			if ok and online and nm ~= nil and tostring(nm) ~= "" then
+				local a, pos = WBOT_FollowLerLuta(agora, tostring(nm))
+				if a and a ~= 0 and pos and pos[1] == c and math.abs(pos[2] - x) + math.abs(pos[3] - y) <= WBOT_CORPO_LONGE and not WBOT_IdAmigo(a) then
+					local e = C[a]
+					if e then e.t = agora else C[a] = {t = agora, c = c, x = x, y = y} end
+				end
+			end
+		end
+	end
+end
+
+-- id de um corpo por conferir agora, ou nil
+function WBOT_CorpoPendente(agora)
+	local C = WBOT.corpos
+	if C == nil or WBOT.loot or WBOT_FollowApanhando(agora) then return nil end
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return nil end
+	local cur, _, _, _, _, _, _, _, chp, cmax = WBOT_AlvoInfo()
+	chp, cmax = tonumber(chp) or 0, tonumber(cmax) or 0
+	local vivo = cur ~= nil and cur ~= 0 and chp > 0
+	if vivo and (not WBOT.ligado or cur == WBOT.alvoLuta or chp < cmax) then return nil end   -- lutando (ou bot parado: nao mexe no alvo do jogador)
+	local melhor, n = nil, 0
+	for id, e in pairs(C) do
+		if WBOT.lootados[id] or agora - e.t > WBOT_CORPO_VALE or e.c ~= c or math.abs(e.x - x) + math.abs(e.y - y) > WBOT_CORPO_LONGE then
+			C[id] = nil
+		elseif agora >= (e.prox or 0) and (agora - e.t >= WBOT_CORPO_SUMIU or (id == cur and chp <= 0)) then
+			n = n + 1
+			if melhor == nil or e.t < C[melhor].t then melhor = id end
+		end
+	end
+	if melhor == nil then return nil end
+	local e = C[melhor]
+	local T = WBOT.lutaTime
+	if T and agora < T.ate and n < WBOT_CORPO_MUITOS and agora - e.t < WBOT_CORPO_VELHO and not WBOT_CorpoQuest(e.nome) then return nil end
+	if melhor ~= cur then
+		-- ainda vivo (outro esta batendo nele, ou eu troquei de alvo)? seleciona para ver e volta ao alvo de antes
+		pcall(WBOT_AlvoSet, melhor)
+		local nid, nnome, _, _, _, _, _, _, nhp = WBOT_AlvoInfo()
+		local estaVivo = nid == melhor and (tonumber(nhp) or 0) > 0
+		if nid == melhor and e.nome == nil then e.nome = nnome end
+		if vivo then pcall(WBOT_AlvoSet, cur) elseif estaVivo then pcall(WBOT_AlvoSet, 0) end
+		if estaVivo then C[melhor] = nil; return nil end
+	end
+	return melhor
+end
+
+-- o alvo com que eu lutava morreu (HP 0 ou sumiu) ou troquei de alvo: marca a morte. Chamada no WBOT_LootAntes (o loot vem
+-- antes do resto do tick) e na caca (90_tick)
+function WBOT_MorteVer(agora, id, hp)
+	if WBOT.alvoLuta then
+		if id == WBOT.alvoLuta and hp ~= nil and hp <= 0 then
+			WBOT.alvoLuta, WBOT.voltaAposMorte = nil, WBOT_VoltaMorteLigado()
+			WBOT.ultMorte = agora   -- v2.47: matou (o modo Quest conta como tentativa de drop)
+		elseif id == nil or id == 0 then
+			pcall(WBOT_BestMorte, WBOT.alvoLuta)   -- v2.54: o jogo desmarcou o alvo morto
+			WBOT.alvoLuta, WBOT.voltaAposMorte = nil, WBOT_VoltaMorteLigado()
+			WBOT.ultMorte = agora   -- v2.47: matou (o modo Quest conta como tentativa de drop)
+		elseif id ~= WBOT.alvoLuta then
+			WBOT.alvoLuta = nil                -- trocou de alvo (TAB) sem matar
+		end
+	end
+end
+
+-- antes do Follow / quest / cave run: true = conferindo um corpo
+function WBOT_LootAntes(agora)
+	if not WBOT_LootLigado() or WBOT_Correndo(agora) or WBOT_QuestOcupado(agora) or WBOT_FilaOcupada()
+			or (WBOT.caveRun and WBOT.caveRun.modo == "S") then return false end
+	local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
+	if WBOT_FollowLootPendente() or WBOT_CorpoPendente(agora) then
+		if id and id ~= 0 and WBOT_IdAmigo(id) then WBOT_MorteVer(agora, nil, nil) else WBOT_MorteVer(agora, id, tonumber(hp)) end
+		if WBOT_Loot(agora, id, hp) then return true end
+	end
+	-- no modo Quest: o corpo entrou na fila agora mesmo; espera a calma em vez de sair andando
+	local F = WBOT.lootFila
+	if WBOT.modoQuest and F and F[1] and agora - F[table.getn(F)][2] < WBOT_LOOT_FILA_CALMA and not WBOT_LootAdia(agora)
+			and not (id and id ~= 0 and (tonumber(hp) or 0) > 0) then
+		WBOT_Estado("Checking the ground")
+		return true
+	end
+	return false
 end
 
 -- true = esta cuidando do loot (o tick para aqui)
@@ -455,17 +639,25 @@ function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 		-- se o jogo desmarcou o alvo morto, usa o ultimo alvo vivo
 		if (id == nil or id == 0) and WBOT.ultimoAlvo then id, hp = WBOT.ultimoAlvo, 0 end
 		local morto = id ~= nil and id ~= 0 and hp ~= nil and hp <= 0 and not WBOT.lootados[id]
-		if WBOT_LootLigado() and morto and WBOT_LootAdia(agora) then
+		local e0 = id and WBOT.corpos and WBOT.corpos[id]
+		if WBOT_LootLigado() and morto and WBOT_LootAdia(agora) and not (e0 and WBOT_CorpoQuest(e0.nome) and not WBOT_FollowApanhando(agora)) then
 			local c0, x0, y0 = WBOT_Posicao()
 			WBOT.lootFila = WBOT.lootFila or {}
 			if c0 then table.insert(WBOT.lootFila, {id, agora, c0, x0, y0}) end
 			WBOT.lootados[id], WBOT.nLootados, WBOT.ultimoAlvo = true, WBOT.nLootados + 1, nil
-			if uiUserGetTargetInfo() == id then pcall(uiUserSetTarget, 0) end
+			if WBOT_AlvoInfo() == id then pcall(WBOT_AlvoSet, 0) end
 			return false
 		end
 		if WBOT_LootLigado() and not morto and (hp == nil or hp <= 0 or id == nil or id == 0) and WBOT_LootFilaTem(agora) then
 			id, hp = table.remove(WBOT.lootFila, 1)[1], 0
 			WBOT.lootados[id] = nil
+		elseif WBOT_LootLigado() and not morto then      -- v2.276: corpo que ficou para tras
+			local p = WBOT_CorpoPendente(agora)
+			if p then
+				id, hp = p, 0
+				local e = WBOT.corpos[p]
+				if WBOT_Log then pcall(WBOT_Log, string.format("LOOT going back to a body: %s (%d s ago%s)", tostring(e.nome or p), math.floor(agora - e.t), e.meu and "" or ", killed by the team")) end
+			end
 		end
 		if not WBOT_LootLigado() or id == nil or id == 0 or hp == nil or hp > 0 or WBOT.lootados[id] then
 			return false
@@ -479,7 +671,15 @@ function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 	if agora - L.desde > WBOT_LOOT_MAX then WBOT_LootFechar(L.id); return false end
 	local count, lista = uiLootBody_GetViewItemInfo(L.id)
 	if count == nil or count == 0 or lista == nil then
-		if agora - L.desde > WBOT_LOOT_ESPERA then WBOT_LootFechar(L.id); return false end
+		if agora - L.desde > WBOT_LOOT_ESPERA then
+			local e = WBOT.corpos and WBOT.corpos[L.id]
+			WBOT_LootFechar(L.id)
+			if e and not e.denovo and WBOT_CorpoQuest(e.nome) then     -- mob de quest: o corpo pode ter demorado, tenta mais uma vez
+				e.denovo, e.prox, e.t = true, agora + 1.5, agora
+				WBOT.lootados[L.id] = nil
+			end
+			return false
+		end
 		return true
 	end
 	if not L.best then L.best = true; pcall(WBOT_BestCorpo, L.id, lista) end   -- v2.54 Bestiary
@@ -488,7 +688,8 @@ function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 		if not item.IsLoot and not L.feitos[item.Id] then
 			L.feitos[item.Id] = true
 			local ouro = EV_NPC_BODY_DROP_TYPE_GOLD and item.Type == EV_NPC_BODY_DROP_TYPE_GOLD
-			if ouro or not WBOT_LootBloqueado(L.id, item.Id) then
+			local okR, reserva = pcall(WBOT_LootReserva, agora, L.id, item.Id)
+			if ouro or not (WBOT_LootBloqueado(L.id, item.Id) or (okR and reserva)) then
 				uiLootBody_LootOne(L.id, item.Id)
 				L.prox = agora + WBOT_LOOT_INTERVALO
 				WBOT_Estado("Looting")

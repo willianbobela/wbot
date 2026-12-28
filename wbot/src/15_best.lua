@@ -413,7 +413,7 @@ end
 -- a cada tick: alvo visto vivo e depois morto = 1 morte
 function WBOT_BestTick(agora)
 	WBOT_BestEstado()
-	local id, nome, _, _, lev, _, _, icone, hp = uiUserGetTargetInfo()
+	local id, nome, _, _, lev, _, _, icone, hp = WBOT_AlvoInfo()
 	if id ~= nil and id ~= 0 and nome ~= nil and nome ~= "" then
 		WBOT.bestVivos = WBOT.bestVivos or {}
 		WBOT.bestMortos = WBOT.bestMortos or {}
@@ -552,7 +552,7 @@ end
 function WBOT_BestCorpo(corpo, lista)
 	local v = WBOT.bestVivos and WBOT.bestVivos[corpo]
 	if v == nil then
-		local _, nome, _, _, lev = uiUserGetTargetInfo()
+		local _, nome, _, _, lev = WBOT_AlvoInfo()
 		if nome == nil or nome == "" then return end
 		v = {nome = nome, lev = tonumber(lev) or 0}
 	end

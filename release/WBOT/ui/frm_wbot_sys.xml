@@ -1,4 +1,5 @@
 <Widget Location="0,0,1,1" Name="wbWSys" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
+<EditBox AutoScrollV="false" EnableInput="false" Inherit="" Location="0,0,600,20" Name="ebCardDica" Show="false" />
 <Scripts><OnUpdate>
 if self.wsGer == nil then
 WSYS_GER = (WSYS_GER or 0) + 1; self.wsGer = WSYS_GER

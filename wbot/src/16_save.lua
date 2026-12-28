@@ -22,6 +22,8 @@ WBOT_SAVE_FORA = {
 	WBotEntra = true, WBotEntraT = true, WBotEntraMundo = true,
 	WBotBestVis = true, WBotBestVer = true,
 	WBotTravaRangePos = true, WBotConf = true,
+	WBotPeca = true,   -- v2.266
+	WBotEntregaT = true,   -- v2.278
 	WBotCaveFeita = true,   -- v2.229
 	WBotVivo = true, WBotLiderVolta = true, WBotTimeUlt = true,   -- v2.225: volta depois da queda
 	WBotHlContas = true, WBotHlHome = true, WBotHlPedraT = true,   -- v2.205: contas, Return Spot e recarga da pedra

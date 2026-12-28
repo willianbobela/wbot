@@ -1794,4 +1794,378 @@ def login_client_fechou_sozinho():
     return r
 
 
-TODOS = [patch_pilha, login_client_fechou_sozinho, login_queda_reativa, npc_nativo_nimbus, convite_qualquer, login_papel_hell, login_relogin_jogo, login_mundo_da_conta, login_mundo_e_jogo, login_erro_antigo, login_senha_nativa, login_senha_nimbus, login_gerente, login_ponta_a_ponta, login_lista_contas]
+def login_congelado():
+    """v2.256 (Char39 25/12 04:47-05:57 com a conexao morta): o Lua avisa por arquivo, o WBOT.bat fecha e reabre."""
+    import wbot_login as WL
+    import time as tm
+    r = Relatorio("Login: client congelado e reaberto a pedido do bot")
+    for nome, velho, saiu, espera in (("pedido novo", False, False, True), ("pedido velho", True, False, False), ("saiu por querer", False, True, False)):
+        cli = _pasta_client()
+        ui = os.path.join(cli, "ui")
+        os.makedirs(os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char18"))
+        open(os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char18", "client_user.ini"), "w").close()
+        with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+            f.write("beta\tB3ta\n")
+        amb = AmbFalso(cli)
+        amb.titulos = {7: "Ruby Lotus (NEW)"}
+        if saiu:
+            amb.sairam = (7,)
+        G = WL.Gerente(amb)
+        vivos = {7: (1, 0x20005000)}
+        t = 100.0
+        G.passo(t, vivos)
+        G.cli[7].pers = "Char18"
+        for _ in range(12):
+            t += 1
+            G.passo(t, vivos)
+        arq = os.path.join(ui, "wbot_congelado_Char18.txt")
+        open(arq, "w").close()
+        if velho:
+            os.utime(arq, (tm.time() - 900, tm.time() - 900))
+        for _ in range(6):
+            t += 1
+            G.passo(t, vivos)
+        r.checa((getattr(amb, "fechados", []) == [7]) == espera and not os.path.exists(arq), "%s: %s (%s)" % (nome, getattr(amb, "fechados", []), amb.logs[-1:]))
+        if espera:
+            vivos.clear()
+            for _ in range(20):
+                t += 1
+                G.passo(t, vivos)
+            r.checa(len(amb.abertos) == 1, "abriu outro client para a conta (%s)" % amb.logs[-2:])
+    return r
+
+
+def login_servidor_ocupado():
+    """v2.253 (account18-08, 24/12 23:00): "Login server is busy" soma 1 no contador da caixa da queda (diag+0x1D8) com a
+    tela de login aberta: nao fecha o client, tenta de novo nele. Queda de verdade no jogo continua fechando e reabrindo."""
+    import wbot_login as WL
+    r = Relatorio("Login: servidor ocupado tenta de novo sem fechar o client")
+    MUNDO = "Ruby Lotus (NEW)"
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    os.makedirs(os.path.join(cli, "misc", "account", "beta", MUNDO, "Char30"))
+    with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+        f.write("beta\tB3ta\n")
+    amb = AmbFalso(cli)
+    G = WL.Gerente(amb)
+    D = 0x20005000
+    amb.e.p32(D + 0x1F4, 1)
+    vivos, t = {7: (1, D)}, [1000.0]
+    c = G.cliente(7, 1, D)
+    c.abrir, c.abrir_mundo = "beta", MUNDO       # + Open
+
+    def passa(s, txt=None):
+        fim = t[0] + s
+        while t[0] < fim:
+            t[0] += 0.5
+            if txt:
+                n = amb.e.ler(D + 12, 1)[0]
+                amb.e.escrever(D + 0x10, b"M" + txt.encode() + b"\0")
+                amb.e.escrever(D + 12, bytes([(n + 1) & 0xFF]))
+            G.passo(t[0], vivos)
+
+    def tentativas():
+        return len([l for l in amb.logs if "login of beta: try" in l])
+    L = "L\tF1\tbeta"
+    passa(2, L)
+    r.checa(tentativas() == 1, "+ Open: entra (%d)" % tentativas())
+    for k in range(1, 9):                        # 8 recusas, 6 s depois de cada OK
+        passa(6, L)
+        amb.e.p32(D + 0x1D8, k)
+        antes = tentativas()
+        passa(8 if k <= 5 else 13, L)
+        if tentativas() != antes + 1:
+            r.checa(False, "recusa %d: 1 tentativa nova (%d)" % (k, tentativas() - antes))
+    r.checa(tentativas() == 9 and not getattr(amb, "fechados", []) and not amb.abertos and not amb.enters,
+            "8 recusas: 8 tentativas novas no mesmo client, sem fechar (%d, %s)" % (tentativas(), getattr(amb, "fechados", [])))
+    r.checa(not any("in the game" in l for l in amb.logs), "recusa nao e queda no jogo")
+    # WBOT.bat reaberto com o client ainda no login
+    G = WL.Gerente(amb)
+    passa(12, L)
+    r.checa(not getattr(amb, "fechados", []), "WBOT.bat reaberto no login: nao fecha")
+    G.cli[7].tent = {"conta": "beta", "t": t[0], "n": 1, "motivo": "t", "fase": "login", "mundo": MUNDO, "prox": 0.0}
+    # agora entra
+    passa(2, "S\tF1\tL\t" + MUNDO)
+    passa(4, "S\tF1\t-\t")
+    r.checa(["mundo", MUNDO] in _respostas(ui, "F1"), "depois das recusas entra e escolhe o mundo")
+    passa(200)
+    r.checa(G.cli[7].tela == "jogo" and not getattr(amb, "fechados", []), "no jogo: nada fecha")
+    # queda de verdade no jogo
+    amb.e.p32(D + 0x1D8, 9)
+    G.cli[7].pers = "Char30"
+    passa(WL.JOGO_FECHA + 2)
+    r.checa(getattr(amb, "fechados", []) == [7], "queda de verdade no jogo: fecha e reabre (%s)" % amb.logs[-3:])
+    # queda logo depois de entrar, antes de o WBOT.bat saber que ja esta no jogo
+    amb.fechados = []
+    G = WL.Gerente(amb)
+    D = 0x2000B000
+    amb.e.p32(D + 0x1F4, 1)
+    vivos = {8: (1, D)}
+    G.cliente(8, 1, D).conta = "beta"
+    passa(3, "S\tF2\t-\t")
+    passa(1)
+    amb.e.p32(D + 0x1D8, 1)
+    passa(WL.CONTA_LOGADA + WL.JOGO_FECHA + 2)
+    r.checa(getattr(amb, "fechados", []) == [8], "queda 1 s depois de entrar: percebida (%s)" % amb.logs[-3:])
+    return r
+
+
+def login_servidor_fora():
+    """v2.272 (28/12: servidor oficial fora do ar das 02:04 a tarde): o WBOT.bat testa o servidor, para de tentar e entra
+    quando ele volta, um client por vez; lista de mundos com a conexao morta volta ao login; limite de reaberturas nao
+    vale em queda geral; na fila nao mexe."""
+    import socket
+    import wbot_client as wbc
+    import wbot_login as WL
+    r = Relatorio("Login: servidor fora do ar = espera voltar e entra")
+    MUNDO = "Ruby Lotus (NEW)"
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    CT = ["c%d" % i for i in range(1, 9)]
+    with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+        for c in CT:
+            f.write(c + "\tS3nha\n")
+            os.makedirs(os.path.join(cli, "misc", "account", c, MUNDO, "P" + c))
+    amb = AmbFalso(cli)
+    rede = {"v": True, "n": 0}
+
+    def testar(h, p):
+        rede["n"] += 1
+        return rede["v"]
+    amb.testar_servidor = testar
+    amb.endereco_login = lambda pasta: ("login.x", 8888)
+    G = WL.Gerente(amb)
+    vivos, D, t, aviso = {}, {}, [1000.0], {}
+
+    def novo(pid, conta):
+        D[pid] = 0x20005000 + 0x1000 * len(D)
+        amb.e.p32(D[pid] + 0x1F4, 1)
+        vivos[pid] = (1, D[pid])
+        c = G.cliente(pid, 1, D[pid])
+        c.abrir, c.abrir_mundo = conta, MUNDO
+        aviso[pid] = "L\tF%d\t%s" % (pid, conta)
+
+    def passa(s):
+        fim = t[0] + s
+        while t[0] < fim:
+            t[0] += 0.5
+            for pid, txt in aviso.items():
+                if txt and pid in vivos:
+                    n = amb.e.ler(D[pid] + 12, 1)[0]
+                    amb.e.escrever(D[pid] + 0x10, b"M" + txt.encode() + b"\0")
+                    amb.e.escrever(D[pid] + 12, bytes([(n + 1) & 0xFF]))
+            G.passo(t[0], vivos)
+            for S in G.servidores.values():
+                if S.th:
+                    S.th.join(5)
+
+    def n(txt):
+        return len([l for l in amb.logs if txt in l])
+    # 1. no ar: como antes
+    novo(1, "c1")
+    passa(70)
+    r.checa(n("login of c1: try") == 4 and not n("waiting"), "servidor no ar: tenta a cada 20 s como antes (%d)" % n("login of c1: try"))
+    # 2. fora do ar, no login
+    rede["v"] = "server"
+    novo(2, "c2")
+    novo(3, "c3")
+    passa(60)
+    a, k = n(": try "), rede["n"]
+    passa(500)
+    r.checa(n(": try ") == a, "fora do ar: nenhuma tentativa em 500 s (%d)" % (n(": try ") - a))
+    r.checa(20 <= rede["n"] - k <= 27, "um teste a cada 20 s para todos (%d)" % (rede["n"] - k))
+    r.checa(n("is not answering") == 1 and any(x[0] == "fora" for x in _respostas(ui, "F2")), "avisa no log uma vez e na tela do client")
+    passa(150)
+    r.checa(n("one real attempt") == 1 and 1 <= n(": try ") - a <= 6, "a cada 10 min um client tenta de verdade (%d)" % (n(": try ") - a))
+    # 3. voltou: um por vez
+    rede["v"] = True
+    passa(25)
+    ini = [l for l in amb.logs if "is back" in l]
+    i0 = amb.logs.index(ini[0]) if ini else 0
+    dep = [l for l in amb.logs[i0:] if ": try " in l]
+    r.checa(len(ini) == 1 and {l.split(" ", 1)[1].split(":")[0] for l in dep} == {"login of c1", "login of c2", "login of c3"},
+            "voltou: os 3 entram (%s)" % dep)
+    # espacados
+    rede["v"] = "server"
+    passa(70)
+    rede["v"] = True
+    horas, antes = [], n(": try ")
+    for _ in range(120):
+        passa(0.5)
+        if n(": try ") != antes:
+            horas += [t[0]] * (n(": try ") - antes)
+            antes = n(": try ")
+    r.checa(len(horas) >= 3 and horas[1] - horas[0] >= 2.5 and horas[2] - horas[1] >= 2.5, "um de cada vez, 3 s (%s)" % horas[:3])
+    # 4. lista de mundos com a conexao morta (a noite de 28/12)
+    aviso[2] = aviso[3] = None
+    aviso[1] = "S\tF1\tL\t" + MUNDO
+    passa(3)
+    pm = lambda: n("selecting the world")
+    r.checa(pm() == 1, "pede o mundo")
+    rede["v"] = "server"
+    passa(70)
+    a = pm()
+    passa(400)
+    r.checa(pm() == a, "fora do ar na lista de mundos: nao clica mais (%d)" % (pm() - a))
+    vq = lambda: len([x for x in _respostas(ui, "F1") if x[0] == "voltar"])
+    r.checa(vq() == 0, "e fica esperando ali")
+    rede["v"] = True
+    passa(25)
+    r.checa(vq() == 1 and pm() == a, "voltou: volta ao login em vez de insistir na lista")
+    passa(70)
+    r.checa(vq() == 2, "nao saiu da lista em 65 s: pede de novo (%d)" % vq())
+    a = n("login of c1: try")
+    aviso[1] = "L\tF1\tc1"
+    passa(3)
+    r.checa(n("login of c1: try") == a + 1, "no login: entra de novo")
+    aviso[1] = "S\tF1\tL\t" + MUNDO
+    a, v = pm(), n("dead connection")
+    passa(150)
+    r.checa(n("dead connection") == v + 1 and pm() - a == WL.MUNDO_VEZES, "servidor no ar, 6 pedidos sem efeito: volta ao login (%d)" % (pm() - a))
+    aviso[1] = "L\tF1\tc1"
+    passa(3)
+    aviso[1] = "S\tF1\tLF\t" + MUNDO
+    a, v = pm(), n("dead connection")
+    passa(300)
+    r.checa(pm() == a and n("dead connection") == v, "na fila do servidor: nao clica nem volta")
+    # 5. o teste errado nao prende ninguem
+    aviso[1] = None
+    passa(6)
+    aviso[2] = "L\tF2\tc2"
+    G.cli[2].tela = None
+    G.cli[2].abrir = "c2"
+    rede["v"] = "server"
+    passa(80)
+    S = list(G.servidores.values())[0]
+    r.checa(S.fora, "teste diz fora")
+    aviso[2] = "S\tF2\tL\t" + MUNDO
+    passa(1)
+    r.checa(not S.fora and pm() > a, "um client passou do login: vale o client, nao o teste")
+    # 6. queda geral: limite de reaberturas nao vale; + Open espera
+    amb2 = AmbFalso(cli)
+    amb2.testar_servidor = testar
+    amb2.endereco_login = amb.endereco_login
+    rede["v"] = True
+    G2 = WL.Gerente(amb2)
+
+    class C:
+        pass
+    c = C()
+    c.contas, c.fechado, c.papel, c.caixa, c.servidor = G2.contas_de(cli), False, None, False, G2.servidor_de(cli)
+    c.tent = {"conta": "c1", "no_jogo": 100}
+    G2.reabrir_curtas["c1"] = 1
+    r.checa(G2.motivo_nao(c, 5000, True), "queda de um so, 2 vezes seguidas: nao reabre (como antes)")
+    for i, x in enumerate(CT[:3]):
+        G2.anotar_queda(x, 4990 + i)
+    r.checa(G2.motivo_nao(c, 5000, True), "3 contas caidas ainda nao e queda geral")
+    G2.anotar_queda("c4", 4995)
+    r.checa(G2.motivo_nao(c, 5000, True) is None, "4 contas em 3 min = queda geral: reabre")
+    r.checa(G2.motivo_nao(c, 5300, True), "5 min depois o limite volta a valer")
+    rede["v"] = "server"
+    G2.abrir_fila = [("c1", c.contas, MUNDO, None), ("c2", c.contas, MUNDO, None)]
+    G2.servidor_de(cli).fora, G2.servidor_de(cli).fora_t, G2.servidor_de(cli).real_t = True, 5300, 5300
+    h = 5300.0
+    aberto = []
+    for passo in range(400):
+        h += 0.5
+        if passo == 200:
+            rede["v"] = True
+        G2.passo(h, {})
+        S = G2.servidor_de(cli)
+        if S.th:
+            S.th.join(5)
+        aberto.append(len(amb2.abertos))
+    r.checa(aberto[199] == 0 and aberto[-1] == 2, "+ Open / reabrir: espera o servidor e abre depois (%s)" % aberto[::50])
+    # 7. endereco e teste de verdade (neste PC)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    porta = s.getsockname()[1]
+    r.checa(wbc.testar_servidor("127.0.0.1", porta) is True, "teste: porta aberta = no ar")
+    s.close()
+    r.checa(wbc.testar_servidor("127.0.0.1", porta) in ("server", "internet"), "porta fechada = nao responde")
+    orig = wbc.conecta
+    wbc.conecta = lambda h, p, tempo: h == "1.1.1.1" and rede["v"] == "server"
+    try:
+        rede["v"] = "server"
+        r.checa(wbc.testar_servidor("login.x", 1) == "server", "so o servidor nao responde")
+        rede["v"] = "nada"
+        r.checa(wbc.testar_servidor("login.x", 1) == "internet", "nada responde = PC sem internet")
+    finally:
+        wbc.conecta = orig
+    pd = wbc.pasta_dos_arquivos
+    wbc.pasta_dos_arquivos = lambda p: p
+    try:
+        r.checa(wbc.endereco_login(cli) is None, "sem wbot_launch.txt: nao sabe, tenta sempre")
+        wbc._ENDERECOS.clear()
+        with open(os.path.join(ui, "wbot_launch.txt"), "w") as f:
+            f.write(" ur;name=G;ip=loginto.x.com;port=8888;ra=1;2\n")
+        r.checa(wbc.endereco_login(cli) == ("loginto.x.com", 8888), "le ip e porta da linha do launcher")
+    finally:
+        wbc.pasta_dos_arquivos = pd
+        wbc._ENDERECOS.clear()
+    # 8. Lua: aviso na tela e marca da fila
+    L = _lua()
+    L.execute("""
+    ENV, FILA = {}, false
+    function uiSendTestEvent(e) table.insert(ENV, e) end
+    function uiGetglobal(nm) if nm == "laySelectChar.frmGameWatting" and FILA then return {getVisible = function() return true end} end return nil end
+    SAPI = {GetChild = function() return nil end}
+    """)
+    L.execute(open(os.path.join(AQUI, "..", "fila", "frm_wbot_contas.lua"), encoding="latin-1").read())
+    L.globals().WCONTA_DIR = ui.replace(os.sep, "/") + "/"
+    L.execute("""
+    WCONTA.ficha = "Z1"
+    ST = {}
+    WMUNDO_Status = function(s, x) if x then table.insert(ST, x) end end
+    WMUNDO_Lista = function() return {}, nil, nil, nil end
+    """)
+    with open(os.path.join(ui, "wbot_r_Z1.txt"), "w") as f:
+        f.write("5\tfora\tserver\n")
+    L.execute("for _ = 1, 20 do WMUNDO_Tick(nil, 100) end")
+    st = list(L.eval("ST").values())
+    r.checa(st and "Server offline" in st[-1], "tela de mundos: %s" % st[-1:])
+    r.checa(not any("\tLF\t" in x for x in L.eval("ENV").values()), "sem fila: sem a marca F")
+    L.execute("FILA = true; ENV = {}; for _ = 1, 20 do WMUNDO_Tick(nil, 100) end")
+    r.checa(any("\tLF\t" in x for x in L.eval("ENV").values()), "fila na tela: marca F (%s)" % list(L.eval("ENV").values())[:2])
+    with open(os.path.join(ui, "wbot_r_Z1.txt"), "w") as f:
+        f.write("6\tfora\tinternet\n")
+    L.execute("WCONTA_Respostas()")
+    r.checa("No internet" in str(L.eval("WCONTA.dica")), "tela de login: %s" % L.eval("WCONTA.dica"))
+    return r
+
+
+def python_do_zip():
+    """v2.274 (v2.272/2.273 nao abriam: "No module named '_socket'"): os testes usam o Python completo do PC; aqui o
+    WBOT.bat e conferido com o Python portatil que vai no zip: todo modulo importado (tambem dentro das funcoes) existe,
+    os dois arquivos carregam e o teste de conexao funciona."""
+    import ast
+    import socket
+    import subprocess
+    r = Relatorio("WBOT.bat: abre com o Python portatil do zip")
+    exe = os.path.join(RAIZ, "release", "WBOT", "python", "python.exe")
+    if not os.path.exists(exe):
+        exe = os.path.join(RAIZ, "ferramentas", "release", "WBOT", "python", "python.exe")
+    inlay = os.path.dirname(os.path.abspath(__import__("wbot_client").__file__))
+    mods = set()
+    for n in ("wbot_client.py", "wbot_login.py"):
+        for no in ast.walk(ast.parse(open(os.path.join(inlay, n), encoding="utf-8").read())):
+            if isinstance(no, ast.Import):
+                mods |= {a.name for a in no.names}
+            elif isinstance(no, ast.ImportFrom) and no.module and not no.level:
+                mods.add(no.module)
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(5)
+    porta = s.getsockname()[1]
+    cod = ("import sys, importlib; sys.path.insert(0, sys.argv[1])\n"
+           "for m in sys.argv[3].split(','): importlib.import_module(m)\n"
+           "import wbot_client as w; print(w.conecta('127.0.0.1', int(sys.argv[2]), 3), w.conecta('localhost', int(sys.argv[2]), 3))")
+    p = subprocess.run([exe, "-c", cod, inlay, str(porta), ",".join(sorted(mods))], capture_output=True, text=True, timeout=60)
+    s.close()
+    r.checa(p.returncode == 0 and p.stdout.split() == ["True", "True"],
+            "%d modulos, carrega e conecta (%s %s)" % (len(mods), p.stdout.strip(), p.stderr.strip()[-200:]))
+    return r
+
+
+TODOS = [python_do_zip, login_servidor_fora, login_congelado, login_servidor_ocupado, patch_pilha, login_client_fechou_sozinho, login_queda_reativa, npc_nativo_nimbus, convite_qualquer, login_papel_hell, login_relogin_jogo, login_mundo_da_conta, login_mundo_e_jogo, login_erro_antigo, login_senha_nativa, login_senha_nimbus, login_gerente, login_ponta_a_ponta, login_lista_contas]

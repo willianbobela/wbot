@@ -426,7 +426,7 @@ function WBOT_PotTick(agora)
 	if c == nil or WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
 	-- em luta: termina antes; depois espera a vida voltar a % de "Back to fight"
 	if WBOT_EmBatalha(agora) or agora < (WBOT.hpCaiuAte or 0) then return false end
-	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
 	if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) then return false end
 	local h, hm = uiGetMyInfo("Hp")
 	local volta = tonumber(WBOT_GetCfg("WBotVolta") or "") or 90

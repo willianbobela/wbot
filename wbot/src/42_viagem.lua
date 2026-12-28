@@ -65,7 +65,7 @@ function WBOT_LinkGuardar(l)
 	local nome = uiGetMyInfo and uiGetMyInfo("Role")
 	if nome == nil or nome == "" then return end
 	local agora = WBOT_Agora()
-	local tid, tnome = uiUserGetTargetInfo()
+	local tid, tnome = WBOT_AlvoInfo()
 	local cc, x, y = WBOT_Posicao()
 	local L = WBOT.meusLinks
 	if L == nil or agora - L.t > WBOT_LINK_JUNTA or L.obj ~= (tid or 0) then
@@ -203,11 +203,11 @@ function WBOT_RotaNpcPara(agora, de, para)
 	if de == nil or para == nil or de == para then return nil end
 	local todas = WBOT_RotasTodas(agora)
 	for _, r in ipairs(todas) do
-		if r[1] == de and r[5] == para then return r end
+		if r[1] == de and r[5] == para and WBOT_SaidaServe(de, r[7], r[2], r[3]) then return r end   -- v2.242
 	end
 	if not WBOT_CenaAberta(de) then
 		for _, r in ipairs(todas) do
-			if r[1] == de and WBOT_CenaAberta(r[5]) then return r end
+			if r[1] == de and WBOT_CenaAberta(r[5]) and WBOT_SaidaServe(de, r[7], r[2], r[3]) then return r end
 		end
 	end
 	if not WBOT_CenaAberta(para) then

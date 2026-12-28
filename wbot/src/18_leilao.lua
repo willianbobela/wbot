@@ -100,7 +100,7 @@ end
 -- total que vai para a maior pilha da bolsa quando o preco e por unidade
 function WBOT_LeQtdTxt(c, un, i, b)
 	local q, pilhas, maior = 0, 0, 0
-	for _, it in ipairs(WBOT_BolsaItens()) do
+	for _, it in ipairs((WBOT_BolsaItens())) do
 		if it.cid == c then
 			local n = WBOT_LeQtd(it.oid)
 			q = q + n; pilhas = pilhas + 1

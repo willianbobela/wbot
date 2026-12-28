@@ -122,6 +122,7 @@ function WBOT_LigarDesligar()
 	-- v1.146: Start de novo = a rota da cave pode ser refeita (se a quest ainda pede algo la dentro, o bot entra e
 	-- comeca do inicio; o que ja foi feito vira passagem)
 	WBOT.caveFim, WBOT.qRota = nil, nil
+	WBOT_SEM_GUILDA = nil   -- v2.275
 	local c, x, y = WBOT_Posicao()
 	if c == nil then
 		WBOT_Estado("Position unknown")
@@ -229,7 +230,8 @@ function WBOT_Pocoes(agora)
 	end
 	local mp, maxmp = uiGetMyInfo("MpSp")
 	tecla, pct = WBOT_Num("ebMpTecla", nil), WBOT_Num("ebMpPct", 0)
-	if tecla and mp and maxmp and maxmp > 0 and mp * 100 < maxmp * pct then
+	-- v2.246: descansando a mana nao gasta a pocao de batalha
+	if tecla and not WBOT_ManaDescansando() and mp and maxmp and maxmp > 0 and mp * 100 < maxmp * pct then
 		WBOT_UsarPocao(agora, "mp", tecla, 1)
 	end
 end
@@ -256,18 +258,56 @@ function WBOT_PrecisaDescanso(agora)
 	if agora < WBOT.semDescansoAte then return false end
 	local hp, maxhp = uiGetMyInfo("Hp")
 	local mp, maxmp = uiGetMyInfo("MpSp")
-	local thp, tmp = WBOT_Num("ebRHpTecla", nil), WBOT_Num("ebRMpTecla", nil)
+	local thp, tmp = WBOT_Num("ebRHpTecla", nil), WBOT_DescMp(agora)   -- v2.246: sem tecla, quem usa mana senta
 	if thp and WBOT_Pct(hp, maxhp) < WBOT_Num("ebRHpPct", 0) then return true end
 	if tmp and WBOT_Pct(mp, maxmp) < WBOT_Num("ebRMpPct", 0) then return true end
 	return false
 end
 
 -- true = esta descansando (o tick para aqui)
+-- v2.239 (pedido do usuario: "se for pra recuperar vida, use o X pra recuperar mais rapido"): esperando vida / mana, senta
+-- (o mesmo botao Sit do jogo). So com o estado de sentado conhecido (WBOT.bat aberto, client oficial): o X liga/desliga e
+-- as cegas levantaria. Montado desce antes. Levanta antes de andar ou atacar.
+WBOT_DESC_SIT_VEZES = 4
+function WBOT_DescSentar(agora)
+	if WBOT_GetCfg("WBotSentaDesc") == "0" then return end
+	local D = WBOT.descSit
+	if D == nil then
+		D = {n = 0, prox = agora + 1}            -- 1 s: a pocao sai e o personagem para
+		WBOT.descSit = D
+	end
+	D.ult = agora
+	if WBOT_Apanhando(agora) then D.prox = agora + 1 return end
+	local eu = WBOT_SentadoEu(agora)
+	if eu == nil then return end
+	if eu then D.n, D.sentou = 0, true return end
+	if agora < D.prox or D.n >= WBOT_DESC_SIT_VEZES then return end
+	D.n = D.n + 1
+	if WBOT_Montado() then
+		D.prox = agora + WBOT_DESMONTAR_ESPERA
+		local tecla = WBOT_MontaTecla()
+		if tecla then WBOT_ApertarMontaria(tecla) end
+		return
+	end
+	D.prox = agora + WBOT_SIT_APERTO
+	D.apertou = agora
+	WBOT_SitApertar("resting, sitting (try " .. D.n .. ")")
+end
+
+function WBOT_DescLevantar(agora)
+	local D = WBOT.descSit
+	-- o arquivo atrasa ate ~1 s: recem apertado ou recem atacado (o jogo pode ter levantado) = confere depois
+	if D.apertou and agora - D.apertou < 1.2 then return end
+	if agora - (WBOT.hpCaiuT or -999) < 1.2 then return end
+	WBOT.descSit = nil
+	if D.apertou and WBOT_SentadoEu(agora) == true then WBOT_SitApertar("rested, standing up") end
+end
+
 function WBOT_Descanso(agora, vivo, dist)
 	local hp, maxhp = uiGetMyInfo("Hp")
 	local mp, maxmp = uiGetMyInfo("MpSp")
 	local php, pmp = WBOT_Pct(hp, maxhp), WBOT_Pct(mp, maxmp)
-	local thp, tmp = WBOT_Num("ebRHpTecla", nil), WBOT_Num("ebRMpTecla", nil)
+	local thp, tmp = WBOT_Num("ebRHpTecla", nil), WBOT_DescMp(agora)   -- v2.246: sem tecla, quem usa mana senta
 	local volta = WBOT_Num("ebVolta", 90)
 	if WBOT.descansoMeta then volta = math.min(volta, WBOT.descansoMeta) end   -- v2.228: time em luta: sai antes
 	if not WBOT.descansando then
@@ -276,14 +316,15 @@ function WBOT_Descanso(agora, vivo, dist)
 		local precisa
 		if inicial then
 			-- no Start, antes de atacar: descansa se HP ou MP (os que tem tecla de descanso) estiver abaixo da % de volta
-			precisa = (thp and php < volta) or (tmp and pmp < volta)
+			precisa = (thp and php < volta) or (tmp and pmp < (tmp == true and WBOT_Num("ebRMpPct", 0) or volta))
 		else
 			if vivo or agora < WBOT.semDescansoAte then return false end
 			precisa = (thp and php < WBOT_Num("ebRHpPct", 0)) or (tmp and pmp < WBOT_Num("ebRMpPct", 0))
 		end
 		if not precisa then return false end
-		if vivo then pcall(uiUserSetTarget, 0) end
+		if vivo then pcall(WBOT_AlvoSet, 0) end
 		WBOT.descansando, WBOT.descHp = true, hp
+		WBOT.descMpFoi, WBOT.descExtra = false, nil   -- v2.247
 	end
 	-- primeiro volta ao ponto inicial; no caminho nao confere o HP (o monstro pode seguir; ao chegar, se ele bater,
 	-- sai do descanso e luta)
@@ -303,14 +344,25 @@ function WBOT_Descanso(agora, vivo, dist)
 	WBOT.descHp = hp
 	local falta_hp = thp and php < volta
 	local falta_mp = tmp and pmp < volta
+	if falta_mp then WBOT.descMpFoi, WBOT.descExtra = true, nil end
 	if not falta_hp and not falta_mp then
+		-- v2.247: intensidade LOW: depois de descansar por mana fica sentado mais uns segundos
+		if WBOT.descMpFoi and tmp and pmp < 99 and WBOT_Intensidade() == 1 then
+			WBOT.descExtra = WBOT.descExtra or agora + WBOT_Num("ebIntExtra", 10)
+			if agora < WBOT.descExtra then
+				WBOT_Estado(string.format("Resting MP %d%% (extra %d s)", pmp, math.ceil(WBOT.descExtra - agora)))
+				WBOT_DescSentar(agora)
+				return true
+			end
+		end
 		WBOT.descansando = false
 		return false
 	end
 	-- v1.40: as duas juntas (uma logo depois da outra), cada uma conferida pela recarga
 	if falta_hp then WBOT_UsarPocao(agora, "rhp", thp, WBOT_EFEITO_DESCANSO) end
-	if falta_mp then WBOT_UsarPocao(agora, "rmp", tmp, WBOT_EFEITO_DESCANSO) end
+	if falta_mp and tmp ~= true then WBOT_UsarPocao(agora, "rmp", tmp, WBOT_EFEITO_DESCANSO) end
 	WBOT_Estado(string.format("Resting HP %d%% MP %d%% (to %d%%)", php, pmp, volta))
+	WBOT_DescSentar(agora)
 	return true
 end
 
@@ -376,6 +428,7 @@ function WBOT_AlvoIgnorado(agora, id)
 end
 
 function WBOT_Atacar(agora)
+	if WBOT.descSit then WBOT_DescLevantar(agora) end   -- v2.239
 	WBOT.ultLuta = agora                    -- v1.84: para WBOT_EmBatalha
 	if agora < WBOT.proxSkill then return end
 	if WBOT.esperando then
@@ -444,7 +497,7 @@ end
 
 -- pega o alvo atual (vivo) como mob travado; devolve true se travou
 function WBOT_TravaPegar()
-	local id, nome, _, _, _, _, _, icone, hp = uiUserGetTargetInfo()
+	local id, nome, _, _, _, _, _, icone, hp = WBOT_AlvoInfo()
 	if id == nil or id == 0 or nome == nil or nome == "" or hp == nil or hp <= 0 then
 		uiClientMsg("WBOT: select the monster first (click or TAB), then click the icon.", true)
 		return false
@@ -466,7 +519,7 @@ end
 
 function WBOT_TravaClique(self)
 	if self:getChecked() == true then
-		local id = uiUserGetTargetInfo()
+		local id = WBOT_AlvoInfo()
 		if id and id ~= 0 then
 			if not WBOT_TravaPegar() and WBOT_TravaNome() == "" then self:SetChecked(false) end
 			return

@@ -17,6 +17,9 @@ WBOT_CAVERUN_OPCOES = {
 	{chave = "3Q", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "Full cave", rota = "3Q"},   -- v2.15
 	{chave = "3G", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "Guild quests (kill list)", rota = "3Q", kill = "3G"},   -- v2.224
 	{chave = "3B", cena = 3, modo = "F", nome = "Happiness Hall", modoNome = "Chosen bosses", rota = "3Q", bosses = true},   -- v2.229
+	{chave = "5F", cena = 5, modo = "F", nome = "Rattan Cave", modoNome = "Full cave"},   -- v2.264
+	{chave = "5G", cena = 5, modo = "F", nome = "Rattan Cave", modoNome = "Guild quest (kill list)", kill = "5G"},
+	{chave = "5B", cena = 5, modo = "F", nome = "Rattan Cave", modoNome = "Chosen bosses", bosses = true},
 	{chave = "4F", cena = 4, modo = "F", nome = "Fantasy Palace", modoNome = "QG (Normal cave)"},   -- v2.20
 	{chave = "4S", cena = 4, modo = "S", nome = "Fantasy Palace", modoNome = "Speed run (Only Bosses)", rota = "4S"},   -- v2.24
 	{chave = "33F", cena = 33, modo = "F", nome = "Devil Realm", modoNome = "Full cave"},   -- v2.30
@@ -51,7 +54,7 @@ function WBOT_SairComVida(agora, chave)
 	local mp, maxmp = uiGetMyInfo("MpSp")
 	local php, pmp = WBOT_Pct(hp, maxhp), WBOT_Pct(mp, maxmp)
 	local volta = WBOT_Num("ebVolta", 90)
-	local falta = php < volta or (WBOT_Num("ebRMpTecla", nil) ~= nil and pmp < volta)
+	local falta = php < volta or (WBOT_DescMp(agora) ~= nil and pmp < volta)
 	if (not falta and not WBOT.descansando) or agora - S.desde > WBOT_SAIR_VIDA_MAX then
 		S.ok = true
 		if WBOT_Log then pcall(WBOT_Log, string.format("CAVERUN leaving with HP %d%% MP %d%%", php, pmp)) end
@@ -82,12 +85,20 @@ function WBOT_CROpcao(chave)
 	return nil
 end
 
+-- v2.242 (usuario: "ele ta pra fazer a guild quest, mas nao respeitou os bosses que selecionei"): {[npc] = true}
+function WBOT_KillBossSel(cena)
+	local bs, sel, t = WBOT_CAVE_BOSSES[cena], WBOT_CaveBossSel(cena), {}
+	for i, b in ipairs(bs or {}) do if sel[i] then t[b.npc] = true end end
+	return t
+end
+
 function WBOT_CaveRunNovo()
 	local o = WBOT_CROpcao(WBOT_GetCfg("WBotCaveRun") or "")
 	if o == nil or o.off then return nil end
 	return {cena = o.cena, modo = o.modo, nome = o.nome, modoNome = o.modoNome, soEntra = o.soEntra, voltas = 0,
 		dentro = false, rota = o.rota, kill = o.kill,
-		gqOp = o.kill and {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GetCfg("WBotGqRepu") == "1"} or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
+		killBoss = o.kill and WBOT_KillBossSel(o.cena) or nil,   -- v2.242
+		gqOp = o.kill and {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GqRepuCfg(o.kill)} or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
 end
 
 -- ===== v2.15: rotas extras de uma cave (WBOT_CAVE_VARIANTES, wbot_cave_rota.py "3Q") =====
@@ -256,6 +267,13 @@ WBOT_CAVE_BOSSES = {[4] = {
 	{nome = "Callet Head Young", npc = 280},
 	{nome = "Green Robe Master", npc = 262},
 	{nome = "Buddhist Monk Purple Moon", npc = 264},
+},
+-- v2.264: Rattan Cave: sem portas
+[5] = {avulso = true, modo = "5B", cheia = "5F", titulo = "Or only these bosses:", direta = true,
+	{nome = "Golden Macaque Head", npc = 351},
+	{nome = "Tiger King", npc = 353},
+	{nome = "Aborigine Officer", npc = 355},
+	{nome = "Evil Tao Beard", npc = 94},
 }}
 
 -- v2.229: rota desenhada so com os pontos de caca e as acoes; entre um e outro o bot acha o caminho (A*)
@@ -272,7 +290,8 @@ function WBOT_CaveRotaEnxuta(rota)
 end
 
 -- escolha atual: tabela [i] = true/false (padrao: todos)
-function WBOT_CaveBossSel(cena)
+-- cru = como esta nas caixas (v2.273: nenhum marcado aparece desmarcado; na rota vale como todos)
+function WBOT_CaveBossSel(cena, cru)
 	local bs = WBOT_CAVE_BOSSES[cena]
 	if bs == nil then return nil end
 	local v = WBOT_GetCfg("WBotBoss" .. cena) or ""
@@ -282,7 +301,7 @@ function WBOT_CaveBossSel(cena)
 		if bs.avulso then sel[i] = (ch == "1") else sel[i] = (ch ~= "0") end
 		if sel[i] then algum = true end
 	end
-	if not algum and not bs.avulso then for i = 1, table.getn(bs) do sel[i] = true end end
+	if not algum and not bs.avulso and not cru then for i = 1, table.getn(bs) do sel[i] = true end end
 	return sel
 end
 
@@ -298,7 +317,7 @@ function WBOT_CvBoss(self, i)
 	local cena = WBOT.cvSel
 	local bs = cena and WBOT_CAVE_BOSSES[cena]
 	if bs == nil or bs[i] == nil then return end
-	local sel = WBOT_CaveBossSel(cena)
+	local sel = WBOT_CaveBossSel(cena, true)
 	local marcado = self:getChecked() == true
 	sel[i] = marcado
 	if marcado then
@@ -310,9 +329,10 @@ function WBOT_CvBoss(self, i)
 	end
 	local algum = false
 	for k = 1, table.getn(bs) do if sel[k] then algum = true end end
-	if not algum and not bs.avulso then sel[i] = true end                 -- pelo menos um
 	WBOT_CaveBossSalvar(cena, sel)
-	if bs.avulso then                                    -- v2.213: os bosses sao o modo (tira o Full cave)
+	local oKill = WBOT_CROpcao(WBOT_GetCfg("WBotCaveRun") or "")
+	if oKill and oKill.kill and oKill.cena == cena then   -- v2.242: quest de guilda + estes bosses: o modo nao muda
+	elseif bs.avulso then                                    -- v2.213: os bosses sao o modo (tira o Full cave)
 		if algum then WBOT_SetCfg("WBotCaveRun", bs.modo)
 		elseif WBOT_GetCfg("WBotCaveRun") == bs.modo then WBOT_SetCfg("WBotCaveRun", "") end
 	end
@@ -419,10 +439,11 @@ end
 -- caixas de boss na 3a coluna da aba Caves (so para cave com WBOT_CAVE_BOSSES)
 function WBOT_CvBossDesenhar(c)
 	local bs = c and WBOT_CAVE_BOSSES[c]
-	local sel = bs and WBOT_CaveBossSel(c)
+	local sel = bs and WBOT_CaveBossSel(c, true)
 	local tit = WBOT_CRFilho("lbCvBossTit")
 	if tit then
-		if bs then tit:SetText(bs.titulo or "Bosses (Virulent 1st, Ice 2nd)"); tit:Show() else tit:Hide() end
+		local oK = WBOT_CROpcao(WBOT_GetCfg("WBotCaveRun") or "")
+		if bs then tit:SetText((oK and oK.kill and oK.cena == c and "Quest + these bosses:") or bs.titulo or "Bosses (none checked = all)"); tit:Show() else tit:Hide() end
 	end
 	for i = 1, 5 do
 		local cb, lb = WBOT_CRFilho("cbCvB" .. i), WBOT_CRFilho("lbCvB" .. i)
@@ -447,7 +468,7 @@ function WBOT_CvOpcao(self, i)
 	end
 	WBOT_SetCfg("WBotCaveRun", (self:getChecked() == true) and o.chave or "")
 	local bs = WBOT_CAVE_BOSSES[o.cena]
-	if bs and bs.avulso and self:getChecked() == true then WBOT_CaveBossSalvar(o.cena, {}) end   -- v2.213: Full cave desmarca os bosses
+	if bs and bs.avulso and self:getChecked() == true and not o.kill then WBOT_CaveBossSalvar(o.cena, {}) end   -- v2.213: Full cave desmarca os bosses
 	if WBOT.ligado and WBOT.caveRun then uiClientMsg("WBOT: the new choice starts on the next Start.", true) end
 	WBOT_CRDesenhar()
 end
@@ -606,7 +627,7 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 			if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: going on top of %s (%.1f away)", rotulo, tostring(nome), dd)) end
 		else
 			E.anda, E.ddAnda = 0, nil
-			pcall(uiUserSetTarget, 0)
+			pcall(WBOT_AlvoSet, 0)
 			-- v2.68 (Skull Herald da BC num degrau atras do personagem: o clique no centro pega o proprio personagem):
 			-- alterna o centro com cliques direitos em volta, perto do centro (WBOT_NPC_VARRE)
 			E.clk = (E.clk or 0) + 1
@@ -617,13 +638,13 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 				if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: open try %d right click on %s (%.1f away)", rotulo, E.n, tostring(nome), dd)) end
 			else
 				local o = vs[j]
-				uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
+				WBOT.cliqueT = WBOT_Agora(); uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
 				uiSendTestEvent("WBOTK")
 				if WBOT_Log then pcall(WBOT_Log, string.format("CAVE %s: open try %d right click on %s screen %+d,%+d", rotulo, E.n, tostring(nome), o[1], o[2])) end
 			end
 		end
 	elseif modo == 0 and ids[1] then
-		pcall(uiUserSetTarget, ids[1])
+		pcall(WBOT_AlvoSet, ids[1])
 		uiSendTestEvent("WBOTI" .. ids[1])
 		if WBOT_Log then pcall(WBOT_Log, "CAVE " .. rotulo .. ": open try " .. E.n .. " WBOTI" .. ids[1]) end
 	elseif uiUserHelpInteractiveByClassId then
@@ -701,10 +722,22 @@ function WBOT_HuntIr(agora)
 		WBOT_Estado("At the hunt point")
 		return false
 	end
-	local id = uiUserGetTargetInfo()
-	if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+	local id = WBOT_AlvoInfo()
+	if id and id ~= 0 then pcall(WBOT_AlvoSet, 0) end
 	if c ~= p[1] and WBOT_FollowEhCave(c) and WBOT_QSairCave(agora, p[1], p[2], p[3]) then return true end
 	WBOT.ini = {p[1], p[2], p[3]}
+	-- v2.250 (print e log do Char11 24/12): a quest de guilda acabou dentro da Guild Demesne, e de la so se sai pelo
+	-- Janitor: o auto path do jogo para outro mapa falhava sem parar
+	if c == WBOT_GQ_CENA and p[1] ~= c and agora >= (WBOT.huntJanitorFora or 0) then
+		WBOT.gqRepu = nil
+		local r = WBOT_GqPasso(agora, "sair")
+		if r == nil then
+			WBOT_Estado("Going to the hunt point: leaving the Guild Demesne")
+			return true
+		end
+		WBOT.qIndo = nil
+		if r == "nao" then WBOT.huntJanitorFora = agora + 60 end      -- nao abriu: Token / Charm, e tenta de novo depois
+	end
 	if WBOT_QIr(agora, p) == "stuck" then          -- sem caminho para esse mapa: "Going back" da caca normal
 		WBOT.huntIr = nil
 		WBOT.huntSemAte = agora + 600
@@ -746,13 +779,19 @@ function WBOT_CaveRun(agora)
 		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then
 			if WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
 			-- v2.213: bosses escolhidos: a saida pode ser longe, com mobs no caminho: apanhando, luta e depois segue
-			if run.bossSel and WBOT_Apanhando(agora) and WBOT_FbRevida(agora, true) then
-				WBOT.ini = {cc, cx, cy}
-				WBOT.semCaca = false
-				WBOT_IrFim()
-				WBOT_Estado("Leaving cave: fighting (under attack)")
-				return false
+			-- v2.242: em todo modo menos o speed run (na HH saiu arrastando a cave inteira)
+			if run.modo ~= "S" and WBOT_FbRevida(agora, true) then
+				local calma = WBOT_FollowApanhando(agora) and "luta" or WBOT_CaveCalma(agora)
+				if calma then
+					WBOT.ini = {cc, cx, cy}
+					WBOT.semCaca = calma ~= "luta"
+					WBOT_IrFim()
+					if calma ~= "luta" then return true end
+					WBOT_Estado("Leaving cave: fighting (under attack)")
+					return false
+				end
 			end
+			if run.kill and WBOT_SairComItem(agora, cc, cx, cy) then return true end
 			local ent = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
 			if ent and WBOT_QSairCave(agora, ent[4], ent[5], ent[6]) then
 				WBOT_Estado(string.format("Cave run %d: route done, leaving", run.voltas + 1))
@@ -794,7 +833,7 @@ function WBOT_CaveRun(agora)
 		WBOT_Estado(string.format("Cave run: %d done, entering again", run.voltas))
 		return true
 	end
-	if agora < (WBOT.hpCaiuAte or 0) and WBOT_FbRevida(agora) then   -- apanhando no caminho: luta ali
+	if agora < (WBOT.hpCaiuAte or 0) and WBOT_FbRevida(agora) and not WBOT_PertoDoBoss(cena, cc, cx, cy) then   -- apanhando no caminho: luta ali
 		WBOT_IrFim()
 		WBOT.ini = {cc, cx, cy}
 		return false
@@ -811,10 +850,22 @@ function WBOT_CaveRun(agora)
 	local d = 99999
 	if cc == ent[1] then d = WBOT_QDist(ent) end
 	if d > WBOT_Q_PERTO_NPC then
-		local id = uiUserGetTargetInfo()
-		if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+		local id = WBOT_AlvoInfo()
+		if id and id ~= 0 then pcall(WBOT_AlvoSet, 0) end
 		-- v2.226 (usuario: "mandou pra area de HH, pra ir na cave de SC andando"): escolhe a estacao pela distancia
 		-- andando de verdade, nao em linha reta (a West Suburb fica atras da montanha)
+		-- v2.242: corredor com boss antes da entrada (HH): passa rente a parede, sem parar para lutar
+		if WBOT_Chegada(agora, cena, 1) then
+			-- v2.265: o teleporte que me trouxe ate aqui ja acabou (o fim dele e visto no WBOT_QIr, que nao roda aqui): sem
+			-- isto, no fim dos pontos o bot voltava a estacao de saida
+			if WBOT.follow and WBOT.follow.tele then
+				WBOT.follow.tele, WBOT.follow.plano = nil, nil
+				WBOT_QEsconde("layWorld.frmDialogerEx")
+			end
+			WBOT_Estado(string.format("Going to %s entrance, %s (%d)", run.nome,
+				WBOT_CAVE_CHEGADA[cena].bx and "around the boss" or "by the shortcut", math.floor(d)))
+			return true
+		end
 		WBOT.viagemTerreno = true
 		local okIr, ir = pcall(WBOT_QIr, agora, ent)
 		WBOT.viagemTerreno = nil

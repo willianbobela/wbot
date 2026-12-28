@@ -154,7 +154,8 @@ function WBOT_FayTime()
 	end
 	for i = 1, 4 do
 		local evid, id, _, buffs, online, _, nome, _, _, mhp, mmax = uiTeamGetMemberInfo(i)
-		if evid and id and id ~= 0 and id ~= eu and online and mhp and mmax and mmax > 0 then
+		if evid and id and id ~= 0 and id ~= eu and online and mhp and mmax and mmax > 0
+				and not WBOT_MembroFora(WBOT_Agora(), nome) then      -- v2.255: no time, mas nao na caca
 			table.insert(t, {id = id, n = i, hp = mhp, max = mmax, pct = mhp * 100 / mmax, nome = nome or "?", buffs = buffs})
 		end
 	end
@@ -307,7 +308,7 @@ function WBOT_FayAlcance(agora, m)
 	local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
 	if d <= WBOT_FAY_ALCANCE then return "ok", d end
 	if d > WBOT_FAY_LONGE_MAX then return "longe", d end
-	if WBOT.segura then return "longe", d end     -- v2.234: Hold: cura so quem esta ao alcance
+	if WBOT.segura or WBOT_ManaDescansando() then return "longe", d end     -- v2.234: Hold: cura so quem esta ao alcance
 	local k = WBOT_FayChegar(agora) / d   -- v2.158: em luta de boss, para mais longe (fora da area)
 	WBOT_FayAndar(agora, "fay", c, mx + (x - mx) * k, my + (y - my) * k, m.nome)
 	return "andando", d
@@ -316,7 +317,7 @@ end
 -- guarda o alvo inimigo antes de mirar num aliado
 function WBOT_FayMirar(m, time)
 	if not WBOT.fayTrocou then
-		local id = uiUserGetTargetInfo()
+		local id = WBOT_AlvoInfo()
 		local aliado = false
 		for _, x in ipairs(time) do
 			if x.id == id then aliado = true end
@@ -324,7 +325,7 @@ function WBOT_FayMirar(m, time)
 		WBOT.fayAlvoAntes = (not aliado) and id or nil
 		WBOT.fayTrocou = true
 	end
-	pcall(uiUserSetTarget, m.id)
+	pcall(WBOT_AlvoSet, m.id)
 end
 
 -- aperta a tecla em cima do membro m; true = apertou
@@ -377,6 +378,7 @@ function WBOT_Fay(agora)
 	if table.getn(time) == 0 then return false end
 
 	local ini, ate = WBOT_Num("ebFIni", 70), WBOT_Num("ebFAte", 95)
+	if WBOT_CuraPedida(agora) then ini, ate = math.max(ini, 95), math.max(ate, 98) end   -- v2.242: o tank espera antes do boss
 	local emerg = WBOT_Num("ebFEmerg", 30)
 	WBOT.fayDesiste = WBOT.fayDesiste or {}
 	-- v2.122: alguem precisa de cura (abaixo de "Heal at") = a Fay vai ate ele, mesmo com o seguido longe
@@ -452,7 +454,7 @@ function WBOT_Fay(agora)
 		-- "Heal nonstop": as regras acima (Heal at / until / Switch below) continuam valendo para o time todo, e o
 		-- buff tambem; so quando ninguem precisa, cura o escolhido na tabela (sem guardar em fayCura, para que cada
 		-- ciclo confira o time de novo)
-		if atual == nil and WBOT_FayNonstop() then
+		if atual == nil and WBOT_FayNonstop() and not WBOT_ManaDescansando() then
 			if WBOT_FayBuffar(time, agora) then return true end
 			local alvo = WBOT_FayAlvo()
 			for _, m in ipairs(time) do
@@ -480,9 +482,9 @@ function WBOT_Fay(agora)
 		if atual then
 			local st, d = WBOT_FayAlcance(agora, atual)
 			if st == "longe" then
-				WBOT.fayDesiste[atual.id] = agora + (WBOT.segura and 1 or WBOT_FAY_DESISTE)
+				WBOT.fayDesiste[atual.id] = agora + ((WBOT.segura or WBOT_ManaDescansando()) and 1 or WBOT_FAY_DESISTE)
 				WBOT.fayProg, WBOT.fayCura, WBOT.fayEspera = nil, nil, nil
-				if WBOT_Log and not WBOT.segura then pcall(WBOT_Log, string.format("FAY %s needs heal but is too far (%s): skipping %d s",
+				if WBOT_Log and not WBOT.segura and not WBOT_ManaDescansando() then pcall(WBOT_Log, string.format("FAY %s needs heal but is too far (%s): skipping %d s",
 					tostring(atual.nome), d and tostring(math.floor(d)) or "other map", WBOT_FAY_DESISTE)) end
 				return false
 			end
@@ -547,11 +549,11 @@ function WBOT_Fay(agora)
 	if WBOT.fayTrocou then
 		WBOT.fayTrocou = false
 		WBOT.fayAlvoAntes = nil
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 		if WBOT_FollowLigado and WBOT_FollowLigado() then   -- v2.158: no Follow a Fay nao puxa mob
 			return false   -- v2.228: o Follow decide neste mesmo tick (volta a bater no alvo do seguido)
 		end
-		uiSendTestEvent("TargetNearestEnemy")
+		WBOT_AlvoTab()
 		WBOT.proxAlvo = WBOT_Agora() + 0.6
 		WBOT_Estado("Fay: done, TAB")
 		WBOT.fayProx = agora + 0.3
@@ -632,7 +634,7 @@ function WBOT_FayReviver(agora, time, ini)
 			return false
 		end
 		local d = math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y))
-		if WBOT.segura and d > WBOT_FAY_REV_ALCANCE then    -- v2.234: Hold
+		if (WBOT.segura or WBOT_ManaDescansando()) and d > WBOT_FAY_REV_ALCANCE then    -- v2.234: Hold
 			WBOT.fayRevDesiste[morto.id] = agora + 2
 			return false
 		end

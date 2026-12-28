@@ -1,17 +1,137 @@
 <Widget Location="0,0,300,300" Name="wbWLogin" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
-<Label AlignCol="CENTER" Location="20,70,260,22" Name="lbWL" Show="true" Text="After queue: Auto (marked)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="20,70,260,22" MouseEvent="false" Name="lbWL" Pick="false" Show="true" Text="After queue: Auto (marked)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="20,53,260,16" MouseEvent="false" Name="lbWLv" Pick="false" Show="true" Text="WBOT" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="11" />
 <Button Inherit="PushButton" Location="18,236,50,22" Name="btWLa" Show="true" Text="Auto"><Scripts><OnLClick>WLOGIN_Modo("auto")</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="70,236,50,22" Name="btWLe" Show="true" Text="Left"><Scripts><OnLClick>WLOGIN_Modo("esq")</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="122,236,54,22" Name="btWLc" Show="true" Text="Center"><Scripts><OnLClick>WLOGIN_Modo("centro")</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="178,236,50,22" Name="btWLd" Show="true" Text="Right"><Scripts><OnLClick>WLOGIN_Modo("dir")</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="230,236,50,22" Name="btWLo" Show="true" Text="Off"><Scripts><OnLClick>WLOGIN_Modo("off")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="60,180,86,22" Name="btWLcard" Show="true" Text="Character"><Scripts><OnLClick>WCARTAO_Painel("cartao")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="154,180,86,22" Name="btWLjogo" Show="true" Text="Mini game"><Scripts><OnLClick>WCARTAO_Painel("jogo")</OnLClick></Scripts></Button>
+<Widget Location="304,7,436,360" Name="wbWLCard" Show="false">
+<Label BackgroundColor="#D8000000" Inherit="" Location="0,0,436,360" MouseEvent="false" Name="lbWKf" Pick="false" Show="true" />
+<Label AlignCol="CENTER" Inherit="" Location="34,6,368,22" MouseEvent="false" Name="lbWKt" Pick="false" Show="true" Text="Which character?" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Button Inherit="PushButton" Location="8,6,22,22" Name="btWKa" Show="true" Text="&lt;"><Scripts><OnLClick>WCARTAO_Passar(-1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="406,6,22,22" Name="btWKp" Show="true" Text="&gt;"><Scripts><OnLClick>WCARTAO_Passar(1)</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="56,30,324,18" MouseEvent="false" Name="lbWKc" Pick="false" Show="true" Text="" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="384,30,44,18" Name="btWKc" Show="true" Text="Show"><Scripts><OnLClick>WCARTAO_ContaClique()</OnLClick></Scripts></Button>
+<Label Inherit="" Location="10,54,36,36" MouseEvent="false" Name="lbWKs0" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="12,56,32,32" MouseEvent="true" MouseMove="true" Name="btWK0" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="10,105,36,36" MouseEvent="false" Name="lbWKs1" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="12,107,32,32" MouseEvent="true" MouseMove="true" Name="btWK1" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="10,155,36,36" MouseEvent="false" Name="lbWKs2" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="12,157,32,32" MouseEvent="true" MouseMove="true" Name="btWK2" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="10,205,36,36" MouseEvent="false" Name="lbWKs3" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="12,207,32,32" MouseEvent="true" MouseMove="true" Name="btWK3" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="10,255,36,36" MouseEvent="false" Name="lbWKs4" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="12,257,32,32" MouseEvent="true" MouseMove="true" Name="btWK4" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="61,300,36,36" MouseEvent="false" Name="lbWKs5" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="63,302,32,32" MouseEvent="true" MouseMove="true" Name="btWK5" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="111,300,36,36" MouseEvent="false" Name="lbWKs6" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="113,302,32,32" MouseEvent="true" MouseMove="true" Name="btWK6" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="161,300,36,36" MouseEvent="false" Name="lbWKs7" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="163,302,32,32" MouseEvent="true" MouseMove="true" Name="btWK7" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="212,55,36,36" MouseEvent="false" Name="lbWKs8" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="214,57,32,32" MouseEvent="true" MouseMove="true" Name="btWK8" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="212,105,36,36" MouseEvent="false" Name="lbWKs9" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="214,107,32,32" MouseEvent="true" MouseMove="true" Name="btWK9" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="212,155,36,36" MouseEvent="false" Name="lbWKs10" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="214,157,32,32" MouseEvent="true" MouseMove="true" Name="btWK10" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="212,205,36,36" MouseEvent="false" Name="lbWKs11" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="214,207,32,32" MouseEvent="true" MouseMove="true" Name="btWK11" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label Inherit="" Location="212,255,36,36" MouseEvent="false" Name="lbWKs12" Pick="false" Show="true"><BackgroundImage File="tz_011" Source="297,0,36,36" /></Label>
+<Button Inherit="" Location="214,257,32,32" MouseEvent="true" MouseMove="true" Name="btWK12" Show="true"><Scripts><OnHint>WCARTAO_Dica(self);</OnHint></Scripts></Button>
+<Label BackgroundColor="#60305070" Inherit="" Location="56,56,146,236" MouseEvent="false" Name="lbWKb" Pick="false" Show="true" />
+<Label BackgroundColor="#00000000" Inherit="" Location="97,120,64,64" MouseEvent="false" Name="lbWKr" Pick="false" Show="true" />
+<ModelView Inherit="" Location="60,60,137,190" MouseEvent="false" MouseMove="false" Name="mvWK" Pick="false" Show="false" />
+<Label AlignCol="CENTER" Inherit="" Location="56,254,146,18" MouseEvent="false" Name="lbWKn" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="56,272,146,18" MouseEvent="false" Name="lbWKk" Pick="false" Show="true" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="12" />
+<Label BackgroundColor="#60305070" Inherit="" Location="264,56,164,82" MouseEvent="false" Name="lbWKv" Pick="false" Show="true" />
+<Label Inherit="" Location="270,58,154,18" MouseEvent="false" Name="lbWKv0" Pick="false" Show="true" Text="LAST SEEN" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="270,77,156,18" MouseEvent="false" Name="lbWKv1" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="270,96,156,18" MouseEvent="false" Name="lbWKv2" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="270,115,156,18" MouseEvent="false" Name="lbWKv3" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label BackgroundColor="#60305070" Inherit="" Location="264,144,164,172" MouseEvent="false" Name="lbWKg" Pick="false" Show="true" />
+<Label Inherit="" Location="270,146,156,18" MouseEvent="false" Name="lbWKg0" Pick="false" Show="true" Text="LAST TEAM" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="270,166,156,18" MouseEvent="false" Name="lbWKg1" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="276,183,150,18" MouseEvent="false" Name="lbWKh1" Pick="false" Show="true" Text="" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="270,203,156,18" MouseEvent="false" Name="lbWKg2" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="276,220,150,18" MouseEvent="false" Name="lbWKh2" Pick="false" Show="true" Text="" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="270,240,156,18" MouseEvent="false" Name="lbWKg3" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="276,257,150,18" MouseEvent="false" Name="lbWKh3" Pick="false" Show="true" Text="" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="270,277,156,18" MouseEvent="false" Name="lbWKg4" Pick="false" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="276,294,150,18" MouseEvent="false" Name="lbWKh4" Pick="false" Show="true" Text="" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="11" />
+<CheckButton Inherit="DefaultChkBtn" Location="264,324,20,20" Name="cbWK3" Show="true"><Scripts><OnLClick>WCARTAO_3D(self)</OnLClick></Scripts></CheckButton>
+<Label Inherit="" Location="286,326,146,18" MouseEvent="false" Name="lbWK3" Pick="false" Show="true" Text="3D character (test)" TextColor="#FFB0B0B0" TextFont="$L:1$" TextSize="12" />
+</Widget>
+<Widget Location="304,7,436,508" Name="wbWLJogo" Show="false">
+<Label BackgroundColor="#D8000000" Inherit="" Location="0,0,436,508" MouseEvent="false" Name="lbWJfu" Pick="false" Show="true" />
+<Label AlignCol="CENTER" Inherit="" Location="8,6,420,20" MouseEvent="false" Name="lbWJt" Pick="false" Show="true" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label BackgroundColor="#FF4A4438" Inherit="" Location="8,240,210,210" MouseEvent="false" Name="lbWJc0" Pick="false" Show="true" />
+<Label BackgroundColor="#FF4A4438" Inherit="" Location="218,240,210,210" MouseEvent="false" Name="lbWJc1" Pick="false" Show="true" />
+<Label BackgroundColor="#FF4A4438" Inherit="" Location="8,30,210,210" MouseEvent="false" Name="lbWJc2" Pick="false" Show="true" />
+<Label BackgroundColor="#FF4A4438" Inherit="" Location="218,30,210,210" MouseEvent="false" Name="lbWJc3" Pick="false" Show="true" />
+<Button Inherit="" Location="8,30,420,420" MouseEvent="true" Name="btWJarena" Show="true"><Scripts><OnLClick>WJOGO_Clique(self)</OnLClick></Scripts></Button>
+<Label BackgroundColor="#50FF2020" Inherit="" Location="0,0,110,110" MouseEvent="false" Name="lbWJz" Pick="false" Show="false" />
+<Label BackgroundColor="#70FF4000" Inherit="" Location="0,0,4,4" MouseEvent="false" Name="lbWJz2" Pick="false" Show="false" />
+<Label BackgroundColor="#FF803030" Inherit="" Location="0,0,22,22" MouseEvent="false" Name="lbWJa1" Pick="false" Show="false" />
+<Label BackgroundColor="#FF803030" Inherit="" Location="0,0,22,22" MouseEvent="false" Name="lbWJa2" Pick="false" Show="false" />
+<Label BackgroundColor="#FF803030" Inherit="" Location="0,0,22,22" MouseEvent="false" Name="lbWJa3" Pick="false" Show="false" />
+<Label BackgroundColor="#FF803030" Inherit="" Location="0,0,22,22" MouseEvent="false" Name="lbWJa4" Pick="false" Show="false" />
+<Label BackgroundColor="#FF602020" Inherit="" Location="0,0,52,52" MouseEvent="false" Name="lbWJboss" Pick="false" Show="false" />
+<Label BackgroundColor="#FF205080" Inherit="" Location="0,0,28,28" MouseEvent="false" Name="lbWJeu" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs1" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs2" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs3" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs4" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs5" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs6" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs7" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs8" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs9" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs10" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs11" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs12" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs13" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs14" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs15" Pick="false" Show="false" />
+<Label BackgroundColor="#FFFFB020" Inherit="" Location="0,0,12,12" MouseEvent="false" Name="lbWJs16" Pick="false" Show="false" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,160,20" MouseEvent="false" Name="lbWJbn" Pick="false" Show="false" Text="" TextColor="#FFFF6060" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,120,18" MouseEvent="false" Name="lbWJpn" Pick="false" Show="false" Text="" TextColor="#FF90FF90" TextFont="$L:1$" TextSize="12" />
+<Label BackgroundColor="#C0000000" Inherit="" Location="0,0,300,10" MouseEvent="false" Name="lbWJbf" Pick="false" Show="false" />
+<Label BackgroundColor="#FFD02020" Inherit="" Location="0,0,298,8" MouseEvent="false" Name="lbWJbv" Pick="false" Show="false" />
+<Label BackgroundColor="#C0000000" Inherit="" Location="0,0,42,6" MouseEvent="false" Name="lbWJpf" Pick="false" Show="false" />
+<Label BackgroundColor="#FF30D040" Inherit="" Location="0,0,40,4" MouseEvent="false" Name="lbWJpv" Pick="false" Show="false" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,50,18" MouseEvent="false" Name="lbWJd1" Pick="false" Show="false" Text="" TextColor="#FFFFFF60" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,50,18" MouseEvent="false" Name="lbWJd2" Pick="false" Show="false" Text="" TextColor="#FFFFFF60" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,50,18" MouseEvent="false" Name="lbWJd3" Pick="false" Show="false" Text="" TextColor="#FFFFFF60" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,50,18" MouseEvent="false" Name="lbWJd4" Pick="false" Show="false" Text="" TextColor="#FFFFFF60" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,50,18" MouseEvent="false" Name="lbWJd5" Pick="false" Show="false" Text="" TextColor="#FFFFFF60" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" Inherit="" Location="0,0,50,18" MouseEvent="false" Name="lbWJd6" Pick="false" Show="false" Text="" TextColor="#FFFFFF60" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" BackgroundColor="#90000000" Inherit="" Location="0,0,200,20" MouseEvent="false" Name="lbWJf" Pick="false" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="CENTER" BackgroundColor="#C0000000" Inherit="" Location="0,0,400,24" MouseEvent="false" Name="lbWJm" Pick="false" Show="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="14" />
+<Button Inherit="PushButton" Location="8,454,76,22" Name="btWJi" Show="true" Text="Start"><Scripts><OnLClick>WJOGO_Botao()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="90,454,62,22" Name="btWJ1" Show="true" Text="Strike"><Scripts><OnLClick>WJOGO_Skill("golpe")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="154,454,58,22" Name="btWJ2" Show="true" Text="Heal"><Scripts><OnLClick>WJOGO_Skill("cura")</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="214,454,58,22" Name="btWJ3" Show="true" Text="Dash"><Scripts><OnLClick>WJOGO_Skill("corre")</OnLClick></Scripts></Button>
+<EditBox AutoScrollV="false" BackgroundColor="#8F000000" EnableInput="true" Inherit="" Location="278,455,72,20" MaxChar="20" Name="ebWJn" Show="true" />
+<Button Inherit="PushButton" Location="352,454,38,22" Name="btWJn" Show="true" Text="Name"><Scripts><OnLClick>WJOGO_Nome()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="392,454,17,22" Name="btWJa" Show="true" Text="&lt;"><Scripts><OnLClick>WJOGO_Rosto(-1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="411,454,17,22" Name="btWJp" Show="true" Text="&gt;"><Scripts><OnLClick>WJOGO_Rosto(1)</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="8,482,420,18" MouseEvent="false" Name="lbWJr" Pick="false" Show="true" Text="Offline mini game, a player joke about the queue. Nothing is sent to the server." TextColor="#FF909090" TextFont="$L:1$" TextSize="11" />
+<Scripts><OnUpdate Timer="33">if WJOGO_Quadro then WJOGO_Quadro(self, delta) end</OnUpdate></Scripts>
+</Widget>
 <Scripts><OnUpdate>
 if self.wlGer == nil then
 WLOGIN_GER1 = (WLOGIN_GER1 or 0) + 1; self.wlGer = WLOGIN_GER1
 if not WLOGIN_Botoes then WLOGIN_DIR = "@DIR@"; pcall(dofile, "@LUA@") end
+if not WCARTAO_Tick then pcall(dofile, "@DIR@frm_wbot_cartao.lua") end
+if not WJOGO_Quadro then pcall(dofile, "@DIR@frm_wbot_jogo.lua") end
+if WCARTAO_Novo then WCARTAO_Novo() end
 end
 if self.wlGer ~= WLOGIN_GER1 then self:Hide(); return end
 uiSendTestEvent("WBOTQ")
 if WLOGIN_Botoes then pcall(WLOGIN_Botoes, self) end
+if WCARTAO_Tick then local ok, e = pcall(WCARTAO_Tick, self); if not ok and WCARTAO_ERRO ~= tostring(e) then WCARTAO_ERRO = tostring(e); if WCONTA_Log then pcall(WCONTA_Log, "queue card error: " .. WCARTAO_ERRO) end end end
 </OnUpdate></Scripts>
 </Widget>

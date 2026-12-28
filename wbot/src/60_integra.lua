@@ -166,7 +166,7 @@ function WBOT_Comando(msg)
 	if msg == "-interface" then INTERFACE_Aplicar(); return true end
 	if msg == "-interface2" then WBOT_Interface2Aplicar(); return true end   -- v2.34
 	if msg == "-wcam" then WBOT_CameraLivre(); return true end   -- v2.46
-	if msg == "-wbotr" and WBOT_FORM_OBJ ~= nil then uiSendTestEvent("WBOTR"); return true end   -- v2.55
+	if msg == "-wbotr" and WBOT_FORM_OBJ ~= nil then WBOT_ActRecarregar(); return true end   -- v2.55
 	if msg == "-wbotlog" then WBOT_LogComando(); return true end   -- v1.58
 	if msg == "-wbotmail" then WBOT_BolsaTesteMail(); return true end   -- v2.110: abrir o correio longe do NPC (teste)
 	if msg == "-wbotmapa" or msg == "-wbotmap" then WBOT_MapaComando(); return true end   -- v1.134

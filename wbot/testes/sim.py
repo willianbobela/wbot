@@ -85,6 +85,7 @@ class Mundo:
         self.itens = {}              # cid -> {"tipo", "nome", "contavel", "max", "vende", "banco"}
         self.carrinho_max = 12       # itens por venda (o Sell fecha a janela)
         self.cartas = []             # (t, de, para, titulo, cid, quantidade)
+        self.caixas = {}             # v2.278: caixa de entrada por personagem
         self.mail_longe = False      # opcao A: a janela de correio abre longe do Post Officer
         self.mail_fecha_longe = False  # v2.111: o client fecha na hora a janela aberta sem NPC (conferencia de distancia)
         self.mail_recusa = False     # v2.113: oficial: sem a janela do Post Officer o envio volta recusado (result 0)
@@ -370,6 +371,7 @@ class Personagem:
         self.cena, self.x, self.y = cena, float(x), float(y)
         self.maxhp = self.hp = hp
         self.mp = self.maxmp = 1000
+        self.mana = self.maxmana = 1000   # v2.246
         self.dano = dano
         self.nivel = 30
         self.montado = False
@@ -478,7 +480,7 @@ class Personagem:
         if m is None:
             return
         d = dist((self.x, self.y), (m.x, m.y))
-        if d > ALCANCE_ATAQUE:
+        if d > (getattr(self, "alcance", None) or ALCANCE_ATAQUE):      # v2.279: classe que ataca de longe
             self.destino = (self.cena, m.x, m.y)
             return
         self.destino = None
@@ -527,6 +529,8 @@ class Personagem:
                 return (L_ref.nome, L_ref.classe)
             if k == "Hp":
                 return (L_ref.hp, L_ref.maxhp)
+            if k == "MpSp":                      # v2.246
+                return (L_ref.mana, L_ref.maxmana)
             if k in ("Mp", "Np"):
                 return (L_ref.mp, L_ref.maxmp)
             if k == "EffectList":
@@ -1054,7 +1058,7 @@ class Personagem:
                 return
             if link.startswith("guildterr"):                # v2.223
                 for n in mundo.npcs:
-                    if n.get("guilda") and link.startswith(n["guilda"][0]) and n["cena"] == L_ref.cena \
+                    if n.get("guilda") and link.startswith(n["guilda"][0]) and not (getattr(L_ref, "sem_guilda", False) and "enter" in link) and n["cena"] == L_ref.cena \
                             and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 10:
                         L_ref.cena, L_ref.x, L_ref.y = n["guilda"][1]
                         L_ref.destino, L_ref.dialogo = None, None
@@ -1296,10 +1300,35 @@ class Personagem:
                 L_ref.dinheiro -= post + din
                 if k is not None:
                     del L_ref.bolsa[k]
+                if v:                      # v2.278: chega na caixa do destinatario (com outro id de objeto)
+                    mundo.prox_id += 1
+                    mundo.caixas.setdefault(str(para), []).append({"de": L_ref.nome, "titulo": str(titulo), "oid": mundo.prox_id, "v": dict(v), "t": len(mundo.cartas) + 1})
                 mundo.cartas.append((round(mundo.t, 1), L_ref.nome, str(para), str(titulo),
                                      v["cid"] if v else 0, v["n"] if v else 0))
             L_ref.eventos.append(("EVENT_SendMailResult", [1 if ok else 0]))
         a.mandar_carta = mandar_carta
+
+        def caixa():
+            cx = mundo.caixas.get(L_ref.nome, [])
+            r = {}
+            for i, m in enumerate(cx, 1):
+                it = tab({"ObjectId": m["oid"], "Icon": "ic", "Count": 1}) if m["v"] else tab({})
+                r[i] = tab({"SenderName": m["de"], "Title": m["titulo"], "StartTime": m["t"], "Item": it, "Money": tab({})})
+            return len(cx), tab(r)
+
+        def carta_item(i):
+            cx = mundo.caixas.get(L_ref.nome, [])
+            if L_ref.janela and L_ref.janela[0] == "correio" and 0 <= int(i) < len(cx) and cx[int(i)]["v"]:
+                m = cx[int(i)]
+                o = L_ref.dar_item(m["v"]["cid"], cor=m["v"]["cor"])
+                if o:
+                    m["v"] = None
+
+        def carta_apagar(i):
+            cx = mundo.caixas.get(L_ref.nome, [])
+            if 0 <= int(i) < len(cx) and not cx[int(i)]["v"]:
+                del cx[int(i)]
+        a.caixa, a.carta_item, a.carta_apagar = caixa, carta_item, carta_apagar
 
         # v2.120: leilao (frm_buy_ex.lua do oficial)
         LE = {"oid": None, "dur": None, "i": None, "b": None, "busca": [], "tipo": None, "nome": ""}

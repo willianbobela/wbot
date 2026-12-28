@@ -17,6 +17,8 @@ WBOT_RESET_CONVITE = 4        -- s entre convites ao mesmo membro
 WBOT_RESET_AVISO = 20         -- s numa fase sem andar = diz no chat quem falta
 WBOT_RESET_MAX = 300          -- s no total: desiste (o lider para o bot: nao entra numa cave sem reset)
 WBOT_RESET_VELHO = 5
+WBOT_RESET_RESPOSTA = 30      -- v2.248: s com todos fora da cave esperando cada membro responder; sem resposta = nao desfaz o time
+WBOT_RESET_MAO = 3            -- s fora do time; em time de novo depois disso = o jogador refez o time a mao
 WBOT_RESET_VISTO = {}
 
 function WBOT_ResetLigado()
@@ -97,6 +99,7 @@ function WBOT_ResetSairTime(agora, R)
 	if agora < (R.proxSair or 0) then return end
 	R.proxSair = agora + WBOT_RESET_SAIR
 	R.nSair = (R.nSair or 0) + 1
+	R.saiuTime = R.saiuTime or agora
 	WBOT_ResetLog("leaving the team, try " .. R.nSair)
 	uiSendTestEvent("WBOTL")
 	if R.nSair == 4 then
@@ -129,6 +132,7 @@ end
 function WBOT_ResetFim(motivo)
 	local R = WBOT.reset
 	if R and R.armado then uiSendTestEvent("WBOTY0") end
+	if R and R.manual and R.papel == "lider" and motivo == "team is back" then uiClientMsg("WBOT: team rebuilt, pick mode Free", true) end
 	if R and R.papel == "lider" then WBOT_ResetGravar("wbot_reset_", R.id .. " 9") end
 	if R then WBOT.resetFeito = R.id end
 	WBOT.reset = nil
@@ -140,7 +144,26 @@ function WBOT_ResetFase(agora, R, f)
 	WBOT_ResetLog("phase " .. f)
 end
 
--- lider: um passo. true = terminou
+-- v2.248: ja tinha saido do time e estou num time de novo, ainda na fase de sair = o jogador colocou a mao
+function WBOT_ResetMao(agora, R, T)
+	if not T.tem then
+		R.foraT = R.foraT or agora
+		return false
+	end
+	local t = R.foraT
+	R.foraT = nil
+	return t ~= nil and (R.nSair or 0) > 0 and agora - t >= WBOT_RESET_MAO
+end
+
+-- resposta do membro ao pedido R: nil = nao respondeu, "0" / "1" = 1 fora do time e da cave
+function WBOT_ResetResposta(agora, R, nome)
+	local l = WBOT_ResetLer(agora, "wbot_resetm_", nome)
+	local _, _, id, st = string.find((l and l[1]) or "", "^%d+ (%d+) (%d)")
+	if tonumber(id) ~= R.id then return nil end
+	return st
+end
+
+-- lider: um passo. true = terminou, "mao" = time refeito pelo jogador, "sem" = alguem nao respondeu
 function WBOT_ResetLider(agora, R)
 	local T = WBOT_ResetTime()
 	local falta = {}
@@ -152,22 +175,42 @@ function WBOT_ResetLider(agora, R)
 		R.texto = "waiting to leave the cave: "
 		-- v2.223: com todos ja fora da cave o lider saia do time em 0,5 s, antes de os membros lerem o pedido (e ai eles
 		-- nao sabiam mais quem era o capitao): a fase 0 dura pelo menos WBOT_RESET_LER s
+		-- v2.248 (log do Char30 24/12): sai do time so com a resposta de todos; antes um que nao respondia deixava o lider
+		-- saindo do time sem parar
+		if table.getn(falta) == 0 then
+			for _, n in ipairs(R.nomes) do
+				if WBOT_ResetResposta(agora, R, n) == nil then table.insert(falta, n) end
+			end
+			R.foraCave = R.foraCave or agora
+			if table.getn(falta) > 0 then
+				R.texto = "no answer from: "
+				if agora - R.foraCave > WBOT_RESET_RESPOSTA then
+					R.falta = table.concat(falta, ", ")
+					return "sem"
+				end
+			end
+		else R.foraCave = nil end
 		if table.getn(falta) == 0 and agora - R.faseDesde >= WBOT_RESET_LER then WBOT_ResetFase(agora, R, 1) end
 	elseif R.fase == 1 then
+		if WBOT_ResetMao(agora, R, T) then return "mao" end
 		if T.tem then
 			WBOT_ResetSairTime(agora, R)
 			table.insert(falta, "my own team")
 		end
 		for _, n in ipairs(R.nomes) do
-			local l = WBOT_ResetLer(agora, "wbot_resetm_", n)
-			local _, _, id, st = string.find((l and l[1]) or "", "^%d+ (%d+) (%d)")
-			if not (tonumber(id) == R.id and st == "1") then table.insert(falta, n) end
+			if WBOT_ResetResposta(agora, R, n) ~= "1" then table.insert(falta, n) end
 		end
 		R.texto = "waiting to leave the team: "
 		if table.getn(falta) == 0 then WBOT_ResetFase(agora, R, 2) end
 	else
 		for _, n in ipairs(R.nomes) do
 			if not WBOT_ResetTem(T, n) then table.insert(falta, n) end
+		end
+		-- v2.257: membros sem o WBOT: convida, sem esperar para sempre (aceitam a mao)
+		if table.getn(falta) == 0 and R.outros and agora - R.faseDesde < WBOT_RESET_OUTROS then
+			for _, n in ipairs(R.outros) do
+				if not WBOT_ResetTem(T, n) then table.insert(falta, n) end
+			end
 		end
 		if table.getn(falta) == 0 then
 			-- v2.66 (pedido do usuario): time refeito = Pick Mode "Free" (c2s_team_set_attrib atributo 1, valor 1)
@@ -209,6 +252,7 @@ function WBOT_ResetMembro(agora, R)
 	if id and R.id == id then
 		R.desde = agora
 		if fase == 9 then return true end
+		if fase == 1 and WBOT_ResetMao(agora, R, T) then return true end   -- v2.248
 		if T.tem and fase == 1 then
 			if WBOT_ResetFora() then WBOT_ResetSairTime(agora, R) end
 		elseif T.tem and fase == 2 then
@@ -245,7 +289,7 @@ function WBOT_ResetTick(agora)
 	local R = WBOT.reset
 	if R == nil or agora < (R.prox or 0) then return end
 	R.prox = agora + WBOT_RESET_PASSO
-	if (R.papel ~= "membro" and not WBOT.ligado) or not WBOT_ResetLigado() then
+	if not R.manual and ((R.papel ~= "membro" and not WBOT.ligado) or not WBOT_ResetLigado()) then
 		WBOT_ResetFim("stopped by the player")
 		return
 	end
@@ -257,19 +301,40 @@ function WBOT_ResetTick(agora)
 	end
 	local fim
 	if R.papel == "lider" then fim = WBOT_ResetLider(agora, R) else fim = WBOT_ResetMembro(agora, R) end
-	if fim then
+	local titulo = R.manual and "Reset team" or "Reset cave"
+	if fim == "mao" and R.manual then
+		WBOT_ResetFim("team put back by the player")
+		return
+	elseif fim == "mao" then
+		-- o jogador refez o time: nao saio mais dele; so completo o tempo fora da cave
+		local ate = math.max(agora + 1, (R.saiuTime or agora) + WBOT_RESET_SOLO)
+		WBOT_ResetFim("team put back by the player")
+		uiClientMsg("WBOT: team put back by hand, going on without leaving it again.", true)
+		WBOT.reset = {papel = "solo", desde = agora, faseDesde = agora, ate = ate}
+		return
+	elseif fim == "sem" then
+		local s = titulo .. " stopped, the team was kept: no answer from " .. tostring(R.falta)
+		WBOT_ResetFim(s)
+		if R.manual then
+			uiClientMsg("WBOT: " .. s .. ". Type -wbotr there (it needs this WBOT version).", true)
+			return
+		end
+		uiClientMsg("WBOT: " .. s .. ". There: bot on (Start) with Follow on, or 'Reset cave' checked, and this WBOT version.", true)
+		if WBOT.ligado and WBOT.caveRun and not WBOT_HuntDepois(s) then WBOT_Desligar(s) end
+		return
+	elseif fim then
 		WBOT_ResetFim("team is back")
 		return
 	end
-	if R.papel == "lider" and agora - R.faseDesde > WBOT_RESET_AVISO and not R.avisou then
+	if R.papel == "lider" and not R.manual and agora - R.faseDesde > WBOT_RESET_AVISO and not R.avisou then
 		R.avisou = true
 		uiClientMsg("WBOT: Reset cave " .. R.texto .. R.falta .. " (Reset cave must be checked there too, same PC)", true)
 	end
-	if agora - R.desde > WBOT_RESET_MAX then
-		local s = "Reset cave stopped, " .. R.texto .. tostring(R.falta)
+	if agora - R.desde > (R.manual and WBOT_RESET_MANUAL_MAX or WBOT_RESET_MAX) then
+		local s = titulo .. " stopped, " .. R.texto .. tostring(R.falta)
 		WBOT_ResetFim(s)
 		uiClientMsg("WBOT: " .. s, true)
-		if WBOT.ligado and WBOT.caveRun and not WBOT_HuntDepois(s) then WBOT_Desligar(s) end
+		if WBOT.ligado and not R.manual and WBOT.caveRun and not WBOT_HuntDepois(s) then WBOT_Desligar(s) end
 	end
 end
 
@@ -278,6 +343,62 @@ function WBOT_ResetEspera(agora)
 	local R = WBOT.reset
 	if R == nil or not WBOT_ResetFora() or agora < (WBOT.hpCaiuAte or 0) then return false end
 	WBOT_IrFim()
-	WBOT_Estado("Reset cave: " .. (R.texto or "") .. tostring(R.falta or ""))
+	WBOT_Estado((R.manual and "Reset team: " or "Reset cave: ") .. (R.texto or "") .. tostring(R.falta or ""))
 	return true
+end
+
+-- ===== v2.257 (pedido do usuario): botao "Reset team" do painel All, so para o lider: todos saem do time, o lider convida
+-- de novo na mesma ordem e poe o Pick Mode em Free. Mesmo caminho do Reset cave, sem precisar da caixa dele nem do bot
+-- ligado: cada membro com o WBOT recebe a ordem "refaz" (54_ordens). Nao vale com alguem dentro de cave.
+WBOT_RESET_OUTROS = 45        -- s convidando quem nao tem o WBOT
+WBOT_RESET_MANUAL_MAX = 120
+
+function WBOT_SouLider()
+	local T = WBOT_ResetTime()
+	return T.tem and T.lider == nil, T
+end
+
+-- nil = pode; senao o motivo
+function WBOT_RefazNaoPode(agora)
+	local sou, T = WBOT_SouLider()
+	if not sou then return "only the team leader can do that" end
+	if WBOT.reset then return "already resetting the team" end
+	if not WBOT_ResetFora() then return "not inside caves" end
+	for _, n in ipairs(T.nomes) do
+		local idl, pos = WBOT_FollowLerLuta(agora, n)
+		if idl ~= nil and pos and WBOT_FollowEhCave(pos[1]) then return n .. " is inside a cave" end
+	end
+	return nil
+end
+
+function WBOT_RefazTime()
+	local agora = WBOT_Agora()
+	local nao = WBOT_RefazNaoPode(agora)
+	if nao then uiClientMsg("WBOT: Reset team: " .. nao, true) return end
+	local T = WBOT_ResetTime()
+	local com, sem = {}, {}
+	for _, n in ipairs(T.nomes) do
+		if WBOT_FollowLerLuta(agora, n) ~= nil then table.insert(com, n) else table.insert(sem, n) end
+	end
+	WBOT_ResetComecar(agora, T)
+	local R = WBOT.reset
+	R.manual, R.nomes, R.outros = true, com, sem
+	for _, n in ipairs(com) do WBOT_OrdemMandar(n, "refaz", R.id, true) end
+	uiClientMsg("WBOT: Reset team: everyone leaves and is invited again" .. (table.getn(sem) > 0 and
+		" (without WBOT, accept by hand: " .. table.concat(sem, ", ") .. ")" or ""), true)
+end
+
+-- membro: a ordem chegou
+function WBOT_RefazMembro(agora, de, id)
+	local T = WBOT_ResetTime()
+	if not T.tem or T.lider ~= de or id == nil then return end
+	WBOT_ResetComecar(agora, T)
+	WBOT.reset.manual, WBOT.reset.id = true, id
+end
+
+-- Pick Mode: 1 Free, 2 Dice, 3 Teamlead
+function WBOT_PickMode(n)
+	if not WBOT_SouLider() then uiClientMsg("WBOT: only the team leader can do that", true) return end
+	uiSendTestEvent("WBOTF" .. n)
+	uiClientMsg("WBOT: pick mode " .. ({"Free", "Dice", "Leader"})[n], true)
 end

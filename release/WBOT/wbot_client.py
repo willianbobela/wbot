@@ -1387,6 +1387,81 @@ class VigiaSaida:
 _VIGIA = None
 
 
+class Cliques:
+    """v2.277 (log do Char35: Accept perdido 4 vezes, "bad position 'NAKG17'"): os pedidos de clique do Lua (contadores C e K)
+    eram lidos no mesmo laco do login, dos arquivos e das janelas, ate 4 s depois, e o texto da posicao ja tinha sido
+    trocado. Aqui, numa linha propria: le todos os clients a cada 0,03 s, guarda a posicao na hora e clica em ordem."""
+
+    def __init__(self, ligar=True):
+        self.alvos = {}       # pid -> (base do diag, C, K) (o laco principal troca o dicionario inteiro)
+        self.est = {}         # pid -> [base, handle, C, K]
+        self.fila = []
+        if ligar:
+            threading.Thread(target=self._le, daemon=True).start()
+            threading.Thread(target=self._clica, daemon=True).start()
+
+    def ver(self):
+        alvos = self.alvos
+        for pid in list(self.est):
+            if pid not in alvos or alvos[pid][0] != self.est[pid][0]:
+                k32.CloseHandle(self.est.pop(pid)[1])
+        for pid, (base, c, k) in alvos.items():
+            e = self.est.get(pid)
+            if e is None:
+                h = k32.OpenProcess(0x0410, False, pid)       # so leitura
+                if not h:
+                    continue
+                e = self.est[pid] = [base, h, c, k]
+            v = ler(e[1], base, 80)                            # contadores A..P e o texto do WBOTE, de uma vez
+            if not v or len(v) < 80:
+                continue
+            if v[2] != e[2]:
+                e[2] = v[2]
+                self.fila.append((pid, "C", ""))
+            if v[10] != e[3]:
+                e[3] = v[10]
+                self.fila.append((pid, "K", v[16:80].split(b"\0")[0].decode("latin-1")))
+
+    def clicar(self, pid, tipo, txt):
+        if tipo == "C":
+            (clicar_centro_real if "--clique-real" in sys.argv else clicar_centro)(pid)
+            return "right click"
+        # v1.77: posicao "x,y" escrita pelo Lua com uiSendTestEvent("WBOTEx,y") em diag+0x10
+        # v2.18: "R<dx>,<dy>" = clique DIREITO a dx,dy pixels do centro (objeto do chao ao lado do personagem)
+        dir_ = txt.startswith("R")
+        try:
+            x, y = [int(float(t)) for t in txt[1 if dir_ else 0:].split(",")[:2]]
+        except ValueError:
+            return "click: bad position " + repr(txt)
+        if not dir_:
+            clicar_em(pid, x, y, "L")
+            return "left click %d %d" % (x, y)
+        j = janela_do_pid(pid)
+        if j and j[1] > 0 and j[2] > 0:
+            clicar_em(pid, j[1] // 2 + x, j[2] // 2 + y, "R")
+        return "right click at center %d %d" % (x, y)
+
+    def _le(self):
+        while True:
+            try:
+                self.ver()
+            except Exception as e:
+                print("clicks: error", repr(e), flush=True)
+                time.sleep(1)
+            time.sleep(0.03)
+
+    def _clica(self):
+        while True:
+            if not self.fila:
+                time.sleep(0.02)
+                continue
+            pid, tipo, txt = self.fila.pop(0)
+            try:
+                print(pid, self.clicar(pid, tipo, txt), flush=True)
+            except Exception as e:
+                print(pid, "click: error", repr(e), flush=True)
+
+
 def saiu_de_proposito(pid):
     return _VIGIA is not None and pid in _VIGIA.sairam
 
@@ -1505,6 +1580,101 @@ def linha_launcher(pasta):
         return l if "ur;" in l else None
     except OSError:
         return None
+
+
+_ENDERECOS = {}
+
+
+def endereco_login(pasta):
+    """v2.272: (ip, porta) do servidor de login, da linha do launcher guardada em ui/wbot_launch.txt (None = nao sabe)."""
+    v = _ENDERECOS.get(pasta)
+    if v and (v[1] or time.time() - v[0] < 30):
+        return v[1]
+    e = None
+    try:
+        with open(os.path.join(pasta_dos_arquivos(pasta), "ui", "wbot_launch.txt"), encoding="utf-8") as f:
+            l = f.readline()
+        ip, porta = re.search(r"(?:^|;)\s*ip=([\w.\-]+)", l), re.search(r"(?:^|;)\s*port=(\d+)", l)
+        if ip and porta and 0 < int(porta.group(1)) < 65536:
+            e = (ip.group(1), int(porta.group(1)))
+    except OSError:
+        pass
+    _ENDERECOS[pasta] = (time.time(), e)
+    return e
+
+
+class _ADDRINFO(ctypes.Structure):
+    pass
+
+
+_ADDRINFO._fields_ = [("flags", ctypes.c_int), ("family", ctypes.c_int), ("socktype", ctypes.c_int),
+                      ("protocol", ctypes.c_int), ("addrlen", ctypes.c_size_t), ("canon", ctypes.c_void_p),
+                      ("addr", ctypes.c_void_p), ("next", ctypes.POINTER(_ADDRINFO))]
+
+
+class _FDSET(ctypes.Structure):
+    _fields_ = [("n", ctypes.c_uint), ("s", ctypes.c_size_t * 64)]
+
+
+class _TEMPO(ctypes.Structure):
+    _fields_ = [("s", ctypes.c_long), ("us", ctypes.c_long)]
+
+
+_WS = None
+
+
+def _winsock():
+    global _WS
+    if _WS is None:
+        w = ctypes.WinDLL("ws2_32")
+        w.WSAStartup(0x202, ctypes.create_string_buffer(512))
+        w.getaddrinfo.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(_ADDRINFO),
+                                  ctypes.POINTER(ctypes.POINTER(_ADDRINFO))]
+        w.freeaddrinfo.argtypes = [ctypes.POINTER(_ADDRINFO)]
+        w.freeaddrinfo.restype = None
+        w.socket.restype = ctypes.c_size_t
+        w.ioctlsocket.argtypes = [ctypes.c_size_t, ctypes.c_long, ctypes.POINTER(ctypes.c_ulong)]
+        w.connect.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int]
+        w.select.argtypes = [ctypes.c_int] + [ctypes.POINTER(_FDSET)] * 3 + [ctypes.POINTER(_TEMPO)]
+        w.closesocket.argtypes = [ctypes.c_size_t]
+        _WS = w
+    return _WS
+
+
+def conecta(host, porta, tempo):
+    """v2.274: abre e fecha uma conexao TCP (True = aceitou). Pelo Winsock direto: o Python portatil do zip nao tem o
+    modulo socket (a v2.272/2.273 nem abria o WBOT.bat por causa disso)."""
+    w = _winsock()
+    dica, lista = _ADDRINFO(family=2, socktype=1, protocol=6), ctypes.POINTER(_ADDRINFO)()
+    if w.getaddrinfo(host.encode("ascii", "ignore"), str(int(porta)).encode(), ctypes.byref(dica), ctypes.byref(lista)):
+        return False
+    try:
+        s = w.socket(2, 1, 6)
+        if s == ctypes.c_size_t(-1).value:
+            return False
+        try:
+            w.ioctlsocket(s, -2147195266, ctypes.byref(ctypes.c_ulong(1)))      # FIONBIO: nao trava
+            if w.connect(s, lista.contents.addr, int(lista.contents.addrlen)) == 0:
+                return True
+            pronto, erro = _FDSET(n=1), _FDSET(n=1)
+            pronto.s[0] = erro.s[0] = s
+            return w.select(0, None, ctypes.byref(pronto), ctypes.byref(erro), ctypes.byref(_TEMPO(int(tempo), 0))) > 0 \
+                and pronto.n == 1
+        finally:
+            w.closesocket(s)
+    finally:
+        w.freeaddrinfo(lista)
+
+
+def testar_servidor(host, porta):
+    """v2.272: True = o servidor aceita conexao; "internet" = este PC esta sem internet; "server" = so ele nao responde.
+    So abre e fecha a conexao, sem mandar nada."""
+    if conecta(host, porta, 6):
+        return True
+    for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53)):
+        if conecta(h, p, 4):
+            return "server"
+    return "internet"
 
 
 def abrir_client(pasta, linha):
@@ -1759,17 +1929,19 @@ def xml_da_janela(pasta, so_carregador=False, sufixo=""):
         return None, lua
     lua = caminho_curto(lua).replace(os.sep, "/")
     x = re.sub(rb'<Script file="frm_wbot[.]lua"\s*/>', b"", x)
+    # v2.243: a marca "ja rodei" fica no proprio widget. Antes era a global WBOT_TENTOU<sufixo>, com o sufixo fixo do
+    # patch: so o 1o -wbotr/Reset depois de abrir o WBOT.bat recarregava (log do time do Char30 23/12 16:05:56)
     # uiSendTestEvent("WBOTx") = aviso de etapa para o patch (A = OnUpdate rodou, B = dofile ok, E = erro, D = abriu)
     # A janela fica dentro do conteiner wbWBot (raiz unica do documento): o Lua a acha por WBOT_FORM_OBJ.
     carrega = ('<Widget Location="-1,-1,1,1" Name="wtWBotCarrega%s"><Scripts><OnUpdate>'
-               'if not WBOT_TENTOU%s then WBOT_TENTOU%s = 1; uiSendTestEvent("WBOTA"); '
+               'if not self.WBotFeito then self.WBotFeito = 1; uiSendTestEvent("WBOTA"); '
                'if WBOT_FORM_OBJ then WBOT_FORM_OBJ:Hide() end; '
                'WBOT_FORM_OBJ = SAPI.GetChild(SAPI.GetParent(self), "frmWBot"); '
                'WBOT_TICK_OBJ = SAPI.GetChild(SAPI.GetParent(self), "wtWBotTick"); '
                'local ok, err = pcall(dofile, "%s"); '
                'if ok then uiSendTestEvent("WBOTB") else uiSendTestEvent("WBOTE" .. tostring(err)) end; '
                'if WBOT_Alternar then uiSendTestEvent("WBOTD"); WBOT_Alternar() end end'
-               '</OnUpdate></Scripts></Widget>' % (sufixo, sufixo, sufixo, lua)).encode("utf-8")
+               '</OnUpdate></Scripts></Widget>' % (sufixo, lua)).encode("utf-8")
     # o carregador do pushstring (0xc92f60 -> 0xc91fe0) trata o 1o no do documento (e os irmaos) como widget, filho
     # da camada atual. Com <Ui>/<Layer> em volta nada era criado, e o leitor recusa mais de uma raiz (testes de
     # 14/11). Raiz unica = um conteiner invisivel com os widgets do WBOT dentro.
@@ -2174,7 +2346,10 @@ def clicar_em(pid, x, y, botao):
     else:
         seq = ((0x0200, 0), (0x0204, 0x0002), (0x0205, 0))       # MOVE, RBUTTONDOWN (MK_RBUTTON), RBUTTONUP
     for msg, wp in seq:
-        u32.SendMessageW(alvo, 0x0020, alvo, (msg << 16) | 1)      # WM_SETCURSOR, HTCLIENT
+        # v2.277: com limite de tempo (client carregando ou travado segurava os cliques de todos os outros)
+        r = ctypes.c_size_t()
+        u32.SendMessageTimeoutW(W.HWND(alvo), W.UINT(0x0020), W.WPARAM(alvo), W.LPARAM((msg << 16) | 1),   # WM_SETCURSOR, HTCLIENT
+                                W.UINT(0x0002), W.UINT(400), ctypes.byref(r))
         u32.PostMessageW(alvo, msg, wp, lp)
         time.sleep(0.05 if msg == 0x0200 else 0.08)
     return True
@@ -2295,6 +2470,7 @@ def ajudante_clique(ja_feitos=()):
     sit_seq, prox_sit = 0, 0
     global _VIGIA
     _VIGIA = VigiaSaida()          # v2.225
+    cliques = Cliques()            # v2.277
     while True:
         agora = time.time()
         if vagas.passo():
@@ -2331,6 +2507,7 @@ def ajudante_clique(ja_feitos=()):
                         vistos[pid] = _estado(d)
         for pid, d in vistos.items():
             _VIGIA.alvos[pid] = (d[0], d[1] - 2 + 0x1F0)
+        cliques.alvos = {pid: (d[1] - 2, d[2], d[3]) for pid, d in vistos.items()}
         try:
             login.passo(agora, {pid: (d[0], d[1] - 2) for pid, d in vistos.items()})    # v2.180
         except Exception as e:
@@ -2358,36 +2535,6 @@ def ajudante_clique(ja_feitos=()):
                             if not st["info"]:
                                 print(pid, "sit state: not available on this client", flush=True)
                         print(pid, "sit state for", txt[1:].decode("latin-1"), flush=True)
-            if v[2] != d[2]:
-                d[2] = v[2]
-                if "--clique-real" in sys.argv:
-                    clicar_centro_real(pid)
-                else:
-                    clicar_centro(pid)
-                print(pid, "right click", flush=True)
-            if v[10] != d[3]:
-                d[3] = v[10]
-                # v1.77: posicao "x,y" escrita pelo Lua com uiSendTestEvent("WBOTEx,y") em diag+0x10
-                txt = (ler(d[0], d[1] - 2 + 0x10, 32) or b"").split(b"\0")[0].decode("latin-1")
-                # v2.18: "R<dx>,<dy>" = clique DIREITO a dx,dy pixels do centro (objeto do chao ao lado do personagem)
-                if txt.startswith("R"):
-                    try:
-                        dx, dy = [int(float(t)) for t in txt[1:].split(",")[:2]]
-                    except ValueError:
-                        print(pid, "right click: bad offset", repr(txt), flush=True)
-                        continue
-                    j = janela_do_pid(pid)
-                    if j and j[1] > 0 and j[2] > 0:
-                        clicar_em(pid, j[1] // 2 + dx, j[2] // 2 + dy, "R")
-                        print(pid, "right click at center", dx, dy, flush=True)
-                    continue
-                try:
-                    x, y = [int(float(t)) for t in txt.split(",")[:2]]
-                except ValueError:
-                    print(pid, "left click: bad position", repr(txt), flush=True)
-                    continue
-                clicar_em(pid, x, y, "L")
-                print(pid, "left click", x, y, flush=True)
         if agora >= prox_sit:          # v2.96
             prox_sit = agora + 0.5
             sit_seq += 1

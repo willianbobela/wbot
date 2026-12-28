@@ -53,7 +53,14 @@ function WBOT_TmDesenhar(i, a, aberto)
 	ver("btTm" .. i .. "Mais", not aberto)
 	ver("btTm" .. i .. "Menos", aberto)
 	ver("lbTm" .. i .. "Fundo", aberto)
-	for k = 1, WBOT_TM_BOTOES do ver("btTm" .. i .. "_" .. k, aberto) end
+	for k = 1, WBOT_TM_BOTOES do
+		-- v2.257: 3a linha do painel All = comandos do lider (Reset team ocupa o lugar de dois)
+		ver("btTm" .. i .. "_" .. k, aberto and (i ~= 0 or k <= 10 or (k ~= 12 and WBOT.tmLider == true)))
+	end
+	if i == 0 then
+		local f = SAPI.GetChild(a, "lbTm0Fundo")
+		if f and f.SetSize then pcall(f.SetSize, f, 320, WBOT.tmLider and 74 or 50) end
+	end
 	if aberto and WBOT.tmNome and WBOT.tmNome[i] then WBOT_TmTextos(i, a, WBOT.tmNome[i]) end   -- v2.234
 end
 
@@ -144,6 +151,18 @@ function WBOT_TmTickTodos(agora, ler, topoX, topoY)
 		return
 	end
 	local aberto = WBOT.tmAberto["*"] == true
+	if ler then
+		local sou = WBOT_SouLider() == true
+		if sou ~= WBOT.tmLider then
+			WBOT.tmLider = sou
+			if a:getVisible() then WBOT_TmDesenhar(0, a, aberto) end
+		end
+		local b = SAPI.GetChild(a, "btTm0_11")
+		if b and sou then
+			b:SetText(WBOT.reset and WBOT.reset.manual and "Resetting..." or "Reset team")
+			if WBOT_RefazNaoPode(agora) then b:Disable() else b:Enable() end
+		end
+	end
 	WBOT.tmNome[0] = "*"
 	if not a:getVisible() then
 		a:Show()

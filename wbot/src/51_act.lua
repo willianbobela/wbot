@@ -81,5 +81,19 @@ function WBOT_ActRecarregar()
 	end
 	-- v2.55: oficial = o patch recarrega pelo uiSendTestEvent("WBOTR") (o chat nao tem mais desvio nativo:
 	-- desvio no chat do client 6403 derrubava a conexao a cada mensagem)
+	WBOT.recarga = WBOT_Agora() + 2.5   -- v2.243: nao recarregou (WBOT.bat antigo): WBOT_RecargaTick
 	uiSendTestEvent("WBOTR")
+end
+
+-- v2.243: este Lua ainda esta vivo 2,5 s depois do pedido = o patch nao recarregou: carrega so o Lua, na mesma janela
+function WBOT_RecargaTick(agora)
+	if WBOT.recarga == nil or agora < WBOT.recarga then return end
+	WBOT.recarga = nil
+	WBOT_Log("LOAD the patch did not reload: loading the Lua again")
+	local ok, err = pcall(dofile, WBOT_CFG_DIR .. "frm_wbot.lua")
+	if not ok then
+		WBOT_ORDEM_RELIGAR = nil
+		WBOT_Log("LOAD reload failed: " .. tostring(err))
+	end
+	uiClientMsg(ok and "WBOT reloaded" or "WBOT: could not reload, run WBOT.bat again", true)
 end

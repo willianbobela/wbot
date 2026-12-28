@@ -240,9 +240,9 @@ function WBOT_RotaBoss(agora, R, p, ac, cc, vivo, A)
 	end
 	A.visto = agora
 	local boss = objs[1]
-	local id = uiUserGetTargetInfo()
+	local id = WBOT_AlvoInfo()
 	if papel == "fada" then
-		if id == boss then pcall(uiUserSetTarget, 0) end
+		if id == boss then pcall(WBOT_AlvoSet, 0) end
 		WBOT.semCaca = true
 		WBOT_Estado("Boss " .. nome .. ": healer ready (no attack)")
 		return true
@@ -250,7 +250,7 @@ function WBOT_RotaBoss(agora, R, p, ac, cc, vivo, A)
 	if papel == "damage" then
 		local desde = WBOT_BossTankDesde(agora, A, boss)
 		if desde == nil or agora - desde < WBOT_BOSS_DANO_ESPERA then
-			if id == boss then pcall(uiUserSetTarget, 0) end
+			if id == boss then pcall(WBOT_AlvoSet, 0) end
 			WBOT.semCaca = true
 			WBOT_Estado(desde and string.format("Boss %s: waiting %d s", nome, math.ceil(WBOT_BOSS_DANO_ESPERA - (agora - desde)))
 				or ("Boss " .. nome .. ": waiting the tank"))
@@ -317,7 +317,7 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		end
 		local objs = WBOT_RotaObjs(ac.npc)
 		local gid = objs[1]
-		local tid, tnome, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+		local tid, tnome, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 		-- v2.41: o jogo mostra o portao com HP 0 (log: alvo=Prison Gate vivo=false): aceita pelo nome; quando ele some, o
 		-- alvo some junto
 		if gid == nil and tid and tid ~= 0 and WBOT_RotaNomeBate(tnome, ac.nome) then gid = tid end
@@ -385,12 +385,12 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 				A.tab = agora + WBOT_PORTAO_VARRE_ESPERA
 				A.varre = (A.varre or 0) + 1
 				if A.varre - 2 * math.floor(A.varre / 2) == 1 then
-					uiSendTestEvent("TargetNearestEnemy")
+					WBOT_AlvoTab()
 				else
 					local k = math.floor(A.varre / 2)
 					local o = WBOT_PORTAO_VARRE[1 + math.mod(k - 1, table.getn(WBOT_PORTAO_VARRE))]
 					if WBOT_Montado() then WBOT.desmontarN = 0; WBOT_Desmontar(agora) end
-					uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
+					WBOT.cliqueT = WBOT_Agora(); uiSendTestEvent("WBOTER" .. o[1] .. "," .. o[2])
 					uiSendTestEvent("WBOTK")
 					A.varreu = agora                     -- se este clique selecionar o portao, ele ja abriu
 					A.varreN = (A.varreN or 0) + 1        -- v2.40: cliques desde o ultimo teste de passagem
@@ -419,7 +419,7 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		end
 		A.cliques = A.cliques + 1
 		A.prox = agora + WBOT_PORTAO_ESPERA
-		pcall(uiUserSetTarget, gid)
+		pcall(WBOT_AlvoSet, gid)
 		-- rodizio: interacao do jogo pelo tipo (igual ao clique direito) / pacote do clique no objeto (WBOTI)
 		local k2 = A.cliques - 2 * math.floor(A.cliques / 2)
 		if k2 == 1 and uiUserHelpInteractiveByClassId then
@@ -441,8 +441,8 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		-- v2.62: speed run (pedido do usuario): no teleporte nao ataca nem apanhando; entra mesmo sendo atacado
 		A.parado = true   -- v2.63: em todo modo (pedido do usuario): no NPC do teleporte nao procura mob nem luta, entra
 		if A.parado then
-			local tid = uiUserGetTargetInfo()
-			if tid and tid ~= 0 and not WBOT_RotaObjsTem(ac.npc, tid) then pcall(uiUserSetTarget, 0) end
+			local tid = WBOT_AlvoInfo()
+			if tid and tid ~= 0 and not WBOT_RotaObjsTem(ac.npc, tid) then pcall(WBOT_AlvoSet, 0) end
 		end
 		if WBOT_QPassaTick and WBOT_QPassaTick(agora) then return true end
 		if agora < A.prox then return true end
@@ -468,7 +468,7 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		elseif k3 == 1 and uiUserHelpInteractiveByClassId then   -- v2.51: interacao pelo tipo primeiro (abre no 003 e no oficial)
 			pcall(uiUserHelpInteractiveByClassId, ac.npc)
 		elseif k3 == 2 and objs[1] then
-			pcall(uiUserSetTarget, objs[1])
+			pcall(WBOT_AlvoSet, objs[1])
 			uiSendTestEvent("WBOTI" .. objs[1])
 		else
 			uiSendTestEvent("WBOTC")
@@ -488,7 +488,7 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		return true
 	end
 	if table.getn(chefes) > 0 then
-		if not vivo then pcall(uiUserSetTarget, chefes[1]) end
+		if not vivo then pcall(WBOT_AlvoSet, chefes[1]) end
 		WBOT_Estado("Cave: fighting " .. nome)
 		return true
 	end
@@ -659,7 +659,7 @@ function WBOT_QRotaCave(agora, cena, a)
 		-- comeca no ponto mais perto de onde esta (v1.139: o MAIS CEDO da rota entre os perto: a entrada aparece de novo
 		-- depois do teleporte do White Parrot e o bot pulava os 3 primeiros bosses)
 		R = {cena = cena, i = rota.direto and 1 or WBOT_RotaPerto(rota, cx, cy, table.getn(rota)), passo = 1, alvo = agora, voltas = 0, feito = {},
-			portao = true}   -- v2.67: so comeca com o time todo dentro da cave (lider na frente)
+			morreuN = WBOT.morreuN or 0, portao = true}   -- v2.67: so comeca com o time todo dentro da cave (lider na frente)
 		WBOT.qRota = R
 	end
 	local n = table.getn(rota)
@@ -682,6 +682,12 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- do teleporte e no ultimo ponto de caca antes do boss (antes de atacar)
 	local speed = WBOT.caveRun ~= nil and WBOT.caveRun.cena == cena and WBOT.caveRun.modo == "S"
 	if speed then L = nil end
+	-- v2.243: quem so me segue (Follow, sem rodar a rota) tambem e do time
+	local segue = nil
+	if not speed and papel ~= "membro" then
+		segue = WBOT_CaveTimeTodos(agora, cena, sMembros)
+		if table.getn(segue) > 0 and not rota.kill and (sMembros == nil or sMembros.caveTime) then papel, sMembros = "lider", segue end
+	end
 	-- v2.218: lista da quest de guilda (46_cavequest): o time conta tambem quem so segue; ponto que ninguem precisa mais
 	-- e pulado; membro que roda o modo vai ao ponto do lider (sem pular o transporte dele)
 	if rota.kill then
@@ -759,6 +765,13 @@ function WBOT_QRotaCave(agora, cena, a)
 		end
 	end
 	if cx then R.ultPos = {cx, cy, cc} end
+	if (WBOT.morreuN or 0) ~= R.morreuN then   -- v2.243: morri e revivi: cura, espera e acao do boss do zero
+		if not speed and papel ~= "membro" then R.reagrupa = {} end   -- v2.256
+		R.morreuN = WBOT.morreuN or 0
+		R.curaOk, R.curaI, R.curaDesistiu, R.saude, R.saudeLivre, R.coleira, R.prot, R.chefeB = nil, nil, nil, nil, nil, nil, nil, nil
+		local ac = R.acao and rota[R.i] and acoes and acoes[rota[R.i][6]]
+		if ac and (ac.tipo == "boss" or ac.tipo == "falar") then R.acao = nil end
+	end
 	-- v1.182: longe demais do ponto atual sem ter "pulado" (lutando/seguindo o time andou para a frente: o lider ficou
 	-- com o ponto 146 (204,-122) estando em 191,51 e tentava voltar 173 em linha reta) = recomeca no ponto da rota mais
 	-- perto, depois do ultimo teleporte, procurando tambem para a frente
@@ -786,14 +799,17 @@ function WBOT_QRotaCave(agora, cena, a)
 	if R.longePonto ~= R.i then R.longePonto, WBOT.rotaLonge = R.i, {} end
 	-- caca sem filtro de nome: na cave mata o que encontrar no caminho (os da quest estao entre eles)
 	WBOT.qAlvoNome, WBOT.qAlvoNomes = nil, nil
-	local id, tnome, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
-	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0
+	local id, tnome, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
+	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0 and not WBOT_IdAmigo(id)   -- v2.238: eu mesmo / do time nao e alvo
 	if vivo and WBOT.rotaLonge and WBOT.rotaLonge[id] then vivo = false end
 	-- v2.43 (print do usuario no speed run da Fantasy Palace, Inner Hall 152,444: o TAB pegava sempre o Powerful Fantasy
 	-- Guard do outro lado da parede; marcado como inalcancavel a cada 8 s, mas a rota o contava como alvo vivo do ponto e o
 	-- ponto de caca nunca acabava): alvo ignorado como inalcancavel nao conta; sem outro, a rota segue (sem apanhar)
-	if vivo and WBOT.ignorados and (WBOT.ignorados[id] or 0) > agora and agora >= (WBOT.hpCaiuAte or 0) then
-		pcall(uiUserSetTarget, 0)
+	local ferindo = vivo and WBOT_AlvoFerindo(agora, id)   -- v2.239
+	local dono = WBOT.alvoDono
+	if vivo and dono and dono.fonte == "rota:colado" and dono.id == id and dono.ate > agora then ferindo = true end   -- v2.242
+	if vivo and not ferindo and WBOT.ignorados and (WBOT.ignorados[id] or 0) > agora and agora >= (WBOT.hpCaiuAte or 0) then
+		pcall(WBOT_AlvoSet, 0)
 		vivo = false
 	end
 	-- v1.140: NPC da cave que nao se ataca (saida, transporte, clique) pego pelo TAB: solta (ficava "lutando" com o
@@ -806,15 +822,17 @@ function WBOT_QRotaCave(agora, cena, a)
 		-- v2.214: Avatar of Snake Demon / Ghost Wind Tao: o proprio NPC da conversa vira o chefe; depois de conversar
 		-- nao e mais "amigo" (antes o alvo era solto em todo tick)
 		vivo = agora - R.conversou > WBOT_FALAR_VIRA
-		if not vivo then pcall(uiUserSetTarget, 0) end   -- depois, so o TAB (que nao pega quem ainda nao se ataca)
+		if not vivo then pcall(WBOT_AlvoSet, 0) end   -- depois, so o TAB (que nao pega quem ainda nao se ataca)
 	elseif vivo and WBOT_RotaNpcAmigo(cena, tnome) and not (rota.kill and WBOT_KillNomeQuer(agora, rota.kill, tnome)) then
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 		vivo = false
 	end
 	local dx, dy = (cx or 0) - p[1], (cy or 0) - p[2]
 	local d = math.sqrt(dx * dx + dy * dy)
 	if agora >= (R.logProx or 0) and WBOT_Log then   -- v1.180: rastro da rota (log sempre ligado)
-		R.logProx = agora + 3
+		local rk = R.i .. ":" .. math.floor(cx or 0) .. ":" .. math.floor(cy or 0) .. ":" .. tostring(tnome)
+		R.logProx = agora + (rk == R.logK and 30 or 3)   -- v2.256: parado no mesmo lugar enchia o log
+		R.logK = rk
 		pcall(WBOT_Log, string.format("ROUTE %d %d/%d tp=%d d=%.1f me %d,%d -> %d,%d alvo=%s vivo=%s ate=%s exato=%s falhas=%s",
 			cena, R.i, n, tp, d, math.floor(cx or 0), math.floor(cy or 0), p[1], p[2], tostring(tnome), tostring(vivo),
 			tostring(R.ate), tostring(R.exato), tostring(WBOT.anda and WBOT.anda.n)))
@@ -825,9 +843,12 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- As duas ligam a caca normal do bot (a mesma do Start) ali onde o personagem esta.
 	local atacado = WBOT_Apanhando(agora)   -- v2.0: so HP caindo (o alvo do time e do arbitro)
 	-- v2.218: na lista da quest so pancada fresca, depois da ultima morte (na janela de 4 s o TAB puxava outro mob)
-	if rota.kill then atacado = WBOT_FollowApanhando(agora) end
+	-- v2.243: em toda rota direta (log do Char30 16:00:04: matou um, o TAB pegou um parado e puxou)
+	local fresco = rota.kill or (rota.direto and not speed)
+	if fresco then atacado = WBOT_FollowApanhando(agora) end
 	local optAtac = WBOT_FbRevida(agora, true)   -- v2.228: "Fight back in caves"; voltando depois de morrer nunca
 	local correndo = WBOT_Correndo(agora)
+	if ferindo and vivo then atacado = true end   -- v2.239: termina a briga que comecou
 	if atacado and not optAtac then atacado = false end
 	local hpOk = true
 	if WBOT_GetCfg("WBotCvHpOn") == "1" then
@@ -850,17 +871,20 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- v1.184: chefe da rota (boss / chefe chamado pela fala) pego pelo TAB antes do passo dele: pula (o time todo
 	-- atacava a Soul of Snake Demon no ponto de caca antes do boss). Batendo em mim, luta.
 	WBOT.ignorados = WBOT.ignorados or {}
-	if vivo and tp ~= 2 and agora >= (WBOT.hpCaiuAte or 0) and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME)
-			and WBOT_RotaEhChefe(cena, tnome) then
-		WBOT.ignorados[id] = agora + 3
-		pcall(uiUserSetTarget, 0)
+	-- v2.243 (log do Char30 16:03:31): matou um bandido e o TAB pegou o Fa-Yuan parado; a pancada de antes valia 4 s e o boss
+	-- foi puxado sem cura e sem o time. Com a vida cheia so luta se ele insistir (WBOT_ChefeBatendo)
+	if vivo and tp ~= 2 and not ferindo and (agora >= (WBOT.hpCaiuAte or 0) or (not speed and not WBOT_ChefeBatendo(agora, R, id)))
+			and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME) and WBOT_RotaEhChefe(cena, tnome) then
+		WBOT.ignorados[id] = agora + ((WBOT_FollowApanhando(agora) and (WBOT_AlvoDist() or 999) <= WBOT_KILL_COLADO) and 0.8 or 3)
+		pcall(WBOT_AlvoSet, 0)
 		vivo = false
 		WBOT_Estado("Skipping " .. tostring(tnome) .. " (boss: later)")
-	elseif vivo and agora >= (WBOT.hpCaiuAte or 0) and WBOT_RotaEvita(cena, tnome) then
+	elseif vivo and not ferindo and (agora >= (WBOT.hpCaiuAte or 0) or (not speed and not WBOT_ChefeBatendo(agora, R, id)))
+			and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME) and WBOT_RotaEvita(cena, tnome) then
 		-- v2.15: mob que a rota manda nunca puxar pelo TAB (Zaton ao lado do Callet Head Young na rota QG da HH: puxa
 		-- o salao inteiro). Batendo em mim, luta.
 		WBOT.ignorados[id] = agora + 3
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 		vivo = false
 		WBOT_Estado("Skipping " .. tostring(tnome) .. " (do not pull)")
 	elseif vivo and tp == 2 then
@@ -869,12 +893,36 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- v2.218: lista da quest: mob que ninguem precisa (e nao esta batendo) nao e puxado
 	if vivo and rota.kill and tp ~= 2 and not atacado and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME)
 			and not WBOT_KillNomeQuer(agora, rota.kill, tnome) then
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 		vivo = false
+	end
+	-- v2.244: chefe da rota morto (mesmo antes do passo dele) = passo feito: nao fica procurando por ele
+	-- (a lista da quest de guilda tem a propria memoria dos bosses e das portas: 46_cavequest)
+	if not rota.kill and tnome and id and id ~= 0 and WBOT_RotaEhChefe(cena, tnome) then
+		if hp and hp > 0 then
+			if ferindo then R.chefeVivo = {id = id, nome = tnome, t = agora} end
+		elseif R.chefeVivo and R.chefeVivo.id == id and agora - R.chefeVivo.t < 30 then
+			for k, q in ipairs(rota) do
+				local ac = q[3] == 2 and acoes and acoes[q[6]]
+				if ac and ac.tipo == "boss" and not R.feito[k] and WBOT_RotaNomeBate(ac.chefe_nome or ac.nome, tnome) then
+					R.feito[k] = true
+					if WBOT_Log then pcall(WBOT_Log, "ROUTE " .. tostring(tnome) .. " is dead: step " .. k .. " done") end
+					if rota.direto and k < n and (R.i == k or R.i == k - 1) then   -- nem volta ao ponto de caca nem vai ao lugar dele
+						R.i, R.chegou, R.exato, R.acao = k + 1, nil, nil, nil
+						WBOT_IrFim()
+						p = rota[R.i]
+						tp = tipo(p, R.i)
+						dx, dy = (cx or 0) - p[1], (cy or 0) - p[2]
+						d = math.sqrt(dx * dx + dy * dy)
+					end
+				end
+			end
+			R.chefeVivo = nil
+		end
 	end
 	-- v2.222: mob do outro lado da parede (espiral da Snake Cave): larga logo
 	if vivo and rota.direto and tp ~= 2 and WBOT_DiretaLarga(agora, R, rota, id, tnome, hp, cx, cy, atacado, tp == 1 and d <= WBOT_DIRETA_PERTO) then
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 		if WBOT.alvoDono and WBOT.alvoDono.id == id then WBOT.alvoDono = nil end
 		vivo = false
 	end
@@ -887,6 +935,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- v2.67 (pedido do usuario): portao do time ao entrar na cave e depois de cada teleporte (todo modo): espera todos
 	-- os membros do time com o WBOT (dentro da cave; depois do teleporte, perto de mim); o lider sai na frente e os
 	-- membros so saem WBOT_PORTAO_ATRASO (4 s) depois de o lider comecar a andar
+	if R.reagrupa and cx and not speed and papel ~= "membro" and WBOT_Reagrupar(agora, R, cc, cx, cy) then return true end   -- v2.256
 	if R.portao and cx then
 		if WBOT_RotaPortao(agora, R, cena, cc, cx, cy) then return false end
 	end
@@ -898,6 +947,13 @@ function WBOT_QRotaCave(agora, cena, a)
 			return false
 		end
 		R.esperaTele = nil
+	end
+	-- v2.243 (print do usuario: "o time lutando contra um mob, o lider simplesmente abandona e segue a rota")
+	if segue and cx and not correndo and not atacado and not R.teleportou then
+		local acB = tp == 2 and acoes and acoes[p[6]]
+		local boss = acB and (acB.tipo == "boss" or acB.tipo == "falar") and d <= WBOT_CURA_BOSS_D and not (R.acao and R.acao.i == R.i)
+		local aj = WBOT_CaveProtegeTime(agora, R, segue, cena, cc, cx, cy, vivo, boss and (acB.chefe_nome or acB.nome) or nil)
+		if aj ~= nil then return aj end
 	end
 	if sMembros and sMembros.caveTime and cx and not speed and not correndo then
 		local cb, cbLonge = WBOT_CaveTimeCombate(agora, sMembros, cc, cx, cy)
@@ -942,16 +998,45 @@ function WBOT_QRotaCave(agora, cena, a)
 		WBOT.ini = {cc, cx, cy}
 		WBOT_IrFim()
 		R.alvo = agora
+		WBOT.semCaca = true   -- v2.243: so o corpo; sem TAB depois dele
 		return false
+	end
+	-- v2.242: rota direta: nao sai andando logo depois de matar um, com os outros ainda batendo (arrastava a cave)
+	local acTp = tp == 2 and acoes and acoes[p[6]]
+	local transp = acTp and acTp.tipo == "transporte"
+	if rota.direto and not speed and not vivo and not correndo and optAtac and tp ~= 0 and not transp and not R.ate and cx then
+		local calma = WBOT_CaveCalma(agora)
+		if calma then
+			WBOT.ini = {cc, cx, cy}
+			WBOT_IrFim()
+			R.alvo = agora
+			WBOT.semCaca = calma ~= "luta"
+			if calma == "luta" then WBOT_Estado("Team: fighting (still on me)") return false end
+			return true
+		end
+	end
+	-- v2.242: time curado antes do boss
+	if vivo and acTp and (acTp.tipo == "boss" or acTp.tipo == "falar") and not ferindo and not atacado and not correndo
+			and not (R.acao and R.acao.i == R.i) and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME) then
+		pcall(WBOT_AlvoSet, 0)      -- v2.243: pego pelo TAB antes de o time estar pronto
+		vivo = false
+	end
+	if acTp and not transp and not R.ate and not correndo and not vivo and not atacado and cx
+			and (acTp.tipo == "boss" or acTp.tipo == "falar") and not (R.acao and R.acao.i == R.i)
+			and WBOT_CuraAntesBoss(agora, R, acTp.chefe_nome or acTp.nome, cena, d) then
+		WBOT.ini = {cc, cx, cy}
+		R.alvo = agora
+		WBOT.semCaca = true
+		return true
 	end
 	-- v1.140: voltando ao ponto onde morreu (R.ate): vai direto, so luta se apanhar
 	if vivo and R.ate and not atacado then
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 		vivo = false
 	end
 	-- v1.149: ponto de passagem (roxo no mapa da rota): so passa, nao bate em nada (nem apanhando; pedido do usuario)
 	if tp == 0 and not R.ate then
-		if vivo then pcall(uiUserSetTarget, 0) end
+		if vivo then pcall(WBOT_AlvoSet, 0) end
 		vivo, atacado = false, false
 		WBOT.semCaca = true
 	end
@@ -959,10 +1044,18 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- v2.213: rota direta, ainda longe do ponto: igual (nao puxa os mobs do caminho)
 	if (tp == 3 or (rota.direto and tp ~= 0 and d > WBOT_DIRETA_PERTO)) and not R.ate then
 		local apanhando = agora < (WBOT.hpCaiuAte or 0)
-		if rota.kill then apanhando = atacado end
+		if fresco then apanhando = atacado end
 		if not optAtac then apanhando = false end   -- v2.228
 		if not apanhando then
-			if vivo then pcall(uiUserSetTarget, 0) end
+			-- v2.238: o alvo pego no ponto me levou para longe dele sem eu tirar vida (do outro lado da parede): fica fora
+			-- ate o proximo ponto; senao voltava ao ponto, o TAB pegava ele de novo e assim sem fim
+			local P = R.pego
+			if vivo and P and P.id == id and P.i == R.i and R.fora and hp >= P.hp then
+				R.fora[id], R.pego = true, nil
+				WBOT.ignorados[id] = agora + WBOT_KILL_FORA
+				if WBOT_Log then pcall(WBOT_Log, string.format("ROUTE %s took me away from the point %d,%d: next one", tostring(tnome), p[1], p[2])) end
+			end
+			if vivo then pcall(WBOT_AlvoSet, 0) end
 			vivo, atacado = false, false
 		else
 			atacado = true
@@ -974,7 +1067,7 @@ function WBOT_QRotaCave(agora, cena, a)
 		if tp == 1 and not R.ate and d <= WBOT_ROTA_CHEGOU then
 			WBOT_CorreFim(agora, "at the route point")
 		else
-			if vivo then pcall(uiUserSetTarget, 0) end
+			if vivo then pcall(WBOT_AlvoSet, 0) end
 			vivo, atacado = false, false
 			WBOT.semCaca = true
 		end
@@ -982,16 +1075,19 @@ function WBOT_QRotaCave(agora, cena, a)
 	-- v2.65: no ponto do teleporte (Altar Stone da BC) nunca entrega a vez a caca: sem lutar nem abrir corpo, nem com
 	-- mob vivo selecionado nem apanhando (log do Char13: "Fighting"/"Opening body" no ponto 57 antes de clicar)
 	if tp == 2 and acoes and acoes[p[6]] and acoes[p[6]].tipo == "transporte" then
-		if vivo and not WBOT_RotaObjsTem(acoes[p[6]].npc, id) then pcall(uiUserSetTarget, 0) end
+		if vivo and not WBOT_RotaObjsTem(acoes[p[6]].npc, id) then pcall(WBOT_AlvoSet, 0) end
 		vivo, atacado = false, false
 		WBOT.semCaca = true
 	end
 	if (atacado and optAtac) or (vivo and hpOk) then
+		if vivo and rota.direto and tp == 1 and (R.pego == nil or R.pego.id ~= id or R.pego.i ~= R.i) then
+			R.pego = {id = id, hp = hp, i = R.i}   -- v2.238
+		end
 		if d > WBOT_ROTA_CHEGOU then WBOT.ini = {cc, cx, cy} else WBOT.ini = {cc, p[1], p[2]} end
 		WBOT_IrFim()
 		return false
 	end
-	if vivo and not hpOk and not (atacado and optAtac) then pcall(uiUserSetTarget, 0) end
+	if vivo and not hpOk and not (atacado and optAtac) then pcall(WBOT_AlvoSet, 0) end
 	-- v1.55: ponto de passagem (ou voltando pela rota): ja troca para o proximo a WBOT_ROTA_ANTES, sem parar nele
 	local guarda = 0
 	-- v1.164: raio 0 = o gerador nao achou distancia segura (quina): so troca chegando nele. Antes trocava a 3 e
@@ -1113,6 +1209,8 @@ function WBOT_QRotaCave(agora, cena, a)
 			return true
 		elseif r == "pular" then
 			R.feito[R.i] = true
+			R.pulou = R.pulou or {}
+			R.pulou[R.i] = true   -- v2.240: nao chegou la: nao conta como feito no proximo Start
 			R.i = math.min(n, R.i + 1)
 			R.chegou = nil
 			return true
@@ -1141,7 +1239,7 @@ function WBOT_QRotaCave(agora, cena, a)
 		if WBOT_SyncEspera(agora, R, sMembros, cena, p) then
 			R.chegou = agora
 			WBOT.semCaca = true
-			if vivo and not atacado then pcall(uiUserSetTarget, 0) end
+			if vivo and not atacado then pcall(WBOT_AlvoSet, 0) end
 			return false
 		end
 		R.esperouCaca = R.i
@@ -1174,6 +1272,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	if tp ~= 0 and tp ~= 3 and not hpOk and not R.ate then
 		R.alvo = agora                      -- v1.49: espera o HP voltar antes de atacar o grupo
 		WBOT_Estado("Cave: waiting HP to attack")
+		WBOT_DescSentar(agora)   -- v2.239
 		return false
 	end
 	if rota.kill and tp == 1 then   -- v2.218
@@ -1315,7 +1414,7 @@ function WBOT_RotaPortao(agora, R, cena, cc, cx, cy)
 		if ok and nome ~= nil and tostring(nome) ~= "" then
 			nome = tostring(nome)
 			local idl, pos = WBOT_FollowLerLuta(agora, nome)
-			if idl ~= nil and pos then   -- so quem tem o WBOT carregado
+			if idl ~= nil and pos and not WBOT_MembroFora(agora, nome) then   -- so quem tem o WBOT carregado
 				local dentro = pos[1] == cena
 				if dentro and R.portaoPerto then
 					local dx, dy = pos[2] - cx, pos[3] - cy
@@ -1385,6 +1484,7 @@ function WBOT_QSairCave(agora, mapaDestino, dx, dy, nome)
 		-- Snake Cave ele parecia o mais perto e o bot ia para um NPC que nao existia)
 		local criado = WBOT_SAIDA_CRIADA[cc] and WBOT_SAIDA_CRIADA[cc][e[1]]
 		if criado and d > 40 and table.getn(WBOT_RotaObjs(e[1])) == 0 then d = nil end
+		if not WBOT_SaidaServe(cc, e[1], e[3], e[4]) then d = nil end   -- v2.242
 		if d and (md == nil or d < md) then melhor, md = e, d end
 	end
 	if melhor == nil then return false end
@@ -1395,9 +1495,10 @@ function WBOT_QSairCave(agora, mapaDestino, dx, dy, nome)
 	end
 	WBOT.qSair = cc
 	local d = WBOT_QDist(sd)
-	if d > WBOT_SAIDA_PERTO then   -- v2.51: perto (15) o WBOT_NpcAbrirDialogo anda ate em cima e abre
-		local id = uiUserGetTargetInfo()
-		if id and id ~= 0 then WBOT_Fila(function() uiUserSetTarget(0) end) end
+	-- v2.264: a menos de 15, mas do outro lado da parede (Captured Child da Rattan Cave, atras da torre do ultimo boss)
+	if d > WBOT_SAIDA_PERTO or (d > 2 and WBOT_AstarParede(cc, cx, cy, sd[2], sd[3])) then   -- v2.51: perto (15) o WBOT_NpcAbrirDialogo anda ate em cima e abre
+		local id = WBOT_AlvoInfo()
+		if id and id ~= 0 then WBOT_Fila(function() WBOT_AlvoSet(0) end) end
 		-- v2.213: cave com mapa de bloqueio: vai pelo A* (a reta batia na pedra)
 		if WBOT_AstarIr(agora, "sair", cc, sd[2], sd[3]) == "sem" then WBOT_QIr(agora, sd) end
 		WBOT_Estado(string.format("Leaving cave: going to %s (%d)", sd[4] ~= "" and sd[4] or "exit", math.floor(d)))
@@ -1412,11 +1513,17 @@ function WBOT_QSairCave(agora, mapaDestino, dx, dy, nome)
 		local E = WBOT.qSairE
 		if E == nil or E.cena ~= cc then E = {cena = cc, n = 0, prox = 0}; WBOT.qSairE = E end
 		local dlg = uiGetglobal("layWorld.frmDialogerEx")
+		-- v2.279: dialogo velho (de outro NPC) aberto: o link de sair nunca valia e o bot nem chegava ao NPC de saida
+		if E.fechou == nil or (E.cliques or 0) >= 2 then
+			E.fechou, E.cliques, E.abertoDesde = true, 0, nil
+			if dlg and dlg:getVisible() then WBOT_QEsconde("layWorld.frmDialogerEx") end
+		end
 		local aberto = dlg and dlg:getVisible()
 		if aberto then
 			E.abertoDesde = E.abertoDesde or agora
 			if agora - E.abertoDesde >= 3 and agora >= (E.link or 0) then
 				E.link = agora + 2
+				E.cliques = (E.cliques or 0) + 1
 				local ed = SAPI.GetChild(dlg, "edtdialogerTest")
 				local l = "RequestLeaveEctype?id=" .. cc
 				if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then

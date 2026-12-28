@@ -268,6 +268,16 @@ function WBOT_QProxComecar(npc)
 	WBOT.qProx = {npc = npc, ate = agora + WBOT_QPROX_TEMPO, falas = 0, proxFalar = agora + 1.5, tentou = {}}
 end
 
+-- v2.273: por que o bot nao pega esta quest (so para o log)
+function WBOT_QProxMotivo(id)
+	local z, b = WBOT_QZonaIgnorada(id), WBOT_QObjBloqueado(id)
+	if z then return "ignored: " .. tostring(z) end
+	if WBOT_QNivelOk(id) == false then return "level too high" end
+	if b then return tostring(b) end
+	if WBOT_QFORA and WBOT_QFORA[id] then return "no XP / trade" end
+	return "type unchecked"
+end
+
 -- dialogo do NPC aberto (WBOT_QEvento): escolhe a 1a quest nova de um tipo marcado; true = cuidou
 function WBOT_QProxDialogo(texto)
 	local px = WBOT.qProx
@@ -295,6 +305,22 @@ function WBOT_QProxDialogo(texto)
 		end
 	end
 	-- nenhuma nova dos tipos marcados nesse NPC
+	-- v2.273: o log diz o que o NPC ofereceu e por que nao pegou; logo depois da entrega pergunta mais uma vez (o
+	-- dialogo pode ter sido montado antes de o servidor fechar a quest entregue)
+	if WBOT_Log then
+		local l = {}
+		for id in WBOT_Itera(texto, 'hlink="String:task:TryAccept%?id=(%d+)') do
+			local n = tonumber(id)
+			table.insert(l, id .. " " .. (WBOT_QAceitaJa(n) and "already mine" or px.tentou[n] and "tried" or WBOT_QProxMotivo(n)))
+		end
+		pcall(WBOT_Log, "QUEST " .. tostring(px.npc and px.npc[4]) .. " offers: " .. (l[1] and table.concat(l, ", ") or "nothing"))
+	end
+	if not px.denovo then
+		px.denovo = true
+		px.falas, px.proxFalar = 0, WBOT_Agora() + 1
+		WBOT_Estado("Looking for next quests")
+		return true
+	end
 	WBOT.qProx = nil
 	WBOT.qEsconder = WBOT_Agora() + 0.3
 	WBOT_Estado("No more quests to take here")
@@ -358,6 +384,7 @@ function WBOT_QProximas(agora)
 	WBOT_QNpcAjustar(px.npc)   -- v2.95: NPC a vista fora do ponto dos dados
 	local d = WBOT_QDist(px.npc)
 	if d > WBOT_Q_PERTO_NPC then
+		if d > WBOT_ROTA_LOTE_NPC and WBOT_RotaQLargar(agora, px) then return true end   -- v2.273
 		WBOT_QIr(agora, px.npc)
 		WBOT_Estado(string.format("Going to %s for next quests (%d)", tostring(px.npc[4]), math.floor(d)))
 		return true
@@ -454,7 +481,7 @@ end
 
 function WBOT_RotaQPular(id, motivo)
 	WBOT.rotaPular = WBOT.rotaPular or {}
-	WBOT.rotaPular[id] = WBOT_Agora() + WBOT_ROTA_PULAR
+	WBOT.rotaPular[id] = WBOT_Agora() + ((WBOT.rotaPergunta == id) and WBOT_ROTA_PERGUNTA_PULAR or WBOT_ROTA_PULAR)
 	WBOT.rotaAtual = nil
 	WBOT_Estado("Route: quest " .. id .. " skipped (" .. tostring(motivo) .. ")")
 	if WBOT_Log then pcall(WBOT_Log, "ROUTE skip " .. id .. " " .. tostring(motivo)) end
@@ -589,6 +616,12 @@ end
 
 -- melhor quest agora: id, tabela, xp/custo (nil = nenhuma). v2.80: perto = so as quests do lote (WBOT_RotaQPerto)
 -- v2.82: soZona = so quest toda na zona (mapa do M) em que estou
+-- v2.273 (Char34, 28/12 15:15: entregou a 12 no Hunter Zhang e foi atras da 62 a 1980 de distancia com a 25 dele por
+-- pegar): a lista "Current Suitable Quests" do jogo nem sempre traz tudo. Sem quest nesta zona, antes de ir longe
+-- pergunta aos NPCs daqui (a ate WBOT_ROTA_PERGUNTA) que, pela tabela, tem quest para este personagem. "Nao ofereceu" =
+-- nao pergunta de novo por WBOT_ROTA_PERGUNTA_PULAR s.
+WBOT_ROTA_PERGUNTA = 300
+WBOT_ROTA_PERGUNTA_PULAR = 3600
 function WBOT_RotaQEscolher(agora, perto, soZona)
 	if WBOT_QROTA == nil or WBOT_QROTA_NPC == nil then return nil end
 	local lv = tonumber((uiGetMyInfo("Exp")))
@@ -602,9 +635,11 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 	local des = WBOT_TimeQuestLigado() and WBOT_SyncPapel(agora) and WBOT_TimeDesligadas(agora) or {}   -- v1.185
 	local melhor, mq, ms = nil, nil, 0
 	local lm, lq, ls = nil, nil, 0      -- v1.128: melhor so deste mapa
+	local pm, pq, pd = nil, nil, WBOT_ROTA_PERGUNTA     -- v2.273: perto, fora da lista do jogo
+	WBOT.rotaPergunta = nil
 	local zonaAqui = WBOT_ZonaChave(c, x, y)   -- v2.82
 	for id, q in pairs(WBOT_QROTA) do
-		if not aceitas[id] and not des[id] and (podem == nil or podem[id]) and (WBOT.rotaPular[id] or 0) <= agora and lv >= q[2] and lv <= q[3]
+		if not aceitas[id] and not des[id] and (podem == nil or podem[id] or (not perto and not soZona)) and (WBOT.rotaPular[id] or 0) <= agora and lv >= q[2] and lv <= q[3]
 				and q[1] - lv <= WBOT_ROTA_ACIMA and WBOT_QNivelOk(id) ~= false and WBOT_QProxTipoOk(id) then
 			local a, e = WBOT_QROTA_NPC[q[7]], WBOT_QROTA_NPC[q[8]]
 			-- v1.114: NPC que da a quest = o da lista do jogo (posicao do servidor em que se esta)
@@ -631,6 +666,12 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 					end
 					custo = custo + WBOT_RotaDist(pc, px, py, e[2], e[3], e[4])
 					local sc = q[5] / custo
+					local fora = podem ~= nil and pg == nil
+					if fora then
+						local dn = WBOT_RotaDist(c, x, y, a[2], a[3], a[4])
+						if dn < pd and WBOT_RotaQNaZona(q, a, zonaAqui) then pm, pq, pd = id, q, dn end
+						sc = -1
+					end
 					if sc > ms then melhor, mq, ms = id, q, sc end
 					-- v1.128: tudo neste mapa (quem da, alvos, quem recebe); v2.82: mapa = zona do M
 					if WBOT_RotaQNaZona(q, a, zonaAqui) and sc > ls then lm, lq, ls = id, q, sc end
@@ -640,7 +681,11 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 	end
 	-- v1.128 "Prefer current map"; v2.82 (pedido do usuario: "pega quest distante"): sempre a da zona em que estou
 	-- primeiro; so sem nenhuma aqui vai a melhor de qualquer lugar
-	if lm then melhor, mq, ms = lm, lq, ls end
+	if lm then melhor, mq, ms = lm, lq, ls
+	elseif pm and not perto and not soZona then
+		WBOT.rotaPergunta = pm
+		return pm, pq, 0
+	end
 	if soZona then return lm, lq, ls end
 	-- v1.114: nenhuma da tabela (ex.: quests do servidor que nao estao no oficial): a mais perto da lista do jogo
 	if melhor == nil and podem and not perto then
@@ -661,6 +706,31 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 end
 
 -- tick (modo Quest sem quest marcada para fazer); true = cuidou
+-- v2.273: quests aceitas e marcadas agora ({[id] = true})
+function WBOT_RotaQMarcadas()
+	local t = {}
+	for _, v in ipairs(WBOT_QLista()) do
+		if WBOT.qSel and WBOT.qSel[v[1]] then t[v[1]] = true end
+	end
+	return t
+end
+
+-- v2.273: indo longe pegar quest da rota e o jogador pegou / marcou outra: larga a ida e faz a marcada primeiro
+function WBOT_RotaQLargar(agora, px)
+	if px.marcadas == nil or px.sync or px.follow or px.id or px.esperaDialogo then return false end
+	if WBOT_GetCfg("WBotQRotaSel") == "0" or agora < (px.proxMarc or 0) then return false end
+	px.proxMarc = agora + 2
+	for id in pairs(WBOT_RotaQMarcadas()) do
+		if not px.marcadas[id] and ((WBOT.qPular or {})[id] or 0) <= agora and not WBOT_QObjBloqueado(id) then
+			if WBOT_Log then pcall(WBOT_Log, "ROUTE trip to " .. tostring(px.npc[4]) .. " dropped: quest " .. id .. " was checked") end
+			WBOT.qProx, WBOT.rotaAtual = nil, nil
+			WBOT_IrFim()
+			return true
+		end
+	end
+	return false
+end
+
 function WBOT_RotaQ(agora, soZona)
 	if not WBOT_RotaQLigado() or WBOT.qProx then return false end
 	-- v1.119: membro do Sync segue o lider (nao escolhe quest propria)
@@ -688,10 +758,11 @@ function WBOT_RotaQ(agora, soZona)
 	local cc, cx, cy = WBOT_Posicao()   -- v2.89: o prazo conta a ida ate o NPC
 	local ida = (cc and WBOT_RotaDist(cc, cx, cy, a[2], a[3], a[4])) or 0
 	WBOT.qProx = {npc = {a[2], a[3], a[4], a[1], tipoNpc}, ate = agora + 240 + math.min(ida, 3000) / 2, falas = 0, proxFalar = agora,
-		tentou = {}, alvo = id}
+		tentou = {}, alvo = id, marcadas = WBOT_RotaQMarcadas()}
 	WBOT_RotaQMostrar(string.format("%d lv%d %dxp", id, q[1], q[5]))
 	WBOT_Estado("Route: going to " .. a[1])
-	if WBOT_Log then pcall(WBOT_Log, "ROUTE next " .. id .. " lv " .. q[1] .. " xp " .. q[5] .. " npc " .. a[1]) end
+	if WBOT_Log then pcall(WBOT_Log, "ROUTE next " .. id .. " lv " .. q[1] .. " xp " .. q[5] .. " npc " .. a[1] ..
+		string.format(" (%d away%s)", ida, WBOT.rotaPergunta == id and ", not on the game list: asking" or "")) end
 	return true
 end
 

@@ -115,11 +115,31 @@ def conferir(mods):
             if re.search(r"WBOT\.atacadoAte\s*=[^=]", l) and not nome.startswith("90_"):
                 erros.append("arquitetura: %s:%d grava WBOT.atacadoAte (so o tick grava: HP caindo; alvo escolhido = "
                              "WBOT_AlvoPedir)" % (nome, k))
+    # v2.270: Lua 5.0: ipairs(f()) com f devolvendo mais de um valor da erro no client (o 5.1 do simulador aceita)
+    varios = set()
+    for nome, txt in mods:
+        for m in re.finditer(r"^function (WBOT_\w+)\([^\n]*\n(.*?)^end", txt, re.S | re.M):
+            for v in re.findall(r"\breturn ([^\n]*)", m.group(2)):
+                v = re.sub(r"--.*|\"[^\"]*\"", "", v)
+                while re.search(r"[({][^(){}]*[)}]", v):
+                    v = re.sub(r"[({][^(){}]*[)}]", "", v)
+                if "," in v:
+                    varios.add(m.group(1))
+    for nome, txt in mods:
+        for k, l in enumerate(txt.split("\n"), 1):
+            for f in re.findall(r"\bipairs\((WBOT_\w+)\(", l):
+                if f in varios:
+                    erros.append("compat 5.0: %s:%d: ipairs(%s()) recebe mais de um valor (use ipairs((%s())))" % (nome, k, f, f))
     # 8b. so o 02_movimento chama o andar do jogo (os outros: WBOT_Andar(fonte, ...))
     for nome, txt in mods:
         if nome.startswith(("dados/", "02_")):
             continue
         r = luabc.resumo(txt, nome)
+        if not nome.startswith("03_"):       # v2.238
+            for g in ("uiUserSetTarget", "uiUserGetTargetInfo", "TargetNearestEnemy"):
+                for k, l in enumerate(txt.split("\n"), 1):
+                    if g in l and not l.lstrip().startswith("--") and "@alvo-do-jogo" not in l:
+                        erros.append("arquitetura: %s:%d usa %s direto (use WBOT_AlvoSet / WBOT_AlvoInfo / WBOT_AlvoTab)" % (nome, k, g))
         for g in ("uiWorldMap_AutoWalk", "uiTaskActiveLocate"):
             for ln in r["exec_get"].get(g, []) + r["carga_get"].get(g, []):
                 erros.append("arquitetura: %s:%d chama %s direto (use WBOT_Andar(fonte, ...))" % (nome, ln, g))
@@ -214,9 +234,10 @@ def versao(mods):
 
 
 FILA = ("frm_wbot_fila.lua", "frm_wbot_fila1.xml", "frm_wbot_fila2.xml",
+        "frm_wbot_cartao.lua", "frm_wbot_jogo.lua",     # v2.258: cartao do personagem e mini game na fila
         "frm_wbot_contas.lua", "frm_wbot_contas.xml", "frm_wbot_mundo.xml",
         "frm_wbot_sys.lua", "frm_wbot_sys.xml")   # v2.185: botao Re-Login do menu System   # v2.144: contas na tela de login
-CYC = ("wbot_cyc_o.lua", "wbot_cyc_n.lua")   # v2.119: dados da aba Cyclopedia (ferramentas/evtool/wbot_cyclo.py)
+CYC = ("wbot_cyc_o.lua", "wbot_cyc_n.lua", "wbot_gear_o.lua", "wbot_gear_n.lua")   # v2.119: dados da aba Cyclopedia (ferramentas/evtool/wbot_cyclo.py)
 
 
 def montar(gravar=True, saida=SAIDA):
@@ -238,6 +259,8 @@ def montar(gravar=True, saida=SAIDA):
         # v2.77: tela da fila (arquivos a parte: carregam antes do resto do WBOT)
         for n in FILA:
             open(os.path.join(RELEASE, "ui", n), "wb").write(open(os.path.join(AQUI, "fila", n), "rb").read())
+        # v2.262: gravador do cartao para quando o WBOT esta fechado (frm_wbot_sys.lua, WSYS_Cartao)
+        open(os.path.join(RELEASE, "ui", "frm_wbot_grava.lua"), "wb").write(open(os.path.join(SRC, "56_cartao.lua"), "rb").read())
         for n in CYC:
             open(os.path.join(RELEASE, "ui", n), "wb").write(open(os.path.join(AQUI, "cyclo", n), "rb").read())
     return versao(mods), len(mods), tudo

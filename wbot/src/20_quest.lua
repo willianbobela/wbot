@@ -658,6 +658,13 @@ end
 function WBOT_QIr(agora, loc, aPe)
 	if not WBOT.qViagemDentro and WBOT_QViagem(agora, loc, aPe) then WBOT.qMapaIr = nil; return "travel" end
 	if WBOT_QMapaPreso(agora, loc) then return "stuck" end
+	-- v2.266 (Char21 presa 2 min na Fay de Tiger Mountain, com o lider ja dentro da cave): quem vai a entrada da Rattan Cave
+	-- (seguindo, quest) tambem usa o atalho
+	if not WBOT.qViagemDentro and WBOT_AtalhoPara(agora, loc) then WBOT.qIndo = nil; return "shortcut" end
+	-- v2.241 (Char18/06/09 em 339,101 indo pegar a 476): na Guild Demesne a reta bate na parede: vai pelo A*
+	if loc[1] == WBOT_GQ_CENA and WBOT_Posicao() == WBOT_GQ_CENA and WBOT_AstarIr(agora, "gq", loc[1], loc[2], loc[3], true) ~= "sem" then
+		return "A*"
+	end
 	local chave = "q:" .. loc[1] .. ":" .. loc[2] .. ":" .. loc[3]
 	if WBOT.qIndo ~= chave then        -- destino novo (ou o modo Quest zerou o qIndo): comeca de novo
 		WBOT.qIndo = chave
@@ -771,7 +778,7 @@ function WBOT_QFalar(agora, nome, tipoTabela)
 		if ni > 0 then
 			local oid = ids[volta - ni * math.floor(volta / ni) + 1]
 			WBOT_Fila(function()
-				pcall(uiUserSetTarget, oid)
+				pcall(WBOT_AlvoSet, oid)
 				uiSendTestEvent("WBOTI" .. oid)
 			end, WBOT_ESPERA_DIALOGO)
 			return
@@ -810,7 +817,7 @@ function WBOT_QMorreu(agora)
 	for _, t in ipairs(l) do if agora - t < WBOT_Q_MORTES_JANELA then table.insert(nova, t) end end
 	table.insert(nova, agora)
 	WBOT.qMortes[q] = nova
-	local tid, tnome = uiUserGetTargetInfo()
+	local tid, tnome = WBOT_AlvoInfo()
 	if WBOT_Log then pcall(WBOT_Log, string.format("QUEST died on quest %d (%d in %d s), target %s", q, table.getn(nova),
 		WBOT_Q_MORTES_JANELA, tostring(tnome))) end
 	if table.getn(nova) < WBOT_Q_MORTES_MAX then return end
@@ -1005,6 +1012,8 @@ end
 -- a entrega nao tinha limite. Perto do NPC sem entregar por WBOT_Q_ENTREGA_MAX s = a quest fica de lado
 -- WBOT_Q_ENTREGA_DEPOIS s e o log diz se o dialogo abriu e quais links ele trouxe.
 WBOT_Q_ENTREGA_MAX = 120
+WBOT_Q_ACEITE_CLIQUES = 5
+WBOT_Q_ACEITE_ESPERA = 2.5
 WBOT_Q_ENTREGA_DEPOIS = 900
 
 function WBOT_QEntregaReg(q, agora)
@@ -1198,6 +1207,15 @@ function WBOT_QReaceitar(agora)
 		end
 		return true
 	end
+	local re = WBOT.qAceiteRe
+	if re and agora >= re[2] then
+		WBOT.qAceiteRe = nil
+		local f = uiGetglobal("layWorld.frmTaskEx")
+		if WBOT.qAceitar == nil and f and f:getVisible() == true and not WBOT_QAceitaJa(re[1]) then
+			WBOT_Log("QUEST " .. re[1] .. ": Accept did not answer, clicking again (" .. re[3] .. ")")
+			WBOT.qAceitar = {re[1], agora, re[3]}
+		end
+	end
 	local a = WBOT.qAceitar
 	if a and agora >= a[2] then
 		WBOT.qAceitar = nil
@@ -1208,6 +1226,15 @@ function WBOT_QReaceitar(agora)
 			if x and w then
 				WBOT_ClicarUI(x + w / 2, y + h / 2)
 				WBOT_Estado("Clicking Accept")
+				-- v2.277: o clique pode se perder: com a janela ainda aberta e a quest fora da lista, clica de novo
+				local n = a[3] or 1
+				WBOT.qViuAceite = WBOT.qViuAceite or {}
+				WBOT.qViuAceite[a[1]] = agora
+				if n < WBOT_Q_ACEITE_CLIQUES then
+					WBOT.qAceiteRe = {a[1], agora + WBOT_Q_ACEITE_ESPERA, n + 1}
+					local px = WBOT.qProx
+					if px and px.idAte then px.idAte = math.max(px.idAte, agora + WBOT_Q_ACEITE_ESPERA + 4) end
+				end
 			end
 		end
 		return true
@@ -1309,11 +1336,11 @@ function WBOT_QBossVigia(agora)
 	WBOT.qPular = WBOT.qPular or {}
 	WBOT.qPular[q] = agora + WBOT_Q_DEPOIS
 	WBOT.qMotivo = "Boss not killed (too many players?), next quest"
-	local tid, _, _, _, _, _, _, tnome = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, tnome = WBOT_AlvoInfo()
 	if tid and tid ~= 0 then
 		WBOT.ignorados = WBOT.ignorados or {}
 		WBOT.ignorados[tid] = agora + WBOT_Q_DEPOIS
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 	end
 	WBOT.qLutaAntes, WBOT.qAtual, WBOT.qNoPonto, WBOT.qProg = nil, nil, nil, nil
 	WBOT_IrFim()
@@ -1322,7 +1349,7 @@ function WBOT_QBossVigia(agora)
 	return true
 end
 
--- v2.124 (print do usuario: Char64 com 12% de HP saindo para a quest e lutando): "Attack target if HP % >="
+-- v2.124 (print do usuario: Char39 com 12% de HP saindo para a quest e lutando): "Attack target if HP % >="
 -- (WBotCvHpOn + WBotCvHp, painel Quest) so valia dentro da rota da cave (v1.49). Agora vale no modo Quest em todo
 -- lugar: com o HP abaixo da %, nao vai ao proximo passo da quest (alvo, entrega, NPC) nem puxa monstro (TAB); fica
 -- parado esperando o HP subir (o descanso normal usa as pocoes de descanso). Apanhando, luta ("Fighting attackers
@@ -1345,10 +1372,10 @@ function WBOT_QHpEspera(agora)
 		WBOT.qHpEsperando = nil
 		return false
 	end
-	local lid, _, _, _, _, _, _, _, lhp = uiUserGetTargetInfo()
+	local lid, _, _, _, _, _, _, _, lhp = WBOT_AlvoInfo()
 	if WBOT.qLutaAntes and lid and lid ~= 0 and lhp and lhp > 0 and WBOT_EmBatalha(agora) then return false end
 	if lid and lid ~= 0 and lhp and lhp > 0 and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME) then
-		pcall(uiUserSetTarget, 0)       -- mob vivo que nao esta batendo: nao puxa com o HP baixo
+		pcall(WBOT_AlvoSet, 0)       -- mob vivo que nao esta batendo: nao puxa com o HP baixo
 	end
 	if not WBOT.qHpEsperando then
 		WBOT.qHpEsperando = true
@@ -1407,7 +1434,7 @@ function WBOT_Quest(agora)
 	-- Na cave vale a opcao "Attack target if attacked".
 	-- v1.101: a luta continua enquanto o alvo estiver vivo e em batalha (antes acabava 4 s depois do ultimo golpe
 	-- recebido e o bot voltava a andar/entregar com o mob vivo atras); fecha os dialogos e desce da montaria
-	local lid, _, _, _, _, _, _, _, lhp = uiUserGetTargetInfo()
+	local lid, _, _, _, _, _, _, _, lhp = WBOT_AlvoInfo()
 	local lvivo = lid ~= nil and lid ~= 0 and lhp ~= nil and lhp > 0
 	-- v2.0: membro do time: a logica do time decide primeiro (luta com quem bate so perto do lider; longe, volta para ele).
 	-- Antes este bloco vinha antes e o membro que apanhava ficava cacando longe do time para sempre.
@@ -1600,8 +1627,8 @@ function WBOT_Quest(agora)
 		local ec, en = WBOT_QEntregaCave(e)
 		if ec then e = {ec, en[3], en[4], en[2], en[1]} end
 		if WBOT_QSairCave(agora, e[1], e[2], e[3]) then return true end   -- v1.46: entrega fora da cave
-		local id = uiUserGetTargetInfo()
-		if id and id ~= 0 and WBOT.qEntregando == nil then WBOT_Fila(function() uiUserSetTarget(0) end) end
+		local id = WBOT_AlvoInfo()
+		if id and id ~= 0 and WBOT.qEntregando == nil then WBOT_Fila(function() WBOT_AlvoSet(0) end) end
 		WBOT.qEntregando = q
 		WBOT_QNpcAjustar(e)   -- v2.95
 		local d = WBOT_QDist(e)
@@ -1708,8 +1735,8 @@ function WBOT_Quest(agora)
 			local d = WBOT_QDist(ent)
 			if cc ~= ent[1] then d = 99999 end
 			if d > WBOT_Q_PERTO_NPC then
-				local id = uiUserGetTargetInfo()
-				if id and id ~= 0 then WBOT_Fila(function() uiUserSetTarget(0) end) end
+				local id = WBOT_AlvoInfo()
+				if id and id ~= 0 then WBOT_Fila(function() WBOT_AlvoSet(0) end) end
 				WBOT_QIr(agora, ent)
 				-- (v2.49: sem pedir a entrada no caminho: o dialogo tem de estar aberto com o NPC)
 				WBOT_Estado(string.format("Going to cave entrance %s (%s)", ent[4], d >= 99999 and "other map" or tostring(math.floor(d))))
@@ -1845,8 +1872,8 @@ function WBOT_Quest(agora)
 			end
 		end
 		if dq > perto then
-			local id = uiUserGetTargetInfo()
-			if id and id ~= 0 then WBOT_Fila(function() uiUserSetTarget(0) end) end
+			local id = WBOT_AlvoInfo()
+			if id and id ~= 0 then WBOT_Fila(function() WBOT_AlvoSet(0) end) end
 			WBOT_QIr(agora, o)
 			WBOT_Estado(string.format("Going to %s (%d)", (o[4] ~= "" and o[4]) or "target", math.floor(WBOT_QDist(o))))
 			return true
@@ -2002,8 +2029,8 @@ function WBOT_QAlvoPorTipo(agora)
 			for _, oid in ipairs(WBOT_RotaObjs(m[1])) do
 				if (ign[oid] or 0) <= agora and n < WBOT_Q_TIPO_MAX then
 					n = n + 1
-					pcall(uiUserSetTarget, oid)
-					local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+					pcall(WBOT_AlvoSet, oid)
+					local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 					if tid == oid and thp and thp > 0 then
 						local d = WBOT_AlvoDist and WBOT_AlvoDist() or nil
 						if type(d) ~= "number" then d = 99999 end
@@ -2014,12 +2041,12 @@ function WBOT_QAlvoPorTipo(agora)
 		end
 	end
 	if melhor then
-		pcall(uiUserSetTarget, melhor)
+		pcall(WBOT_AlvoSet, melhor)
 		WBOT.qFeitoN = 0   -- v1.164
 		WBOT_Estado("Target: " .. mn)
 		return true
 	end
-	pcall(uiUserSetTarget, 0)
+	pcall(WBOT_AlvoSet, 0)
 	return false
 end
 
@@ -2032,11 +2059,11 @@ WBOT_Q_SPAWN_LONGE = 25      -- spawn a menos disso de onde estou nao conta
 WBOT_Q_SPAWN_VISTO = 120     -- s sem voltar a um spawn ja escolhido
 
 function WBOT_QFeitoSemAlvo(agora, nome)
-	local tid = uiUserGetTargetInfo()
+	local tid = WBOT_AlvoInfo()
 	WBOT.ignorados = WBOT.ignorados or {}
 	if tid and tid ~= 0 then
 		WBOT.ignorados[tid] = agora + WBOT_Q_FEITO_IGNORA
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
 	end
 	if agora < (WBOT.qFeitoProx or 0) then return end
 	WBOT.qFeitoProx = agora + 1
@@ -2055,7 +2082,7 @@ function WBOT_QFeitoSemAlvo(agora, nome)
 		WBOT_Estado("Waiting for " .. falta .. " (only done mobs here)")
 		return
 	end
-	uiSendTestEvent("TargetNearestEnemy")
+	WBOT_AlvoTab()
 	WBOT_Estado("Skipping " .. tostring(nome) .. " (done)")
 end
 
@@ -2202,7 +2229,7 @@ function WBOT_QSpawnVigia(agora)
 	local c, x, y = WBOT_Posicao()
 	if c ~= sp[1] then return end
 	local d = math.sqrt((x - sp[2]) * (x - sp[2]) + (y - sp[3]) * (y - sp[3]))
-	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
 	if d <= WBOT_CHEGOU_VOLTA + 3 then sp.d = nil; return end        -- chegou
 	if d < sp.d - 2 or (id and id ~= 0 and hp and hp > 0 and WBOT_EmBatalha(agora)) then
 		sp.d, sp.t = math.min(sp.d, d), agora
@@ -2273,6 +2300,8 @@ function WBOT_QLigarDesligar(rota)
 	WBOT.qEntregando, WBOT.qConcluir, WBOT.qEsconder = nil, nil, nil
 	WBOT.qCave, WBOT.qCaveDentro, WBOT.qSair, WBOT.qRota, WBOT.semCaca = nil, nil, nil, nil, false
 	WBOT.qReaceitar, WBOT.qAceitar = nil, nil
+	-- v2.273: a ida ao NPC da quest da rota sobrevivia ao Stop/Start (ate 20 min): escolhe de novo
+	WBOT.qProx, WBOT.rotaAtual, WBOT.rotaAntesAte = nil, nil, nil
 	WBOT.qMorto, WBOT.qReviveu, WBOT.qDescReviver, WBOT.qProxReviver = false, nil, nil, 0
 	WBOT.qProxAndar, WBOT.qProxFalar = 0, 0
 	WBOT.qPorRota = rota and true or nil   -- v1.129: so o botao que ligou mostra Stop

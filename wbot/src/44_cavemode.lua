@@ -66,6 +66,46 @@ function WBOT_CaveModeGravar(agora)
 	return (ok and v) and 1 or 0
 end
 
+-- v2.255 (print do usuario: o lider morto esperava uma Fay com a "Revive key" vazia; ela ficou parada do lado): cada Fay
+-- grava no campo 25 do wbot_luta_ se pode reviver: 0 = nao e Fay (ou bot parado), 1 = pode, 2 = sem a tecla, 3 = tecla
+-- sem skill na barra. Cave mode ligado e 2/3 = aviso no chat dela e no do lider, a cada WBOT_CAVEMODE_AVISO s.
+WBOT_CAVEMODE_AVISO = 300
+WBOT_CAVEMODE_MOTIVO = {[2] = "\"Revive key\" is empty", [3] = "no skill on the \"Revive key\""}
+function WBOT_CaveModeFay(agora)
+	if not WBOT.ligado or not WBOT_FayLigada() then return 0 end
+	local k = WBOT_Num("ebFRev", nil)
+	if not k then return 2 end
+	if WBOT_Recarga(WBOT_Botao(k)) ~= nil then WBOT.cmTeclaOk = agora end
+	WBOT.cmTeclaOk = WBOT.cmTeclaOk or agora
+	return agora - WBOT.cmTeclaOk > 5 and 3 or 1
+end
+
+-- alguma Fay do time pode reviver?, a que nao pode {nome, motivo}
+function WBOT_CaveModeFadas(agora)
+	local pode, ruim = false, nil
+	local e = WBOT_CaveModeFay(agora)
+	if e == 1 then pode = true elseif e > 1 then ruim = {"this character", WBOT_CAVEMODE_MOTIVO[e]} end
+	for n = 1, 4 do
+		local ok, _, _, _, _, online, _, nome = pcall(uiTeamGetMemberInfo, n)
+		if ok and online and nome ~= nil and tostring(nome) ~= "" and WBOT_FollowLerLuta(agora, tostring(nome)) ~= nil then
+			e = WBOT_OrdemCampo(tostring(nome), 25) or 0
+			if e == 1 then pode = true elseif e > 1 then ruim = ruim or {tostring(nome), WBOT_CAVEMODE_MOTIVO[e]} end
+		end
+	end
+	return pode, ruim
+end
+
+function WBOT_CaveModeAvisar(agora)
+	if uiTeamGetMemberInfo == nil or not WBOT_CaveModeAtivo(agora) then WBOT.cmRuim = nil return end
+	local _, ruim = WBOT_CaveModeFadas(agora)
+	WBOT.cmRuim = ruim
+	if ruim == nil or (ruim[1] ~= "this character" and WBOT_CaveModeLider() ~= nil) then return end   -- so ela e o lider
+	if WBOT.cmAvisou and agora - WBOT.cmAvisou < WBOT_CAVEMODE_AVISO then return end
+	WBOT.cmAvisou = agora
+	uiClientMsg("WBOT: Cave mode is ON but " .. ruim[1] .. " cannot revive: " .. ruim[2] .. " (Fay tab).", true)
+	if WBOT_Log then pcall(WBOT_Log, "CAVEMODE " .. ruim[1] .. " cannot revive: " .. ruim[2]) end
+end
+
 function WBOT_CaveModeDesenhar(agora)
 	local lb = WBOT_Filho("lbCaveModeSt")
 	if lb == nil then return end
@@ -76,6 +116,7 @@ function WBOT_CaveModeDesenhar(agora)
 	else
 		s = "Cave mode: off" .. (lider and (" (leader " .. lider .. ")") or "")
 	end
+	if v and WBOT.cmRuim then s = WBOT.cmRuim[1] .. ": " .. WBOT.cmRuim[2] .. "!" end   -- v2.255
 	if WBOT.cmTexto ~= s then
 		WBOT.cmTexto = s
 		lb:SetText(s)
@@ -95,7 +136,10 @@ function WBOT_CaveModeMorto(agora, ligado)
 	end
 	if ligado then
 		local falta = uiGetAutoReviveTimeLeft and uiGetAutoReviveTimeLeft()
-		WBOT_Estado(string.format("Dead (cave mode) - waiting for Fay revive%s",
+		local okF, pode, ruim = pcall(WBOT_CaveModeFadas, agora)
+		local espera = "waiting for Fay revive"
+		if okF and not pode then espera = ruim and (ruim[1] .. " cannot revive: " .. ruim[2]) or "no Fay with the bot on" end
+		WBOT_Estado(string.format("Dead (cave mode) - %s%s", espera,
 			falta and (" (game revives in " .. tostring(math.floor(falta)) .. " s)") or ""))
 	end
 end
@@ -106,13 +150,14 @@ function WBOT_CaveModeReviveu(agora)
 	if WBOT_Log then pcall(WBOT_Log, string.format("CAVEMODE revived after %d s", math.floor(agora - WBOT.cmMorto))) end
 	WBOT.cmMorto, WBOT.cmAceita = nil, nil
 	WBOT.alvoId, WBOT.voltando = nil, false
-	pcall(uiUserSetTarget, 0)
+	pcall(WBOT_AlvoSet, 0)
 end
 
 -- OnUpdate (bot parado): o aceite vale tambem jogando na mao
 function WBOT_CaveModeOnUpdate(agora)
 	if agora >= (WBOT.cmDesenhoProx or 0) then
 		WBOT.cmDesenhoProx = agora + 1
+		pcall(WBOT_CaveModeAvisar, agora)
 		pcall(WBOT_CaveModeDesenhar, agora)
 	end
 	if WBOT.ligado then return end

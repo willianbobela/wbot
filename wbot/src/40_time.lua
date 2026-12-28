@@ -80,6 +80,7 @@ function WBOT_TimeTick(agora)
 	if agora < (WBOT.timeProx or 0) then return end
 	WBOT.timeProx = agora + 1
 	WBOT.time = WBOT_TimeLer()
+	for _, m in ipairs(WBOT.time.membros) do pcall(WBOT_MembroFora, agora, m.nome) end   -- v2.255: conta o tempo fora
 	local t = WBOT_Team()
 	if t and t:getVisible() then WBOT_TimeDesenhar() end
 end
@@ -92,6 +93,11 @@ function WBOT_TimeDesenhar()
 	if T.temTime then papel = T.souLider and "Leader" or "Member" end
 	L[1] = "You: " .. T.eu.nome .. " - " .. papel
 	L[2] = "Class: " .. tostring(T.eu.classe) .. (T.eu.nivel and ("  (lv " .. T.eu.nivel .. ")") or "")
+	local function hoje(nome)                          -- v2.267: quests de guilda entregues hoje
+		local okD, s = pcall(WBOT_DiaTexto, nome)
+		return (okD and s ~= "") and ("  [" .. s .. "]") or ""
+	end
+	L[2] = L[2] .. hoje(T.eu.nome)
 	if T.temTime then
 		L[3] = "Team (" .. (table.getn(T.membros) + 1) .. "):" .. (T.souLider and "" or (" leader " .. tostring(T.lider)))
 		for i = 1, 4 do
@@ -101,10 +107,21 @@ function WBOT_TimeDesenhar()
 				if m.nivel then s = s .. " lv " .. m.nivel end
 				if m.lider then s = s .. " (leader)" end
 				if not m.online then s = s .. " (offline)" end
-				L[3 + i] = s
+				local okF, fora, porque = pcall(WBOT_MembroFora, WBOT_Agora(), m.nome)
+				fora = okF and fora
+				if fora then s = s .. (porque == "far" and " (far away)" or " (not with us)") end
+				L[3 + i] = s .. hoje(m.nome)
+				local cb = WBOT_Filho("cbTmA" .. i)
+				if cb then cb:SetChecked(not fora); cb:Show() end
 			end
 		end
 	end
+	for i = 1, 4 do                                    -- v2.255
+		local cb = WBOT_Filho("cbTmA" .. i)
+		if cb and L[3 + i] == nil then cb:Hide() end
+	end
+	local dica = WBOT_Filho("lbTmDica")
+	if dica then if T.temTime then dica:Show() else dica:Hide() end end
 	for i = 1, 7 do
 		local lb = WBOT_Filho("lbTm" .. i)
 		if lb then lb:SetText(L[i] or "") end
@@ -135,7 +152,7 @@ end
 
 -- v1.188: alvo de outro WBOT so vale se for inimigo
 function WBOT_AlvoDeOutro(id)
-	if id == nil or id == 0 or WBOT_IdAmigo(id) then return nil end
+	if id == nil or id == 0 or WBOT_IdAmigo(id) or WBOT_ParedeId(WBOT_Agora(), id) then return nil end   -- v2.279: parede
 	return id
 end
 
@@ -308,6 +325,7 @@ function WBOT_QTemNaoPosso(agora, q)
 	if uiTaskIsFinished(q) == true and not WBOT_QRepetivel(q) then return true end
 	if WBOT_TimeDesligadas(agora)[q] then return true end
 	if not WBOT_QDadorLoc(q) then return true end   -- v2.113
+	if WBOT.followNaoPode and (WBOT.followNaoPode[q] or 0) > agora then return true end   -- v2.277
 	if WBOT.syncPular and (WBOT.syncPular[q] or 0) > agora and not (WBOT.qProx and WBOT.qProx.alvo == q) then return true end
 	return false
 end
@@ -399,7 +417,7 @@ function WBOT_QFimFalta(agora, membros)
 						-- conferir (luta, entrega) recomecava a conta dos 300 s; agora so esquece depois de 30 min
 						if e == nil or agora - e.ult > WBOT_QESPERA_ESQUECE then e = {desde = agora}; WBOT.qFimEsp[k] = e end
 						e.ult = agora
-						if agora - e.desde < WBOT_QFIM_ESPERA then return m.nome, q end
+						if agora - e.desde < WBOT_QFIM_ESPERA then return m.nome, q, M.pronta[q] end
 						if not e.avisou then
 							e.avisou = true
 							WBOT_Log("QUEST team: gave up waiting " .. m.nome .. " to finish quest " .. q .. " (" .. WBOT_QFIM_ESPERA .. " s)")
@@ -496,7 +514,7 @@ function WBOT_SyncTick(agora)
 	if ok and f then
 		-- v1.107: 6o campo = mob que esta batendo em mim (perdi HP nos ultimos s e tenho alvo vivo), 0 = ninguem
 		local atk, luta = 0, 0
-		local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+		local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 		if tid and tid ~= 0 and thp and thp > 0 then
 			if agora < (WBOT.atacadoAte or 0) then atk = tid end
 			if WBOT.ligado and agora - (WBOT.ultLuta or -999) < WBOT_BATALHA_FIM then luta = tid end   -- v1.108
@@ -594,7 +612,7 @@ function WBOT_CaveTime(agora, cena)
 				capitao = (capitao == true or capitao == 1)}
 			-- v2.25: so quem RODA a rota dessa cave (campos 10-11 do arquivo); WBOT so carregado na entrada (cena/ponto
 			-- 0 0) fazia o lider esperar 40 s em cada acao (log da Fantasy Palace: "Team: waiting Char16")
-			if pos and pos[1] == cena and idl ~= nil and rota and rota[1] == cena then table.insert(membros, m) end
+			if pos and pos[1] == cena and idl ~= nil and rota and rota[1] == cena and not WBOT_MembroFora(agora, nome) then table.insert(membros, m) end
 			if m.capitao then lider = m end
 		end
 	end
@@ -888,7 +906,7 @@ function WBOT_Reunir(agora)
 	end
 	local r = WBOT.reunirChat or WBOT.reunir   -- v1.123: a ordem pelo chat do time vale primeiro
 	if r == nil then return false end
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 	local lutando = (tid and tid ~= 0 and thp and thp > 0 and WBOT_EmBatalha(agora)) or agora < (WBOT.atacadoAte or 0)   -- v1.123: luta de verdade
 	if lutando and WBOT.ligado then return false end   -- termina a luta (com o bot parado nao ha luta do bot)
 	local c, x, y = WBOT_Posicao()
@@ -896,7 +914,7 @@ function WBOT_Reunir(agora)
 	local d = 99999
 	if c == r.c then d = math.sqrt((x - r.x) * (x - r.x) + (y - r.y) * (y - r.y)) end
 	if d > WBOT_REUNIR_CHEGOU then
-		if tid and tid ~= 0 then pcall(uiUserSetTarget, 0) end
+		if tid and tid ~= 0 then pcall(WBOT_AlvoSet, 0) end
 		if c ~= r.c and WBOT.ligado then
 			WBOT_QIr(agora, {r.c, r.x, r.y, r.nome})
 		elseif c ~= r.c then                         -- v1.148: bot parado (a fila nao roda): direto
@@ -985,7 +1003,7 @@ function WBOT_SyncQuest(agora)
 	if membros and table.getn(membros) > 0 then WBOT.timeQuestAte = agora + 3 end   -- v1.190
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return false end
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 	local lutando = (tid and tid ~= 0 and thp and thp > 0) or agora < (WBOT.atacadoAte or 0)   -- v1.122: alvo vivo = luta
 	if papel == "lider" then
 		-- v1.120: so segue com TODOS (que estao com o WBOT ligado) perto e na mesma quest; longe = espera sem limite
@@ -993,12 +1011,14 @@ function WBOT_SyncQuest(agora)
 		-- (o membro vai pegar a quest; se nao conseguir, nao trava o time). Lutando, o lider luta.
 		-- v2.86: conferencia do time antes de tudo (com um mob selecionado o lider saia por aqui e ia entregar)
 		if WBOT_EsperaTimeLigado() and (WBOT.qProx == nil or WBOT_QProxLonge()) then
-			local quem2, q2 = WBOT_QFimFalta(agora, membros)
+			local quem2, q2, soEntregar = WBOT_QFimFalta(agora, membros)
 			if quem2 then
 				-- v2.131 (log do Char30, quest 275: o lider entregou no Sun Nan e esperou ali 300 s o Char18 terminar; os
 				-- Guards ficam longe): espera cacando no lugar onde cacou essa quest
 				local lg = WBOT.qLugar and WBOT.qLugar[q2]
-				if lg and lg[1] == c then
+				-- v2.273 (Char34: entregou e saiu do NPC andando 496 com os outros ainda entregando ali): se a quest dele ja
+				-- esta completa, espera no NPC
+				if lg and lg[1] == c and not soEntregar then
 					WBOT.ini = {lg[1], lg[2], lg[3]}
 				else
 					lg = nil
@@ -1195,7 +1215,7 @@ function WBOT_SyncQuest(agora)
 	local limJunto = WBOT.syncJunto and WBOT_SYNC_JUNTO * 1.8 or WBOT_SYNC_JUNTO
 	WBOT.syncJunto = d <= limJunto
 	if d > limJunto then
-		if tid and tid ~= 0 then pcall(uiUserSetTarget, 0) end
+		if tid and tid ~= 0 then pcall(WBOT_AlvoSet, 0) end
 		-- v2.87 (log: o lider pegou a Transport Fay 53->13 e os membros andaram 630 atras dele): longe do lider (mais de
 		-- WBOT_FOLLOW_TELE_MIN) tambem na mesma cena usa o planejador de viagem (estacoes de teleporte, Return Charm), o
 		-- mesmo do lider; o destino vai arredondado (WBOT_SYNC_TELE_GRADE) para o plano nao recomecar a cada passo dele
@@ -1277,7 +1297,7 @@ function WBOT_Defender(agora)
 	-- v1.115: com quest pronta para entregar nao ajuda nem defende o time (so luta se apanhar): antes ficava ajudando o
 	-- colega que ainda matava os mesmos mobs e nunca ia entregar
 	if WBOT_QTemEntrega(agora) then WBOT.defAlvo = nil; return false end
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 	local vivo = tid ~= nil and tid ~= 0 and thp ~= nil and thp > 0
 	if vivo and tid == WBOT.defAlvo then          -- ja defendendo: segue com o mesmo alvo
 		WBOT_AlvoPedir(agora, "time:defend", WBOT_PRIO_TIME, tid, 1.5, "defend")   -- v2.0: arbitro
@@ -1310,14 +1330,14 @@ function WBOT_Defender(agora)
 			if st and st[6] and st[6] ~= 0 and st[1] == c then
 				local dx, dy = st[3] - x, st[4] - y
 				if math.sqrt(dx * dx + dy * dy) <= WBOT_DEF_DIST then
-					if WBOT_AlvoDeOutro(st[6]) then pcall(uiUserSetTarget, st[6]) end
-					local nid, nnome, _, _, _, _, _, _, nhp = uiUserGetTargetInfo()
+					if WBOT_AlvoDeOutro(st[6]) then pcall(WBOT_AlvoSet, st[6]) end
+					local nid, nnome, _, _, _, _, _, _, nhp = WBOT_AlvoInfo()
 					-- v1.109: no modo Quest so ajuda em mob da quest (senao matava bicho sem relacao com a task)
 					local serve = true
 					if WBOT.modoQuest and WBOT.qAlvoNome and WBOT_QNomeOk and not WBOT_QNomeOk(nnome) then serve = false end
 					-- v1.115: mob de alvo ja completo nas minhas quests: nao ajuda
 					if WBOT.modoQuest and WBOT_QNomeFeito and WBOT_QNomeFeito(nnome) then serve = false end
-					if nid == st[6] and nhp and nhp > 0 and not serve then pcall(uiUserSetTarget, 0) end
+					if nid == st[6] and nhp and nhp > 0 and not serve then pcall(WBOT_AlvoSet, 0) end
 					if nid == st[6] and nhp and nhp > 0 and serve
 							and WBOT_AlvoPedir(agora, "time:assist", WBOT_PRIO_TIME, st[6], 1.5, "assist " .. m.nome) then   -- v2.0
 						WBOT.defAlvo = st[6]
@@ -1341,8 +1361,8 @@ function WBOT_Defender(agora)
 			if st == nil and h and h.caiu and agora - h.caiu <= WBOT_DEF_HP_JANELA and hp > 0
 					and agora >= (WBOT.proxAlvo or 0) then
 				WBOT.proxAlvo = agora + 0.6
-				uiSendTestEvent("TargetNearestEnemy")
-				local nid = uiUserGetTargetInfo()
+				WBOT_AlvoTab()
+				local nid = WBOT_AlvoInfo()
 				if nid and nid ~= 0 then WBOT_AlvoPedir(agora, "time:assist", WBOT_PRIO_TIME, nid, 1.5, "help " .. tostring(nome)) end
 				WBOT_Estado("Helping " .. tostring(nome))
 				return true
@@ -1430,4 +1450,105 @@ function WBOT_ConfClique(self, i)
 	end
 	if self:getChecked() == true then table.insert(lst, WBOT_ConfNorm(nome)) end
 	WBOT_SetCfg("WBotConf", table.concat(lst, ","))
+end
+
+-- ===== v2.255 (usuario: "a tamer nao esta cacando com nos, mas ta no time; como faco pra fada nao verificar ela?") =====
+-- Quem esta no time mas nao na caca: a Fay nao cura/reanima e o lider nao espera por ele.
+-- 1) Na mao: caixa de cada membro na aba Team. Uma escolha vale para todos os personagens do PC (ui/wbot_fora.txt, linhas
+--    "sinal hora nome": "-" = fora, "+" = esta com a gente, manda mais que a regra 2), por WBOT_FORA_VALE.
+-- 2) Sozinho (so membro sem o WBOT): pela posicao do mapa do time. Dentro de cave o jogo da o lugar da ENTRADA para quem
+--    esta la dentro (visto na Happiness Hall: -343,-289 no mapa 1), entao fora = nem na cave nem perto da entrada dela.
+WBOT_FORA_VALE = 12 * 3600    -- s
+WBOT_FORA_PORTA = 60          -- unidades da entrada da cave
+WBOT_FORA_CONFIRMA = 5        -- s longe antes de valer
+
+function WBOT_ForaLer()
+	local agora = WBOT.relogio or 0
+	local C = WBOT.foraCache
+	if C and agora < C.ate and agora >= C.ate - 1 then return C.t end
+	local t = {}
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. "wbot_fora.txt", "r")
+	if ok and f then
+		local l = f:read("*l")
+		while l do
+			local _, _, s, h, nome = string.find(l, "^([%+%-]) (%d+) (.+)$")
+			if nome and os.time() - tonumber(h) < WBOT_FORA_VALE then t[nome] = {s, h} end
+			l = f:read("*l")
+		end
+		f:close()
+	end
+	WBOT.foraCache = {ate = agora + 1, t = t}
+	return t
+end
+
+function WBOT_ForaGravar(nome, sinal)
+	WBOT.foraCache = nil
+	local t = WBOT_ForaLer()
+	t[nome] = {sinal, tostring(os.time())}
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. "wbot_fora.txt", "w")
+	if ok and f then
+		for n, v in pairs(t) do f:write(v[1] .. " " .. v[2] .. " " .. n .. "\n") end
+		f:close()
+	end
+	if WBOT_Log then pcall(WBOT_Log, "FAY team: " .. nome .. (sinal == "-" and " marked as NOT with us" or " marked as with us")) end
+end
+
+-- true = nao esta com a gente; 2o retorno: "manual" ou "far"
+function WBOT_MembroFora(agora, nome)
+	if nome == nil or nome == "" then return false end
+	nome = tostring(nome)
+	local m = WBOT_ForaLer()[nome]
+	if m then
+		if m[1] == "-" then return true, "manual" end
+		return false
+	end
+	if WBOT_FollowLerLuta(agora, nome) ~= nil or uiWorldMap_GetSelfTeamOtherPlayerInfo == nil then return false end
+	local c, x, y = WBOT_Posicao()
+	if c == nil or x == nil then return false end
+	local longe = false
+	local ok, lt = pcall(uiWorldMap_GetSelfTeamOtherPlayerInfo)
+	if ok and type(lt) == "table" then
+		for _, t in ipairs(lt) do
+			if t.Name ~= nil and tostring(t.Name) == nome and t.PosX and t.PosY and tonumber(t.ContinentId) and tonumber(t.ContinentId) > 0 then
+				local tc, dx, dy = tonumber(t.ContinentId), nil, nil
+				if WBOT_FollowNaCave(c) then
+					local ent = WBOT_CAVES and WBOT_CAVES[c]
+					if tc ~= c and ent then
+						longe = true
+						for _, e in ipairs(ent) do
+							if e[4] == tc and math.sqrt((t.PosX - e[5]) * (t.PosX - e[5]) + (t.PosY - e[6]) * (t.PosY - e[6])) <= WBOT_FORA_PORTA then longe = false end
+						end
+					end
+				elseif tc ~= c then longe = true
+				else
+					dx, dy = t.PosX - x, t.PosY - y
+					longe = math.sqrt(dx * dx + dy * dy) > WBOT_FAY_LONGE_MAX
+				end
+			end
+		end
+	end
+	WBOT.foraDesde = WBOT.foraDesde or {}
+	local D = WBOT.foraDesde
+	if not longe then
+		if D[nome] and D[nome].log and WBOT_Log then pcall(WBOT_Log, "FAY team: " .. nome .. " is with us again") end
+		D[nome] = nil
+		return false
+	end
+	D[nome] = D[nome] or {t = agora}
+	if agora - D[nome].t < WBOT_FORA_CONFIRMA then return false end
+	if not D[nome].log then
+		D[nome].log = true
+		if WBOT_Log then pcall(WBOT_Log, "FAY team: " .. nome .. " is far away: not healing / not waiting for him") end
+	end
+	return true, "far"
+end
+
+function WBOT_ForaClique(self, i)
+	local T = WBOT.time or WBOT_TimeLer()
+	local m = T.membros[i]
+	if m == nil then return end
+	local com = self:getChecked() == true
+	WBOT_ForaGravar(m.nome, com and "+" or "-")
+	uiClientMsg("WBOT: " .. m.nome .. (com and " is with us: the Fay heals and the leader waits." or " is not with us: the Fay and the leader ignore him (12 h)."), true)
+	pcall(WBOT_TimeDesenhar)
 end

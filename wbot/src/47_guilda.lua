@@ -44,19 +44,23 @@ function WBOT_GqGuilda()
 	if r and r.gqOp then return r.gqOp[1] end
 	return WBOT_GetCfg("WBotGqPega") == "1"
 end
+-- v2.264: a caixa vale so onde ha quest de reputacao para a cave (a Rattan Cave nao tem)
+function WBOT_GqRepuCfg(k)
+	return WBOT_GetCfg("WBotGqRepu") == "1" and not (k and WBOT_KILL[k] and WBOT_KILL[k].rep == nil)
+end
 function WBOT_GqRepu()
 	local r = WBOT.caveRun
 	if r and r.gqOp then return r.gqOp[2] end
-	return WBOT_GetCfg("WBotGqRepu") == "1"
+	return WBOT_GqRepuCfg(WBOT.gqKill)
 end
 
 function WBOT_GqClique(self, chave)
 	local sim = self:getChecked() == true
 	WBOT_SetCfg(chave, sim and "1" or "0")
-	local re = WBOT_GetCfg("WBotGqRepu") == "1"
-	if chave == "WBotGqRep" and sim and not re then WBOT_SetCfg("WBotGqPega", "1") end
+	local re = WBOT_GqRepuCfg(WBOT_GqModo(WBOT.cvSel))
+	if (chave == "WBotGqRep" or chave == "WBotGqAjuda") and sim and not re then WBOT_SetCfg("WBotGqPega", "1") end
 	if WBOT_GetCfg("WBotGqPega") ~= "1" and not re then WBOT_SetCfg("WBotGqRep", "0") end
-	if chave ~= "WBotGqRep" and WBOT.ligado and WBOT.caveRun and WBOT.caveRun.kill then
+	if chave ~= "WBotGqRep" and chave ~= "WBotGqAjuda" and WBOT.ligado and WBOT.caveRun and WBOT.caveRun.kill then
 		uiClientMsg("WBOT: the new quest choice starts on the next Start.", true)
 	end
 	if chave == "WBotGqPega" and sim and WBOT_GetCfg("WBotCavePonto") == "1" then WBOT_SetCfg("WBotGqRep", "1") end   -- v2.229
@@ -72,14 +76,19 @@ function WBOT_GqModo(cena)
 end
 
 function WBOT_GqDesenhar(cena)
-	local tem = cena ~= nil and WBOT_GqModo(cena) ~= nil
-	for _, p in ipairs({{"GqPega", "WBotGqPega"}, {"GqRepu", "WBotGqRepu"}, {"GqRep", "WBotGqRep"}}) do
+	local modo = cena ~= nil and WBOT_GqModo(cena) or nil
+	for _, p in ipairs({{"GqPega", "WBotGqPega"}, {"GqRepu", "WBotGqRepu"}, {"GqRep", "WBotGqRep"}, {"GqAjuda", "WBotGqAjuda"}}) do
 		local cb, lb = WBOT_CRFilho("cb" .. p[1]), WBOT_CRFilho("lb" .. p[1])
+		local tem = modo ~= nil and (p[1] ~= "GqRepu" or WBOT_KILL[modo].rep ~= nil)   -- v2.264
 		if cb then
 			cb:SetChecked(WBOT_GetCfg(p[2]) == "1")
 			if tem then cb:Show() else cb:Hide() end
 		end
 		if lb then if tem then lb:Show() else lb:Hide() end end
+		if lb and p[1] == "GqRep" and modo then      -- v2.267: contador do dia
+			local okD, s = pcall(WBOT_DiaTexto, WBOT_CfgNome(), modo)
+			lb:SetText("Repeat (today: " .. (okD and s or "?") .. ")")
+		end
 	end
 end
 
@@ -119,6 +128,38 @@ function WBOT_GqEu(rep)
 	return n > 0, np > 0, n == total, np, n
 end
 
+-- v2.275 (usuario: "ha um membro sem guild Char21, mesmo assim o Char30 fica esperando"): quem nao tem guilda nao entra na Guild
+-- Demesne: clicava no Janitor sem parar e o lider esperava 180 s por rodada. O Janitor clicado e nada de entrar
+-- (WBOT_GQ_ENTRA_VEZES; 2 se o jogo diz que nao ha guilda) = "sem guilda": nao tenta mais por WBOT_GQ_SEMG_VALE s, avisa o
+-- time (campo "tem" = 3 no wbot_gq_) e espera do lado de fora. Start ou entrar na Demesne = esquece.
+WBOT_GQ_ENTRA_VEZES = 4
+WBOT_GQ_SEMG_VALE = 1800
+function WBOT_GqSemGuilda(agora)
+	local S = WBOT_SEM_GUILDA
+	if S == nil then return false end
+	if S.nome ~= WBOT_CfgNome() or agora - S.t > WBOT_GQ_SEMG_VALE or agora < S.t or WBOT_Posicao() == WBOT_GQ_CENA then
+		WBOT_SEM_GUILDA = nil
+		return false
+	end
+	return true
+end
+
+-- nome da guilda segundo o jogo ("" = nenhuma, nil = nao sei)
+function WBOT_GqGuildaNome()
+	if uiGuild_GetGuildData == nil then return nil end
+	local ok, n = pcall(uiGuild_GetGuildData)
+	if not ok then return nil end
+	return type(n) == "string" and n or ""
+end
+
+function WBOT_GqMarcaSemGuilda(agora)
+	local n = WBOT_GqGuildaNome()
+	WBOT_SEM_GUILDA = {nome = WBOT_CfgNome(), t = agora}
+	WBOT_GqLog("the Janitor does not let me in (guild: " .. (n == nil and "unknown" or n == "" and "none" or n) .. "): not trying again for "
+		.. math.floor(WBOT_GQ_SEMG_VALE / 60) .. " min")
+	uiClientMsg("WBOT: this character cannot enter the Guild Demesne (no guild?). It helps in the cave and the team does not wait for it there.", true)
+end
+
 -- chamado no WBOT_FollowGravar (bot ligado ou nao): so quem roda o modo ou segue alguem grava
 function WBOT_GqGravar(agora, me)
 	if agora < (WBOT.gqGravaProx or 0) then return end
@@ -132,7 +173,7 @@ function WBOT_GqGravar(agora, me)
 	local temR, prontaR = WBOT_GqEu(true)
 	local ok, f = pcall(io.open, WBOT_GqArq(me), "w")
 	if ok and f then
-		f:write(string.format("%d %d %d %d %d %d %d %d%d %s %s\n", WBOT.gqSeq, g and g.fase or 0, g and g.id or 0, todas and 2 or (tem and 1 or 0),
+		f:write(string.format("%d %d %d %d %d %d %d %d%d %s %s\n", WBOT.gqSeq, g and g.fase or 0, g and g.id or 0, todas and 2 or (tem and 1 or (WBOT_GqSemGuilda(agora) and 3 or 0)),
 			pronta and 1 or 0, WBOT.gqNaoId or 0, (g and WBOT_GetCfg("WBotGqRep") == "1") and 1 or 0, temR and 1 or 0, prontaR and 1 or 0, g and run.kill or "-", segue or "-"))
 		f:close()
 	end
@@ -152,7 +193,7 @@ function WBOT_GqLer(agora, nome)
 	end
 	if v[1] ~= seq then v[1], v[2] = seq, agora end
 	if agora - v[2] > WBOT_GQ_VALE then return nil end
-	return {fase = tonumber(fase), id = tonumber(id), tem = tem ~= "0", todas = tem == "2", kill = kill, pronta = pronta == "1", nao = tonumber(nao),
+	return {fase = tonumber(fase), id = tonumber(id), tem = tem == "1" or tem == "2", semGuilda = tem == "3", todas = tem == "2", kill = kill, pronta = pronta == "1", nao = tonumber(nao),
 		rep = rep == "1", temR = temR == "1", prontaR = prontaR == "1", segue = segue}
 end
 
@@ -181,13 +222,37 @@ function WBOT_GqVelho(agora, nome)
 	return a
 end
 
+-- v2.248 (log do Char30 24/12: Char18 e Char21 seguiam o Char20, que seguia o Char30; o pedido de reset da cave so valia para quem
+-- segue o lider direto, os dois nao sairam do time e o Char30 ficou preso): vale quem segue em cadeia.
+-- nome de quem roda a quest seguindo a corrente a partir de "nome" (quem eu sigo), com o arquivo dele; nil = ninguem
+function WBOT_GqRaiz(agora, nome)
+	local a = nil
+	for _ = 1, 4 do
+		a = WBOT_GqLer(agora, nome)
+		if a == nil or a.fase ~= 0 or a.segue == "-" or a.segue == WBOT_CfgNome() then break end
+		nome = a.segue
+	end
+	if a == nil or a.fase == 0 then return nil, nil end
+	return nome, a
+end
+
+-- "a" (arquivo de um membro) segue "me", direto ou por outro
+function WBOT_GqMeSegue(agora, a, me)
+	for _ = 1, 4 do
+		if a == nil or a.segue == "-" then return false end
+		if a.segue == me then return true end
+		a = WBOT_GqLer(agora, a.segue)
+	end
+	return false
+end
+
 -- quem me segue (nome, arquivo)
 function WBOT_GqSeguidores(agora)
 	local r = {}
 	local me = WBOT_CfgNome()
 	for i = 1, 4 do
 		local ok, _, _, _, _, online, _, nome = pcall(uiTeamGetMemberInfo, i)
-		if ok and nome ~= nil and tostring(nome) ~= "" and online then
+		if ok and nome ~= nil and tostring(nome) ~= "" and online and not WBOT_MembroFora(agora, nome) then
 			nome = tostring(nome)
 			local a = WBOT_GqLer(agora, nome)
 			WBOT.gqSemArq = WBOT.gqSemArq or {}
@@ -199,7 +264,7 @@ function WBOT_GqSeguidores(agora)
 					if v then table.insert(r, v) end
 				end
 			end
-			if a and a.segue == me then a.nome = tostring(nome); table.insert(r, a) end
+			if a and WBOT_GqMeSegue(agora, a, me) then a.nome = tostring(nome); table.insert(r, a) end
 		end
 	end
 	return r
@@ -215,6 +280,7 @@ function WBOT_GqFalta(agora, g)
 		elseif g.fase == 6 then falta = a.prontaR
 		else falta = a.pronta end
 		if falta and a.velho and agora - (g.desde or agora) > WBOT_GQ_ESPERA_VELHO then falta = false end
+		if a.semGuilda and (g.fase == 1 or g.fase == 3) then falta = false end   -- v2.275
 		if falta and a.nao ~= g.id then table.insert(t, a.nome) end
 	end
 	return t
@@ -225,7 +291,7 @@ function WBOT_GqReset()
 	local run = WBOT.caveRun
 	if run then return WBOT_GqLigado(run) and run.gq ~= nil and run.gq.fase == 4 end
 	if not (WBOT.ligado and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome) then return false end
-	local a = WBOT_GqLer(WBOT_Agora(), WBOT.follow.nome)
+	local _, a = WBOT_GqRaiz(WBOT_Agora(), WBOT.follow.nome)
 	return a ~= nil and a.fase == 4
 end
 
@@ -267,14 +333,17 @@ function WBOT_GqNpc(agora, G, qual)
 		return d
 	end
 	G.dlg, G.npcE, G.pertoDesde, G.dlgDesde = nil, nil, nil, nil
-	local id = uiUserGetTargetInfo()
-	if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+	local id = WBOT_AlvoInfo()
+	if id and id ~= 0 then pcall(WBOT_AlvoSet, 0) end
 	if c == WBOT_GQ_CENA and WBOT_AstarIr(agora, "gq", c, loc[2], loc[3], true) ~= "sem" then return d end
 	if qual == "rep" then                               -- v2.229: perto da cave: viagem comum (teleporte se compensar)
 		if WBOT_FollowEhCave(c) then
 			WBOT.followViagem = agora + 2
 			if WBOT_QSairCave(agora, loc[1], loc[2], loc[3]) then return d end
 		end
+		-- v2.242: saindo da entrada da HH: contorna o boss do corredor (se nao for viajar de teleporte)
+		if WBOT_QViagem(agora, loc) then return d end
+		if WBOT_Chegada(agora, WBOT_GqK() and WBOT_GqK().cena, -1) then return d end
 		WBOT_QIr(agora, loc)
 		return d
 	end
@@ -286,6 +355,14 @@ function WBOT_GqNpc(agora, G, qual)
 		WBOT.followViagem = agora + 2                   -- sem token: sai pelo NPC da cave
 		if WBOT_QSairCave(agora, loc[1], loc[2], loc[3]) then return d end
 	end
+	-- v2.265: saiu da cave e vai a pe ate a Transport Fay do comeco do atalho (Rattan Cave): volta pelas pontes
+	local W = WBOT_GqK() and WBOT_CAVE_CHEGADA[WBOT_GqK().cena]
+	local T = WBOT.follow.tele
+	local e = T and WBOT_ESTACOES[T.de]
+	if W and W.bx == nil and e and e[1] == W.mapa and math.abs(e[2] - W[1][1]) + math.abs(e[3] - W[1][2]) < 20
+			and WBOT_Chegada(agora, WBOT_GqK().cena, -1) then
+		return d
+	end
 	WBOT_QIr(agora, loc)
 	return d
 end
@@ -293,7 +370,7 @@ end
 -- dialogos (WBOT_QEvento); true = era meu
 function WBOT_GqEvento(event, arg)
 	local G = WBOT.gqG
-	if G == nil or G.dlg == nil or arg == nil or not WBOT.ligado then return false end
+	if G == nil or G.dlg == nil or arg == nil or not (WBOT.ligado or WBOT.gJ) then return false end   -- v2.261: botoes da janela G
 	local agora = WBOT_Agora()
 	if agora - (G.visto or -99) > 3 then return false end
 	if event == "event_interactive_with_npc" then
@@ -307,6 +384,7 @@ function WBOT_GqEvento(event, arg)
 			if l then G.clicar = {l, agora + 0.3} end
 			return true
 		end
+		if G.quero == "ir" then WBOT_GjDialogo(texto); return true end      -- v2.261
 		local lf, la
 		for l in WBOT_Itera(texto, 'hlink="String:(task:Try[^"]*)"') do
 			local _, _, cmd, id = string.find(l, "^task:Try(%a+)%?id=(%d+)")
@@ -349,6 +427,7 @@ function WBOT_GqCliques(agora, G)
 		local l = G.clicar[1]
 		G.clicar = nil
 		WBOT_HellCliqueLink(l)
+		if string.find(l, "guildterrenter", 1, true) then G.entraN, G.entraT = (G.entraN or 0) + 1, agora end
 		G.esconder = agora + 0.4
 		return true
 	end
@@ -399,16 +478,26 @@ function WBOT_GqPasso(agora, quero)
 		end
 		G.conta, G.semLink = np * 100 + na, 0
 	end
-	if quero == "pegar" and todas then fim = "ok"
+	if c == WBOT_GQ_CENA then G.entraN = nil
+	elseif (G.entraN or 0) >= (WBOT_GqGuildaNome() == "" and 2 or WBOT_GQ_ENTRA_VEZES) and agora - G.entraT > 4 then
+		WBOT_GqMarcaSemGuilda(agora)
+	end
+	if not WBOT.gqRepu and quero ~= "sair" and WBOT_GqSemGuilda(agora) then fim = "nao"   -- v2.275
+	elseif quero == "pegar" and todas then fim = "ok"
 	elseif quero == "pegar" and tem and (G.semLink or 0) >= WBOT_GQ_SEM - 1 then fim = "ok"   -- as outras nao sao oferecidas
 	elseif quero == "entregar" and not pronta then fim = "ok"
 	elseif quero == "sair" and c ~= WBOT_GQ_CENA then fim = "ok"
 	elseif (G.semLink or 0) >= WBOT_GQ_SEM then fim = "nao"
+	elseif agora - G.ini > WBOT_GQ_MAX and G.dlg == nil and (G.voltas or 0) < 3 then
+		G.voltas, G.ini = (G.voltas or 0) + 1, agora       -- v2.241: nao chegou ao NPC: ninguem recusou nada, continua tentando
+		WBOT_GqLog("still on the way after " .. WBOT_GQ_MAX .. " s, trying again")
+		WBOT_IrFim()
 	elseif agora - G.ini > WBOT_GQ_MAX or (G.pertoDesde and agora - G.pertoDesde > WBOT_GQ_NPC_MAX) then
 		fim = "nao"
 		WBOT_GqLog("gave up (" .. quero .. ") at " .. tostring(G.dlg or "the way"))
 	end
 	if fim then
+		if quero == "pegar" and not WBOT.gqRepu and (G.semLink or 0) >= WBOT_GQ_SEM - 1 then pcall(WBOT_DiaRecusou) end   -- v2.267
 		WBOT_GqLog(quero .. ": " .. fim)
 		WBOT_GqFechar()
 		WBOT_IrFim()
@@ -439,10 +528,12 @@ function WBOT_GqSaiu(agora, run, fim)
 	local _, pronta = WBOT_GqEu(false)
 	local _, prontaR = WBOT_GqEu(true)
 	for _, a in ipairs(WBOT_GqSeguidores(agora)) do pronta, prontaR = pronta or a.pronta, prontaR or a.prontaR end
-	if prontaR and WBOT_GqRepu() then
-		WBOT_GqFase(agora, g, 6)                        -- o Reputation Merchant fica perto da cave: primeiro ele
-	elseif pronta and WBOT_GqGuilda() then
+	-- v2.280 (usuario: "entregar primeiro a da QG, depois voltar pro campo entregar a da reputation"): da cave vai direto a
+	-- Guild Demesne (Token); o Reputation Merchant fica ao lado da Transport Fay por onde se volta para a cave
+	if pronta and WBOT_GqGuilda() then
 		WBOT_GqFase(agora, g, 3)
+	elseif prontaR and WBOT_GqRepu() then
+		WBOT_GqFase(agora, g, 6)
 	elseif fim then
 		WBOT_GqParar(g, "route done, quest not finished")
 	else
@@ -450,12 +541,35 @@ function WBOT_GqSaiu(agora, run, fim)
 	end
 end
 
-function WBOT_GqParar(g, motivo)
+-- v2.280: acabou, mas ainda ha a de reputacao pronta (minha ou de quem me segue): entrega antes de parar
+function WBOT_GqAcabar(agora, g, motivo, limite)
+	if g.fimDepois == nil and g.fase ~= 6 and WBOT_GqRepu() then
+		local _, p = WBOT_GqEu(true)
+		for _, a in ipairs(WBOT_GqSeguidores(agora)) do p = p or a.prontaR end
+		if p then
+			g.fimDepois = {motivo, limite}
+			WBOT_GqLog(motivo .. ": delivering the reputation quest before stopping")
+			WBOT_GqFase(agora, g, 6)
+			return
+		end
+	end
+	WBOT_GqParar(g, motivo, limite)
+end
+
+function WBOT_GqParar(g, motivo, limite)
+	if g.fimDepois then motivo, limite = g.fimDepois[1], g.fimDepois[2] end   -- v2.280
 	local txt = string.format("Guild quest: %s (delivered %d%s)", motivo, g.feitas or 0,
 		(g.feitasR or 0) > 0 and (", reputation " .. g.feitasR) or "")
 	WBOT.gqRepu = nil
 	uiClientMsg("WBOT: " .. txt, true)
 	WBOT_GqLog(motivo)
+	-- v2.266 (usuario: "depois de fazer as 3x, ele tem que desmarcar as opcoes de cave da cave concluida"): o Start seguinte
+	-- nao faz a cave de novo. As caixas "Guild: take" / "repeat" ficam (valem para as outras caves)
+	if limite then
+		WBOT_SetCfg("WBotCaveRun", "")
+		uiClientMsg("WBOT: this cave is done for today: its mode was unchecked (Caves tab).", true)
+		pcall(WBOT_CRDesenhar)
+	end
 	if WBOT_HuntDepois(txt) then return end             -- v2.229
 	WBOT_Desligar(txt)
 end
@@ -479,12 +593,12 @@ function WBOT_GqCaveRun(agora, run)
 		local tem, pronta = WBOT_GqEu(false)
 		local temR, prontaR = WBOT_GqEu(true)
 		for _, a in ipairs(s) do
-			tem, pronta, temR, prontaR = tem and a.tem, pronta or a.pronta, temR and a.temR, prontaR or a.prontaR
+			tem, pronta, temR, prontaR = tem and (a.tem or a.semGuilda), pronta or a.pronta, temR and a.temR, prontaR or a.prontaR
 		end
 		local f = 2
-		if re and prontaR then f = 6
-		elseif gu and pronta then f = 3
+		if gu and pronta then f = 3
 		elseif gu and not tem then f = 1
+		elseif re and prontaR then f = 6
 		elseif re and not temR then f = 5 end
 		WBOT_GqFase(agora, g, f)
 	end
@@ -514,7 +628,23 @@ function WBOT_GqCaveRun(agora, run)
 			if r == nil then return true end
 			if entrega and r == "ok" then return true end   -- conta no proximo tick
 			g.eu, g.desde, g.minha = r, agora, nil
-			if r == "nao" and g.fase == 3 then WBOT_GqParar(g, "could not deliver it"); return true end
+			if r == "nao" and g.fase == 3 then WBOT_GqAcabar(agora, g, "could not deliver it"); return true end
+			-- v2.266 (usuario: "ficou fazendo RC sem parar, mesmo nao pegando quest nenhuma depois das 3x"; Char30 11:02 e Char11
+			-- 12:42): quem roda bateu o limite = para, mesmo que alguem do time ainda consiga pegar
+			-- v2.268 (usuario: "utilizo personagens mais fortes pra acompanhar o time, apesar de fazer 3x"; "coloque uma opcao
+			-- pra concluir mesmo sem task, mas da o comando pros que seguirem"): caixa "Help team without quest" (WBotGqAjuda):
+			-- faz a cave sem a quest e manda quem segue pegar e entregar, ate ninguem conseguir mais
+			if r == "nao" and g.fase == 1 and WBOT_GetCfg("WBotGqAjuda") == "1" and not g.ajuda then
+				g.ajuda = true
+				WBOT_GqLog("I have no quest: helping the team until nobody can take it")
+				uiClientMsg("WBOT: no guild quest for me today: helping the team until nobody can take it.", true)
+			end
+			if r == "nao" and g.fase == 1 and WBOT_GetCfg("WBotGqAjuda") ~= "1" and (run.voltas > 0 or not WBOT_GqRepu()) then
+				uiClientMsg('WBOT: to run this cave for the others anyway, check "Help team without quest" (Caves tab).', true)
+				if WBOT_GqSemGuilda(agora) then WBOT_GqAcabar(agora, g, "this character cannot enter the Guild Demesne (no guild?)") return true end
+				WBOT_GqAcabar(agora, g, "the Stone of Sword does not offer it to me: daily limit (3) or guild contribution used up", true)
+				return true
+			end
 		end
 	end
 	local falta = WBOT_GqFalta(agora, g)
@@ -523,27 +653,33 @@ function WBOT_GqCaveRun(agora, run)
 		WBOT_Estado("Guild quest: waiting " .. table.concat(falta, ", ") .. (entrega and " to deliver it" or " to take it"))
 		return true
 	end
+	if g.fase >= 5 and WBOT_BolsaNoRep(agora, g) then return true end   -- v2.251: vende no Reputation Merchant
 	if falta[1] then WBOT_GqLog("gave up waiting " .. table.concat(falta, ", ")) end
 	local tem, _ = WBOT_GqEu(false)
 	local temR = WBOT_GqEu(true)
-	local pronta
+	local pronta, prontaR
 	do local _, p = WBOT_GqEu(false); pronta = p end
-	for _, a in ipairs(WBOT_GqSeguidores(agora)) do tem, temR, pronta = tem or a.tem, temR or a.temR, pronta or a.pronta end
+	do local _, p = WBOT_GqEu(true); prontaR = p end
+	for _, a in ipairs(WBOT_GqSeguidores(agora)) do
+		tem, temR, pronta, prontaR = tem or a.tem, temR or a.temR, pronta or a.pronta, prontaR or a.prontaR
+	end
+	if g.fase == 6 and g.fimDepois then WBOT_GqParar(g) return true end   -- v2.280
 	if g.fase == 6 and pronta and WBOT_GqGuilda() then
 		WBOT_GqFase(agora, g, 3)
 		return true
 	end
 	if entrega then
-		if run.voltas > 0 and WBOT_GetCfg("WBotGqRep") ~= "1" then WBOT_GqParar(g, "delivered") return true end
-		WBOT_GqFase(agora, g, WBOT_GqGuilda() and 1 or 5)
+		if run.voltas > 0 and WBOT_GetCfg("WBotGqRep") ~= "1" then WBOT_GqAcabar(agora, g, "delivered") return true end
+		WBOT_GqFase(agora, g, (WBOT_GqGuilda() and not (g.fase == 6 and (tem or g.pegou == run.voltas))) and 1 or 5)
 		return true
 	end
+	if g.fase == 1 then g.pegou = run.voltas end      -- v2.280: ja passou na pedra nesta volta
 	if g.fase == 1 and not tem and (run.voltas > 0 or not WBOT_GqRepu()) then
-		WBOT_GqParar(g, "the Stone of Sword does not offer it: daily limit (3) or guild contribution used up")
+		WBOT_GqAcabar(agora, g, "the Stone of Sword does not offer it: daily limit (3) or guild contribution used up", true)
 		return true
 	end
 	if g.fase == 1 and WBOT_GqRepu() then              -- (sem a de guilda na 1a volta: faz so a de reputacao)
-		WBOT_GqFase(agora, g, 5)
+		WBOT_GqFase(agora, g, prontaR and 6 or 5)
 		return true
 	end
 	if g.fase == 5 and not temR and not tem then
@@ -569,8 +705,9 @@ end
 
 -- ===== quem segue (WBOT_Follow): true = cuidando =====
 function WBOT_GqSeguidor(agora, F, nome)
-	local a = WBOT_GqLer(agora, nome)
-	if a == nil or a.fase == 0 or a.fase == 4 then
+	local raiz, a = WBOT_GqRaiz(agora, nome)
+	nome = raiz or nome
+	if a == nil or a.fase == 4 then
 		if WBOT.gqG then WBOT_GqFechar() end
 		return false
 	end
@@ -585,6 +722,9 @@ function WBOT_GqSeguidor(agora, F, nome)
 		if c == WBOT_GQ_CENA and pos and pos[1] ~= WBOT_GQ_CENA then quero = "sair" end
 	elseif WBOT.gqNaoId ~= a.id then
 		if pronta then quero = "entregar" elseif (a.fase == 1 or a.fase == 5) and not todas then quero = "pegar" end
+	end
+	if quero ~= nil and quero ~= "sair" and not WBOT.gqRepu and WBOT_GqSemGuilda(agora) then   -- v2.275: nem tenta
+		WBOT.gqNaoId, quero = a.id, nil
 	end
 	if quero == nil then
 		if WBOT.gqG then WBOT_GqFechar() end

@@ -24,12 +24,16 @@ WBOT_KILL = {["2G"] = {cena = 2, nome = "Snake Cave", quests = {476, 456}, pega 
 		{79, -109, m = {149}}, {157, -160, m = {148, 149}}, {96, -172, m = {149}}, {96, -122, m = {148, 149}},
 		{141, -148, m = {148, 149}}, {107, -142, m = {149}},
 		-- o Avatar abre a porta 173 e o Ghost Wind Tao a 179 (a ultima sala)
+		{195, -24, ver = 158},
 		{npc = 158, m = {158, 154, 155}}, {npc = 180, apos = true}, {depois = 180, apos = true},
 		{200, -78, m = {147}}, {204, -45, m = {148}}, {npc = 157, m = {154, 155}},
 		{22, 185, m = {154, 155}}, {16, 202, m = {154}}, {34, 221, m = {154}}, {69, 221, m = {154, 155}},
 		{98, 221, m = {154}}, {112, 212, m = {155}}, {112, 190, m = {155}}, {74, 182, m = {154}, res = true},
 		{npc = 159, fim = true},
-	}},
+	},
+	-- v2.240: portas: boss que abre -> {tipo da porta, x, y, depois = y a partir do qual ja passei por ela,
+	-- antes = {x0, y0, x1, y1} de onde vale olhar a porta antes de voltar ao boss}
+	portas = {[158] = {173, 195, -11, depois = -5, antes = {180, -115, 215, -5}}, [157] = {179, 59, 164, depois = 170}}},
 -- v2.224 (pedido do usuario): Happiness Hall, quests de guilda 477 (nivel 23+, guilda 3+, predio 3+) e 478 (nivel 28+,
 -- guilda 4+, predio 4+), feitas juntas na mesma volta; 459 (reputacao) pede os mobs da 477 + Elite Lecher. lista = o que
 -- cada quest pede: mob que nenhuma quest aceita pede conta como feito. Sem portas; pontos no centro de cada par de
@@ -59,12 +63,32 @@ WBOT_KILL = {["2G"] = {cena = 2, nome = "Snake Cave", quests = {476, 456}, pega 
 		{368, 156, m = {271}}, {368, 189, m = {271}}, {393, 183, m = {271}},
 		{380, 172, m = {271}, res = true}, {402, 175, m = {271}, res = true}, {381, 160, m = {271}, res = true},
 		{412, 163, m = {271}, res = true},
-		{393, 149, m = {266}}, {npc = 262, m = {262}},
+		{npc = 280}, {393, 149, m = {266}}, {npc = 262, m = {262}},
 		{454, 149, m = {276}}, {449, 130, m = {276}}, {460, 120, m = {276}},
 		{455, 102, m = {276}, res = true}, {459, 170, m = {276}, res = true},
 		{477, 109, m = {277}}, {498, 92, m = {277}}, {500, 128, m = {277}},
 		{516, 94, m = {277}, res = true}, {516, 129, m = {277}, res = true},
 		{npc = 264, m = {264}},
+	}},
+-- v2.264 (pedido do usuario): Rattan Cave, quest de guilda 475 (nivel 15+, predio 3 nivel 2+; nenhuma quest de reputacao
+-- pede estes mobs). Sem portas. Os mobs da lista que ficam no caminho entre os bosses bastam (~1240 ate o ultimo, ao lado
+-- da saida Captured Child 416); reservas = o resto dos spawns (npclocation_fb004), depois do ultimo ponto de cada mob.
+["5G"] = {cena = 5, nome = "Rattan Cave", quests = {475}, pega = {475},
+	alvos = {{398, "Elite Aborigine Guard", 8}, {401, "Elite Tree Man", 8}, {357, "Ancient City Evil Ghost", 8},
+		{351, "Golden Macaque Head", 1}, {353, "Tiger King", 1}, {355, "Aborigine Officer", 1}, {94, "Evil Tao Beard", 1}},
+	pontos = {
+		{npc = 351, m = {351}}, {npc = 353, m = {353}},
+		{150, -89, m = {398}}, {151, -58, m = {398}}, {113, -60, m = {398}}, {77, -60, m = {398}},
+		{npc = 355, m = {355}},
+		{49, -57, m = {398}, res = true}, {122, -7, m = {398}, res = true}, {182, -45, m = {398}, res = true},
+		{67, 45, m = {357}}, {85, 71, m = {401}}, {93, 87, m = {357, 401}}, {97, 110, m = {401}},
+		{95, 137, m = {401}}, {96, 160, m = {401}},
+		{98, 185, m = {401}, res = true}, {92, 221, m = {401}, res = true},
+		{114, 201, m = {357}}, {140, 193, m = {357}}, {158, 190, m = {357}},
+		{138, 210, m = {357}, res = true}, {70, 200, m = {357}, res = true}, {119, 143, m = {357, 401}, res = true},
+		{54, 141, m = {357, 401}, res = true}, {147, 229, m = {401}, res = true}, {138, 46, m = {357}, res = true}, {158, 41, m = {357}, res = true},
+		{173, 53, m = {357}, res = true}, {149, 66, m = {357}, res = true},
+		{npc = 94, m = {94}},
 	}}}
 WBOT_KILL_VAZIO = 1.5       -- s no ponto sem achar mob da lista = grupo limpo
 WBOT_KILL_ESPERA = 120      -- s no maximo esperando o time chegar em cada ponto
@@ -109,7 +133,8 @@ function WBOT_CaveRotaKill(chave, rota, acao)
 			q = {t[1], t[2], 1}
 		end
 		if q then
-			q.k, q.m, q.res, q.apos, q.fim, q.npc = true, t.m, t.res, t.apos, t.fim, t.npc
+			q.k, q.m, q.res, q.apos, q.fim, q.npc, q.ver = true, t.m, t.res, t.apos, t.fim, t.npc, t.ver
+			if t.ver then q.nome = "the sealed gate" end
 			if t.m then
 				for _, a in ipairs(K.alvos) do if a[1] == t.m[1] then q.nome = a[2] end end
 			end
@@ -171,6 +196,7 @@ end
 
 -- todo WBOT carregado dentro da cave grava (bot ligado, seguindo ou parado): "seq quest tipo:n/m,..."
 function WBOT_KillGravar(agora, me, cc)
+	WBOT_KillMem(cc, me)
 	local K = cc and WBOT_KillDaCena(cc)
 	if K == nil or me == nil or agora < (WBOT.killGravaProx or 0) then return end
 	WBOT.killGravaProx = agora + 1
@@ -255,12 +281,72 @@ function WBOT_KillFalta(agora, K)
 	return F
 end
 
+-- v2.240 (usuario: "se der play na metade do caminho, ele continuar do ponto que parou, verificando pela quest"): o que ja
+-- foi feito NESTA cave (pontos limpos, bosses, portas abertas). Global: vale depois do Stop/Start e do -wbotr; some ao
+-- sair da cave ou trocar de personagem.
+function WBOT_KillMem(cena, me)
+	local M = WBOT_KILL_INST
+	if cena == nil or me == nil then return M end
+	if M and (M.cena ~= cena or M.me ~= me) then M = nil end
+	if M == nil and WBOT_KillDaCena(cena) then M = {cena = cena, me = me, feito = {}, porta = {}} end
+	WBOT_KILL_INST = M
+	return M
+end
+
+-- distancia andando (bloqueio da cave) de x,y ate cada quadradinho; so no Start
+function WBOT_KillDist(cena, x, y)
+	local G = WBOT_AstarGrade(cena)
+	local s = G and WBOT_AstarLivre(G, x, y)
+	if s == nil then return nil end
+	local c, w, D, fila, a, b = G.c, G.w, {[s] = 0}, {s}, 1, 1
+	local viz = {{1, 1}, {-1, 1}, {w, 1}, {-w, 1}, {w + 1, 1.41}, {w - 1, 1.41}, {-w + 1, 1.41}, {-w - 1, 1.41}}
+	while a <= b do
+		local i = fila[a]
+		a = a + 1
+		for _, v in ipairs(viz) do
+			local k = i + v[1]
+			if c[k] and D[k] == nil then
+				D[k] = D[i] + v[2]
+				b = b + 1
+				fila[b] = k
+			end
+		end
+	end
+	return function(px, py)
+		local k = WBOT_AstarLivre(G, px, py)
+		return k and D[k]
+	end
+end
+
 -- este ponto ainda precisa ser feito?
 function WBOT_KillPrecisa(agora, R, rota, i, cy)
 	local p = rota[i]
 	if not p.k then return true end
+	local M = WBOT_KILL_INST
+	if p.ver then   -- olha se a porta ainda esta fechada antes de voltar ao boss que a abre
+		local pt = rota.kill.portas[p.ver]
+		if not R.ver or M == nil or M.porta[p.ver] then return false end
+		local _, x, y = WBOT_Posicao()
+		if x and math.abs(x - pt[2]) + math.abs(y - pt[3]) <= 16 then
+			if table.getn(WBOT_RotaObjs(pt[1])) > 0 then
+				R.ver = nil
+				WBOT_Log("CAVE quest: the sealed gate is still closed")
+				return false
+			end
+			R.verT = R.verT or agora
+			if agora - R.verT >= 1 then
+				M.porta[p.ver] = true
+				WBOT_Log("CAVE quest: the sealed gate is open, going on")
+				return false
+			end
+		end
+		return true
+	end
 	if R.feito[i] then return false end
-	if p.apos then return R.feito[i - 1] == true end
+	if p.apos then return R.feito[i - 1] == true or R.transp == i end
+	if M and (M.feito[i] or (p.npc and M.porta[p.npc])) then return false end
+	-- v2.242: boss marcado na aba Caves: vai mesmo que a quest nao peca
+	if p.npc and WBOT.caveRun and WBOT.caveRun.killBoss and WBOT.caveRun.killBoss[p.npc] then return true end
 	-- v2.223 (log do Char30: 10 s em "Boss: looking for Soul of Snake Demon" com ele ja morto): a saida 178 nasce quando ele morre
 	if p.fim then return cy ~= nil and cy > 166 and table.getn(WBOT_RotaObjs(178)) == 0 end
 	local F = WBOT_KillFalta(agora, rota.kill)
@@ -272,12 +358,21 @@ end
 -- indice do ponto a fazer agora; nil = acabou a lista
 function WBOT_KillAvancar(agora, R, rota, cy)
 	local n = table.getn(rota)
-	if R.killIni == nil then
-		-- recomecou (Start) ja depois de uma porta: nao volta ao Avatar / Ghost Wind Tao
-		R.killIni = true
-		for i, p in ipairs(rota) do
-			if p.npc == 157 and cy and cy > -5 then R.i = (cy > 170) and i + 1 or i end
+	local M = WBOT_KillMem(rota.kill.cena, WBOT_CfgNome() or "me")
+	-- memoria desta cave: pontos feitos (menos os que so desistiu) e portas por onde ja passei
+	for i in pairs(R.feito) do
+		local p = rota[i]
+		if p and p.k and not p.apos and not p.ver and not (R.pulou and R.pulou[i]) then
+			M.feito[i] = true
+			if p.npc and rota.kill.portas and rota.kill.portas[p.npc] then M.porta[p.npc] = true end
 		end
+	end
+	for npc, pt in pairs(rota.kill.portas or {}) do
+		if cy and cy > pt.depois then M.porta[npc] = true end
+	end
+	if R.killIni == nil then
+		R.killIni = true
+		WBOT_KillInicio(agora, R, rota, M, cy)
 		local F = WBOT_KillFalta(agora, rota.kill)
 		if F.com == 0 then
 			uiClientMsg("WBOT: nobody in the team has the guild quest; killing the list once.", true)
@@ -295,9 +390,106 @@ function WBOT_KillAvancar(agora, R, rota, cy)
 		if rota[i][3] == 2 and R.acao then R.feito[i] = true end   -- boss morto: o transporte logo depois vale
 	end
 	R.lootDesde = nil
-	while i <= n and not WBOT_KillPrecisa(agora, R, rota, i, cy) do i = i + 1 end
-	if i > n then return nil end
-	return i
+	local ate = R.fimI or n
+	while i <= ate and not WBOT_KillPrecisa(agora, R, rota, i, cy) do i = i + 1 end
+	-- comecou no meio e vai pegar o teleporte (Snake Head Witch): o que ficou para tras deste lado e perto vai antes
+	if i <= ate and rota[i].apos and rota[i].npc and R.fimI == nil and (R.iniI or 1) > 1 and not R.antesTp then
+		R.antesTp = true
+		local k = WBOT_KillPerto(agora, R, rota, 1, R.iniI - 1, cy)
+		if k then
+			WBOT_Log("CAVE quest: before the teleport, going back for " .. tostring(rota[k].nome))
+			R.transp, R.i = i, k
+			return k
+		end
+	end
+	if i <= ate then return i end
+	-- comecou no meio: o que ficou para tras e ainda falta, uma vez
+	if R.fimI == nil and (R.iniI or 1) > 1 then
+		R.fimI = R.iniI - 1
+		for k = 1, R.fimI do
+			if WBOT_KillPrecisa(agora, R, rota, k, cy) then
+				WBOT_Log("CAVE quest: going back for " .. tostring(rota[k].nome) .. ", still missing")
+				return k
+			end
+		end
+	end
+	return nil
+end
+
+-- Start: por qual ponto comecar. O primeiro que ainda falta, a nao ser que ele fique bem mais longe (andando) que outro
+-- mais adiante; o que ficar para tras e feito no fim
+WBOT_KILL_LONGE = 60
+WBOT_KILL_ANTES_TP = 600      -- passos andando: mais longe que isso compensa buscar depois do teleporte
+
+-- primeiro ponto (de..ate) que ainda falta e fica a ate WBOT_KILL_ANTES_TP andando de mim
+function WBOT_KillPerto(agora, R, rota, de, ate, cy)
+	local _, x, y = WBOT_Posicao()
+	local dist
+	for k = de, ate do
+		local p = rota[k]
+		if p.k and not p.apos and not p.ver and WBOT_KillPrecisa(agora, R, rota, k, cy) then
+			dist = dist or (x and WBOT_KillDist(rota.kill.cena, x, y))
+			local d = dist and dist(p[1], p[2])
+			if d and d <= WBOT_KILL_ANTES_TP then return k end
+		end
+	end
+	return nil
+end
+function WBOT_KillInicio(agora, R, rota, M, cy)
+	local K = rota.kill
+	local _, x, y = WBOT_Posicao()
+	if x == nil then return end
+	local n = table.getn(rota)
+	local F = WBOT_KillFalta(agora, K)
+	local function lista()
+		local L = {}
+		for i, p in ipairs(rota) do
+			if p.k and not p.apos and not p.fim and not p.ver and WBOT_KillPrecisa(agora, R, rota, i, cy) then
+				table.insert(L, i)
+				if p.npc and K.portas and K.portas[p.npc] then break end   -- o resto fica depois da porta
+			end
+		end
+		return L
+	end
+	local L = lista()
+	if L[1] == nil and next(F.falta) ~= nil and next(M.feito) ~= nil then
+		-- tudo feito nesta cave e ainda falta mob: passa de novo pelos pontos de caca (as portas continuam abertas)
+		for i in pairs(M.feito) do if rota[i] and rota[i][3] == 1 then M.feito[i] = nil end end
+		WBOT_Log("CAVE quest: still missing mobs, checking the points again")
+		L = lista()
+	end
+	local dist = L[1] and WBOT_KillDist(K.cena, x, y)
+	for i, p in ipairs(rota) do
+		if p.ver then
+			local a = K.portas[p.ver].antes
+			if not M.porta[p.ver] and x >= a[1] and x <= a[3] and y >= a[2] and y <= a[4] then R.ver = true end
+		elseif p.apos and p.npc and dist and M.porta[158] then
+			-- boss ja morto: o teleporte dele vale se fica mais perto (andando) que o proximo ponto do outro lado
+			local dt, depois = dist(p[1], p[2]), nil
+			for _, j in ipairs(L) do if j > i and depois == nil then depois = dist(rota[j][1], rota[j][2]) or 99999 end end
+			if dt and depois and dt < depois then R.transp = i end
+		end
+	end
+	local ini = L[1]
+	if dist then
+		local md
+		for _, i in ipairs(L) do
+			local d = not rota[i].res and dist(rota[i][1], rota[i][2])
+			if d and (md == nil or d < md) then md = d end
+		end
+		local d1 = dist(rota[ini][1], rota[ini][2])
+		if md and (d1 == nil or d1 > md + WBOT_KILL_LONGE) then
+			for _, i in ipairs(L) do
+				local d = not rota[i].res and dist(rota[i][1], rota[i][2])
+				if d and d <= md + 30 then ini = i break end
+			end
+		end
+	end
+	if R.transp then ini = WBOT_KillPerto(agora, R, rota, 1, R.transp - 1, cy) or R.transp end
+	if R.ver and ini and rota[ini].npc and rota[ini - 1] and rota[ini - 1].ver then ini = ini - 1 end
+	if ini == nil then return end
+	R.i, R.iniI = ini, ini
+	WBOT_Log(string.format("CAVE quest: starting at point %d/%d (%s) from %d,%d", ini, n, tostring(rota[ini].nome or rota[ini].npc), x, y))
 end
 
 -- lista de quem/o que falta, para o aviso do fim
@@ -349,8 +541,8 @@ function WBOT_KillAlvo(agora, K, p)
 		if F.falta[t] then
 			for _, oid in ipairs(WBOT_RotaObjs(t)) do
 				if ((WBOT.ignorados and WBOT.ignorados[oid]) or 0) <= agora and not (WBOT.rotaLonge and WBOT.rotaLonge[oid]) then
-					pcall(uiUserSetTarget, oid)
-					local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+					pcall(WBOT_AlvoSet, oid)
+					local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 					if tid == oid and thp and thp > 0 then
 						local d = WBOT_AlvoDist() or 0
 						if d <= WBOT_KILL_DIST and (md == nil or d < md) then melhor, md = oid, d end
@@ -364,13 +556,14 @@ function WBOT_KillAlvo(agora, K, p)
 		WBOT.killLongeP = p
 		pcall(WBOT_Log, string.format("ROUTE point %d,%d: nearest list mob at game distance %d (limit %d), not from here", p[1], p[2], longe, WBOT_KILL_DIST))
 	end
-	pcall(uiUserSetTarget, melhor or 0)
+	pcall(WBOT_AlvoSet, melhor or 0)
 	return melhor ~= nil
 end
 
 -- alvo selecionado que nao serve na rota direta: longe demais para este ponto (lista da quest, sem estar batendo em mim)
 -- ou inalcancavel (WBOT_KILL_PRESO s sem eu sair do lugar nem a vida dele cair; vale tambem apanhando de outro e para o
 -- alvo do time). true = larga
+WBOT_KILL_COLADO = 110      -- distancia do jogo (~5): corpo a corpo
 function WBOT_DiretaLarga(agora, R, rota, id, nome, hp, cx, cy, atacado, noPonto)
 	if R.foraPonto ~= R.i then      -- outro ponto: dali o mob pode ser alcancavel
 		for oid in pairs(R.fora or {}) do WBOT.ignorados[oid] = nil end
@@ -387,6 +580,9 @@ function WBOT_DiretaLarga(agora, R, rota, id, nome, hp, cx, cy, atacado, noPonto
 		return false
 	end
 	if d == nil or d <= WBOT_KILL_PRESO_D or agora - P.t < WBOT_KILL_PRESO then return false end
+	-- v2.244 (log do Char30 16:16:21: "cannot reach Green Robe Master (game distance 79)" lutando com ele: 1 min parado apanhando):
+	-- corpo a corpo e apanhando = alcanco sim, ele so esquivou / bloqueou
+	if d <= WBOT_KILL_COLADO and WBOT_FollowApanhando(agora) then P.t = agora; return false end
 	R.fora[id], R.preso = true, nil
 	WBOT.ignorados[id] = agora + WBOT_KILL_FORA
 	if WBOT_Log then

@@ -82,6 +82,16 @@ function WBOT_AstarReta(G, ax, ay, bx, by, maxc)
 end
 
 -- custo extra: portas (NPC) que ainda estao la e lugares onde fiquei preso
+-- true = ha parede em linha reta entre os dois (so em cave com grade)
+function WBOT_AstarParede(cena, ax, ay, bx, by)
+	local G = WBOT_AstarGrade(cena)
+	local a, b = G and ax and WBOT_AstarLivre(G, ax, ay), G and WBOT_AstarLivre(G, bx, by)
+	if not a or not b then return false end
+	ax, ay = WBOT_AstarXY(G, a)
+	bx, by = WBOT_AstarXY(G, b)
+	return not WBOT_AstarReta(G, ax, ay, bx, by, 99)
+end
+
 function WBOT_AstarExtra(agora, G)
 	local e, tem = {}, false
 	local function marca(x, y, r)

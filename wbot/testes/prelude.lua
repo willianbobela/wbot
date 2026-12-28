@@ -1,3 +1,12 @@
+-- v2.270: o client usa Lua 5.0: ipairs(t, x) com um 2o valor (funcao que devolve mais de um) nao percorre a lista e da erro.
+-- O Lua 5.1 do simulador aceitava, e o bot falhava so no jogo (destravar, v2.266-2.269).
+do
+	local ip = ipairs
+	function ipairs(...)
+		if select("#", ...) > 1 then error("Lua 5.0: ipairs with more than one value (use ipairs((f())))", 2) end
+		return ip(...)
+	end
+end
 -- Ambiente falso do client para o simulador (sim.py). PY = objeto Python do personagem.
 
 -- ===== widgets =====
@@ -96,7 +105,7 @@ end
 function uiGetMyInfo(k) return PY.my_info(k) end
 function uiWorldMap_GetSelfCurSceneInfo() return PY.posicao() end
 function uiUserGetTargetInfo() return PY.alvo_info() end
-function uiUserSetTarget(id) PY.set_alvo(id or 0) end
+function uiUserSetTarget(id) if id and id > 0 then PY.set_alvo(id) end end   -- v2.238: como no jogo, 0 nao solta o alvo
 function uiUserGetTargetDistance() return PY.alvo_dist() end
 function uiUserIsDead() return PY.morto() end
 function uiUserCanRevive() return PY.morto() end   -- v2.140
@@ -142,7 +151,11 @@ function uiPost(l) PY.post(l) end
 function uiTaskFinishTask(q) return PY.finalizar(q) end
 function uiTaskAcceptTask(q) PY.aceitar(q) end
 function layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink(self, b, link) uiPost(link) end
-function SIM_EVENTO(ev, args) WBOT_Bloq_OnEvent(SIM_WIDGET("wtWBotTick"), ev, args) end
+SIM_OUVINTES = 0   -- v2.249: widgets do tick de cargas antigas (-wbotr) que ainda recebem os eventos
+function SIM_EVENTO(ev, args)
+	for i = 1, SIM_OUVINTES do WBOT_Bloq_OnEvent(SIM_WIDGET("wtWBotTickVelho" .. i), ev, args) end
+	WBOT_Bloq_OnEvent(SIM_WIDGET("wtWBotTick"), ev, args)
+end
 function uiTaskGetTaskList() return PY.task_list() end
 function uiTaskGetTaskInfo(id) return PY.task_info(id) end
 function uiTaskCanFinishTask(id) return PY.task_pode_entregar(id) end
@@ -205,6 +218,9 @@ function SIM_LIGAR_BOLSA()
 	uiBank_GetBankDefaultLineCol = function() return PY.banco_dim() end
 	uiBank_GetBankItemInfoByLineCol = function(i, j) return PY.banco_item(i, j) end
 	uiBank_ItemPutInDefaultBank = function(oid, i, j, npc) PY.guardar(oid, i, j, npc) end
+	uiMailGetList = function() return PY.caixa() end
+	uiMailGetItem = function(i) PY.carta_item(i) end
+	uiMailDeleteMail = function(i) PY.carta_apagar(i) end
 	uiMailCanSendItem = function(oid) return PY.item_info(oid) ~= nil end
 	uiMailSendMail = function(t, para, txt, oid, din) PY.mandar_carta(t, para, txt, oid, din) end
 	layWorld_frmMailEx_CheckButton_OnLClick = function(i) if i == 1 then PY.mostrar_outbox() end end

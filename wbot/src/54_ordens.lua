@@ -19,7 +19,8 @@ WBOT_SEGURA_PERTO = 1.5    -- mais longe que isso do ponto marcado = volta (fora
 WBOT_SEGURA_FOLGA = 5      -- lutando com quem bate nele: no maximo isso longe do ponto
 WBOT_ORDEM_NOMES = {vem = "come to me", segura = "hold position", solta = "free to move", reset = "reset and start",
 	ataca = "attack my target", segue = "follow me on/off", monta = "mount", desce = "dismount", liga = "start", desliga = "stop",
-	recua = "back away", vende = "go sell and come back", correio = "go mail and come back", cancela = "cancel the trip"}
+	recua = "back away", vende = "go sell and come back", correio = "go mail and come back", cancela = "cancel the trip",
+	refaz = "leave the team and join again"}
 WBOT_ORDEM_PRIO = 95          -- acima de WBOT_PRIO_APANHANDO: o alvo mandado vale mesmo com outro mob batendo
 WBOT_ATACA_PROCURA = 30       -- s procurando o alvo mandado (vai ate quem mandou)
 WBOT_RECUA_MIN = 12
@@ -121,6 +122,10 @@ function WBOT_OrdemTick(agora)
 	end
 	if WBOT_Log then pcall(WBOT_Log, "ORDER from " .. de .. ": " .. WBOT_ORDEM_NOMES[ordem]) end
 	if ordem == "reset" then return WBOT_OrdemReset() end
+	if ordem == "refaz" then   -- v2.257
+		local _, _, rid = string.find(l, "\t(%d+)$")
+		return WBOT_RefazMembro(agora, de, tonumber(rid))
+	end
 	local _, _, extra = string.find(l, "\t([^\t]*)$")
 	c, x, y = tonumber(c), tonumber(x), tonumber(y)
 	if ordem == "ataca" then return WBOT_OrdemAtacaComecar(agora, de, tonumber(extra), c, x, y) end
@@ -152,7 +157,7 @@ function WBOT_OrdemTick(agora)
 		uiClientMsg(string.format("WBOT: holding at %d,%d (%s)", math.floor(mx), math.floor(my), de), true)
 		return
 	end
-	pcall(uiUserSetTarget, 0)
+	pcall(WBOT_AlvoSet, 0)
 	WBOT.follow = {nome = de}                   -- viagem propria (teleporte, passagem por NPC, trilha)
 	WBOT.vem = {nome = de, c = tonumber(c), x = tonumber(x), y = tonumber(y), ate = agora + WBOT_VEM_MAX}
 end
@@ -239,8 +244,8 @@ function WBOT_OrdemSegurar(agora)
 		return "luta"
 	end
 	pcall(WBOT_FollowSoltaParado, agora, "holding position")
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
-	if tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid) then pcall(uiUserSetTarget, 0) end
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
+	if tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid) then pcall(WBOT_AlvoSet, 0) end
 	if d > WBOT_SEGURA_PERTO then
 		if WBOT_AstarIr(agora, "ordem:hold", c, S.x, S.y) == "sem" then WBOT_Perseguir(agora, "ordem:hold", c, S.x, S.y) end
 		WBOT_Estado(string.format("Hold: back to %d,%d (%d)", math.floor(S.x), math.floor(S.y), math.floor(d)))
@@ -325,7 +330,7 @@ end
 function WBOT_OrdemAtacar(agora)
 	local A = WBOT.ataca
 	if A == nil then return false end
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 	if A.visto and tid == A.id and thp and thp <= 0 then
 		WBOT_OrdemAtacaFim("target dead")
 		return false
@@ -368,7 +373,7 @@ function WBOT_OrdemRecuaComecar(agora, de, c, x, y)
 	WBOT.loot, WBOT.voltando, WBOT.voltaLuta, WBOT.alvoDono = nil, false, false, nil
 	WBOT_IrFim()
 	WBOT_PerseguirFim()
-	pcall(uiUserSetTarget, 0)
+	pcall(WBOT_AlvoSet, 0)
 	local mc, mx, my = WBOT_Posicao()
 	if mc == nil then return end
 	local _, _, _, _, _, _, _, _, _, _, area = WBOT_FollowLerLuta(agora, de)
@@ -588,7 +593,7 @@ end
 
 -- id do alvo que eu selecionei (Attack); nil = avisa
 function WBOT_TmAlvo()
-	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()   -- @alvo-do-jogo: o que o jogador clicou
 	if id == nil or id == 0 or hp == nil or hp <= 0 or WBOT_IdAmigo(id) then
 		uiClientMsg("WBOT: select the target first, then click Attack", true)
 		return nil
@@ -643,6 +648,9 @@ function WBOT_TmTodosEstado(k)
 end
 
 function WBOT_TmTodos(k)
+	if k == 11 then return WBOT_RefazTime() end           -- v2.257: so o lider ve estes
+	if k > 12 then return WBOT_PickMode(k - 12) end
+	if k == 12 then return end
 	local pode, fora, desfaz = WBOT_TmTodosEstado(k)
 	if table.getn(pode) == 0 then
 		uiClientMsg("WBOT: nobody in the team can do that now", true)

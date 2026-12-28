@@ -10,7 +10,7 @@
 --         7 tela de personagens (mundos)
 
 -- ===================================================================================================== 1. estado
-WCONTA_VERSAO = "2.237"     -- trocado pelo publicar.py
+WCONTA_VERSAO = "2.279"     -- trocado pelo publicar.py
 WCONTA_N = 10               -- contas por pagina
 WCONTA_RELER = 1            -- s entre leituras dos arquivos da lista
 WCONTA_MARGEM = 8           -- px entre o quadro de login e a lista
@@ -157,7 +157,7 @@ end
 
 -- respostas do WBOT.bat: wbot_r_<ficha>.txt, linhas "seq\tcomando\t...". Cada uma e tratada uma vez; o que so vale
 -- numa tela fica guardado ate a tela certa (WCONTA.pend / WMUNDO.pend)
-function WCONTA_Respostas()
+function WCONTA_Respostas(mundo)
 	local novas = {}
 	for _, l in ipairs(WCONTA_Linhas("wbot_r_" .. WCONTA.ficha .. ".txt")) do
 		local p = WCONTA_Campos(l)
@@ -169,6 +169,16 @@ function WCONTA_Respostas()
 		WCONTA.rSeq = n[1]
 		local p = n[2]
 		local cmd = p[2]
+		if cmd == "cartao" then WCARTAO_RESP = p end    -- v2.258: quem vai logar (frm_wbot_cartao.lua)
+		-- v2.272: servidor de login fora do ar: o WBOT.bat espera ele voltar e entra sozinho
+		if cmd == "fora" then
+			local txt = (p[3] == "internet") and "No internet: waiting..." or "Server offline: waiting..."
+			if mundo then
+				WMUNDO.msgFora, WMUNDO.msgAte = "WBOT: " .. txt, WMUNDO.t + 65
+			else
+				WCONTA_Dica(txt, 65)
+			end
+		end
 		if cmd == "senha" or cmd == "entrar" or cmd == "semsenha" then
 			WCONTA.pend = {cmd = cmd, conta = p[3], n = tonumber(p[4]), ok = p[5], motivo = p[5]}
 		elseif cmd == "voltar" or cmd == "mundo" or cmd == "escolha" or cmd == "jogar" then
@@ -576,6 +586,12 @@ function WMUNDO_Lista()
 	return nil
 end
 
+-- v2.272: caixa da fila ("Queue to Login") na tela: o WBOT.bat nao mexe
+function WMUNDO_NaFila()
+	local ok, f = pcall(uiGetglobal, "laySelectChar.frmGameWatting")
+	return ok and f ~= nil and WCONTA_Visivel(f)
+end
+
 function WMUNDO_Norm(s) return string.lower(string.gsub(s or "", "%s", "")) end
 
 -- clique esquerdo (feito pelo WBOT.bat): a lista de mundos so muda de verdade com o clique
@@ -737,9 +753,9 @@ function WMUNDO_Tick(self, delta)
 		WMUNDO.prox = WMUNDO.t + WCONTA_AVISO
 		local w = fr and WMUNDO_Selecionado(l)
 		if w then WLOGIN_MUNDO_ATUAL = w end    -- v2.184: mundo em que este client entra (Start so no mundo certo)
-		local flags = (fr and "L" or "-") .. ((WMUNDO.voltarT and WMUNDO.t - WMUNDO.voltarT > 1.5) and "Q" or "")
+		local flags = (fr and "L" or "-") .. ((WMUNDO.voltarT and WMUNDO.t - WMUNDO.voltarT > 1.5) and "Q" or "") .. (WMUNDO_NaFila() and "F" or "")
 		WCONTA_Enviar("MS\t" .. WCONTA.ficha .. "\t" .. flags .. "\t" .. (w or ""), "M", "aviso")
-		WCONTA_Respostas()
+		WCONTA_Respostas(true)
 	end
 	local P = WMUNDO.pend
 	WMUNDO.pend = nil
@@ -812,6 +828,9 @@ function WMUNDO_Tick(self, delta)
 				WMUNDO.msgAte = WMUNDO.t + 6
 			end
 		end
+	elseif WMUNDO.msgFora then
+		WMUNDO_Status(self, WMUNDO.msgFora)
+		WMUNDO.msgFora = nil
 	elseif WMUNDO.t >= (WMUNDO.msgAte or 0) then
 		WMUNDO_Status(self, nil)
 	end

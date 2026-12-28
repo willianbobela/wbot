@@ -141,8 +141,8 @@ function WBOT_Guarda(agora)
 	end
 	G.logLuta = nil
 	-- ninguem apanhando: nao ataca (solta o alvo vivo que nao esta batendo) e fica do lado dele
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
-	if tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid) then pcall(uiUserSetTarget, 0) end
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
+	if tid and tid ~= 0 and thp and thp > 0 and not WBOT_IdAmigo(tid) then pcall(WBOT_AlvoSet, 0) end
 	WBOT_AlvoLargar("time:guarda")
 	if ad > WBOT_GUARDA_PERTO then
 		WBOT_Perseguir(agora, "guarda", c, alvo.pos[2], alvo.pos[3])

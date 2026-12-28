@@ -40,6 +40,7 @@ PROTOCOLO (um client = uma "ficha", gerada pelo Lua; os arquivos ficam em <ui do
                                       caixas (WBOTX), poe a conta no campo e manda "WBOTJ1"
         "voltar"                      (tela de personagens) a conexao caiu: voltar ao login
         "mundo\t<nome>"               (tela de personagens) escolher este mundo
+        "fora\t<motivo>"              servidor de login fora do ar ("server") ou PC sem internet ("internet"): so aviso
         "escolha"                     (tela de personagens) sem mundo guardado: o jogador escolhe
 
 REGRA DO USUARIO (07/12): nunca entrar sozinho numa tela de login sem acao do jogador. Uma tentativa so nasce de um
@@ -47,11 +48,15 @@ clique na lista (ou do OK manual), do "+ Open" ou de uma queda na escolha do mun
 client entra no jogo (avisos param), quando o jogador troca a conta do campo, ou com "Retry" desligado.
 """
 import os
+import re
+import threading
 import time
 
 # ---------------------------------------------------------------------------------------------------------------- tempos
 CONTA_LOGADA = 4        # s sem aviso de nenhuma tela = entrou no jogo (conta logada naquele client)
 RE_ESPERA = 20          # s ainda no login depois do OK = nao entrou (servidor ocupado, caiu...): tenta de novo
+RE_OCUPADO = (5, 10)    # v2.253: s depois da recusa ("Login server is busy") para tentar de novo: as 5 primeiras / depois
+QJ_ESPERA = 3           # v2.253: s sem aviso do login/mundos para a caixa contar como queda no jogo (tela desconhecida)
 RE_MUNDO_ESPERA = 20    # s ainda na lista de mundos depois de pedir o mundo = pede de novo
 MUNDO_CONFIRMA = 10     # (sem uso desde a v2.181: o mundo vale quando o client entra no jogo)
 JOGAR_ESPERA = 2         # s depois de a lista de mundos sumir: escolhe o personagem e aperta Enter Game
@@ -59,6 +64,15 @@ JOGAR_REPETE = 32        # s (o botao Enter Game tem recarga de 30 s) ainda na t
 JOGAR_VEZES = 4          # vezes
 QUEDA_ENTER = 30        # s: depois de uma queda, Enter na caixa "Connection interrupted" so neste prazo
 SENHA_VALE = 10         # s que a senha fica na memoria do client esperando o WBOTJ; depois e apagada
+SRV_TESTE = 20          # v2.272: s entre um teste de conexao com o servidor de login e o proximo (so com alguem querendo entrar)
+SRV_FALHAS = 2          # testes seguidos sem resposta = servidor fora do ar: ninguem tenta entrar
+SRV_REAL = 600          # s: mesmo "fora do ar", 1 client tenta de verdade (o teste pode estar errado)
+SRV_REAL_VALE = 90      # s que esse client pode insistir
+SRV_PASSO = 3           # s entre um client e outro quando o servidor volta (sem todos no mesmo segundo)
+SRV_AVISO = 60          # s entre os avisos "server offline" na tela do client
+SRV_VOLTA = 900         # s depois de o servidor voltar: as quedas dele nao contam no limite de reaberturas
+MUNDO_VEZES = 6         # v2.272: pedidos do mundo sem resultado (2 min): a conexao morreu, volta ao login
+MASSA_CONTAS, MASSA_JANELA = 4, 180   # quedas de 4 contas em 3 min = queda geral: nao conta no limite de reaberturas
 ENTER_INTERVALO = 2     # s entre Enters na caixa "Connection interrupted"
 ABRIR_INTERVALO = 1.5   # s entre um client e o proximo no "+ Open"
 ABRIR_PRAZO = 180       # s para o client novo do "+ Open" chegar a tela de login
@@ -163,6 +177,50 @@ class Contas:
         except OSError:
             return None
         return melhor and melhor[1]
+
+    def cartoes(self, conta, mundo):
+        """v2.258: personagens dessa conta e mundo (o que entrou por ultimo primeiro) com o arquivo do cartao que o WBOT
+        gravou no jogo (ui/wbot_card_<mundo>_<nome>.txt; "" = ainda nao tem): ["nome>arquivo", ...], no maximo 6."""
+        if not conta or not mundo:
+            return []
+        lista = []
+        try:
+            for e in os.scandir(os.path.join(self.pasta, "misc", "account", conta, mundo)):
+                if e.is_dir():
+                    try:
+                        lista.append((os.path.getmtime(os.path.join(e.path, "client_user.ini")), e.name))
+                    except OSError:
+                        continue
+        except OSError:
+            return []
+        lista.sort(reverse=True)
+
+        def limpo(s):
+            return re.sub("[^A-Za-z0-9]", "_", s)
+        try:
+            cartas = [f for f in os.listdir(self.ui) if f.startswith("wbot_card_") and f.endswith(".txt")]
+        except OSError:
+            cartas = []
+        r = []
+        for _, nome in lista[:6]:
+            arq = "wbot_card_%s_%s.txt" % (limpo(mundo), limpo(nome))
+            if arq not in cartas:
+                # gravado com outro nome de mundo (o jogo nao disse em qual entrou): so se o nome existe numa conta so
+                outros = [f for f in cartas if f.endswith("_%s.txt" % limpo(nome))]
+                arq = outros[0] if len(outros) == 1 and self._quantos_com(nome) == 1 else ""
+            r.append("%s>%s" % (nome, arq))
+        return r
+
+    def _quantos_com(self, nome):
+        n = 0
+        base = os.path.join(self.pasta, "misc", "account")
+        try:
+            for c in os.scandir(base):
+                if c.is_dir():
+                    n += sum(1 for m in os.scandir(c.path) if os.path.isdir(os.path.join(m.path, nome)))
+        except OSError:
+            pass
+        return n
 
     def conta_do_personagem(self, nome, mundo=None):
         """v2.192: (conta, mundo) da pasta misc/account/<conta>/<mundo>/<personagem> (o jogo cria ao entrar). Para o client
@@ -345,6 +403,83 @@ class Contas:
 
 
 # ================================================================================================= canal com o Lua
+class Servidor:
+    """v2.272 (28/12: servidor oficial fora do ar das 02:04 a tarde; 7 clients pediram o mundo 8 mil vezes): testa a
+    conexao com o servidor de login (ip e porta da linha do launcher, ui/wbot_launch.txt) numa thread, sem travar o
+    ajudante. Fora do ar = ninguem tenta; quando responde, os clients entram um de cada vez."""
+
+    def __init__(self, amb, host, porta):
+        self.amb, self.host, self.porta = amb, host, porta
+        self.fora = False
+        self.falhas, self.motivo = 0, ""
+        self.prox, self.th, self.res = 0.0, None, None
+        self.fora_t = self.volta_t = self.real_t = None
+        self.vez_t = 0.0
+        self.errou = 0             # vezes em que um client entrou com o teste dizendo "fora"
+
+    def _testar(self):
+        try:
+            self.res = self.amb.testar_servidor(self.host, self.porta)
+        except Exception as e:
+            self.res = "error %r" % (e,)
+
+    def passo(self, agora):
+        """Colhe o teste e comeca outro. So e chamado quando alguem quer entrar."""
+        if self.th is not None:
+            if self.th.is_alive():
+                return
+            self.th = None
+            r, self.res = self.res, None
+            if r is True:
+                self.falhas = 0
+                if self.fora:
+                    self.fora, self.volta_t, self.real_t = False, agora, None
+                    self.vez_t = agora
+                    self.amb.log("login server is back (%d min offline): entering again, one client at a time"
+                                 % ((agora - self.fora_t) // 60))
+            elif isinstance(r, str) and not r.startswith("error"):
+                self.falhas += 1
+                if not self.fora and self.falhas >= SRV_FALHAS and self.errou < 2:
+                    self.fora, self.fora_t, self.real_t = True, agora, agora
+                    self.amb.log("login server %s:%s is not answering (%s): waiting for it, no more login attempts"
+                                 % (self.host, self.porta, "this PC has no internet" if r == "internet" else "server offline"))
+                self.motivo = r
+        if agora >= self.prox:
+            self.prox = agora + SRV_TESTE
+            self.th = threading.Thread(target=self._testar, daemon=True)
+            self.th.start()
+
+    def pode(self, agora, T):
+        """True = este client pode tentar agora. T = a tentativa dele (dict)."""
+        self.passo(agora)
+        if T.get("real", 0) > agora:
+            return True
+        if self.fora:
+            if agora - self.real_t >= SRV_REAL:
+                self.real_t = agora
+                T["real"] = agora + SRV_REAL_VALE
+                self.amb.log("login server still not answering: one real attempt with", T.get("conta"))
+                return True
+            return False
+        if T.get("fora"):          # esperou a volta: um de cada vez
+            if agora < self.vez_t:
+                return False
+            self.vez_t = agora + SRV_PASSO
+        return True
+
+    def entrou(self, agora):
+        """Um client passou do login: se o teste diz "fora", ele e que esta errado (2 vezes = nao usa mais)."""
+        if not self.fora:
+            return
+        self.fora, self.falhas, self.volta_t = False, 0, agora
+        self.errou += 1
+        self.amb.log("a client logged in while the server test said offline: test ignored" + (
+            " from now on" if self.errou >= 2 else ""))
+
+    def recente(self, agora):
+        return self.fora or (self.volta_t is not None and agora - self.volta_t < SRV_VOLTA)
+
+
 class Canal:
     """Arquivos de pedido (Lua -> WBOT.bat) e de resposta (WBOT.bat -> Lua) de uma ficha."""
 
@@ -392,6 +527,7 @@ class Cliente:
         self.campo = None              # conta no campo Account (ultimo aviso)
         self.conta = None              # conta com que este client entrou / esta entrando
         self.tent = None               # tentativa de login: {"conta", "t", "n", "motivo", "fase", "mundo", "prox"}
+        self.na_fila = False           # v2.272: caixa da fila ("Queue to Login") na tela
         self.lista = False             # lista de mundos na tela
         self.sel_mundo = None          # mundo selecionado na lista (ultimo aviso)
         self.mundo_pend = None         # (conta, mundo, t) a confirmar
@@ -406,6 +542,7 @@ class Cliente:
         self.ult_mundo = {}            # v2.184: conta -> ultimo mundo usado neste client (tentativa ou OK na lista)
         self.qj_n = None               # v2.185: contadores da caixa da queda no jogo e do Re-Login
         self.rl_n = None
+        self.qj_pend = None            # v2.253: caixa "conexao perdida" vista sem saber se foi no jogo ou no login
         self.jogo_enter = None         # (proximo Enter, vezes) na caixa da queda no jogo
         self.jogo_fecha = None         # v2.232: quando fechar o client parado na caixa da queda
         self.relogin_ate = 0.0         # Re-Login pedido: o OK vai ao login mesmo com a opcao desligada
@@ -414,6 +551,7 @@ class Cliente:
         self.setas = None
         self.papel = None              # v2.205: papel do "+ Open" (hell / coleta), gravado em wbot_papel_<ficha>.txt
         self.papel_grav = None
+        self.cong_prox = 0.0
         self.pers = None               # v2.192: personagem no jogo (o Lua do WBOT manda o nome; wbot_client.py)
         self.jogo_t = None             # v2.197: hora em que entrou no jogo
         self.abrir_reativar = None     # v2.196: client reaberto depois que o antigo fechou: {"pers", "mundo"}
@@ -424,11 +562,28 @@ class Cliente:
         self.fim = None                # codigo com que o processo terminou
         self.caixa = False             # Sandboxie
         self.prox_mundo = 0.0
+        self.servidor = None           # v2.272: Servidor (posto pelo Gerente)
+        self.anota_queda = None        # v2.272: Gerente.anotar_queda
         self.nao_reabre = None         # v2.232: Gerente.motivo_nao
         self.fechado = False           # v2.205: o Lua pediu para fechar (app do Hell Print terminou): nao reloga
 
     def log(self, *a):
         self.amb.log(self.pid, *a)
+
+    def espera_servidor(self, agora):
+        """v2.272: True = servidor de login fora do ar (ou ainda nao e a vez deste client): nao tenta."""
+        T, S = self.tent, self.servidor
+        if not S or not T:
+            return False
+        if S.pode(agora, T):
+            return False
+        if not T.get("fora"):
+            T["fora"] = True
+            self.log("login of", T["conta"], "waiting for the login server")
+        if S.fora and self.canal and agora >= T.get("fora_av", 0):
+            T["fora_av"] = agora + SRV_AVISO
+            self.canal.responder("fora", S.motivo)
+        return True
 
     # --- memoria
     def m_ler(self, off, n):
@@ -465,6 +620,14 @@ class Cliente:
             self.ficha = ficha
             self.canal = Canal(self.ui, ficha)
         anterior, self.tela, self.t_aviso = self.tela, ("login" if p[0] == "L" else "mundo"), agora
+        if anterior == "login" and self.tela == "mundo":
+            if self.tent:
+                self.tent["fora"], self.tent["pedidos"] = False, 0     # conexao nova
+            if self.servidor:
+                self.servidor.entrou(agora)
+        self.jogo_fecha = None          # v2.253: o login / a lista de mundos esta na tela: nunca fecha este client
+        if self.qj_pend is not None and agora - self.qj_pend >= 1:
+            self.recusado(agora)
         if p[0] == "L":
             self.flag_ate = 0.0         # v2.185: chegou ao login
             self.queda_t = 0.0          # de volta ao login: nunca mais Enter por causa da queda (Enter aqui = OK vazio)
@@ -477,6 +640,7 @@ class Cliente:
             flags = p[2] if len(p) > 2 else ""
             antes = self.lista
             self.lista = "L" in flags
+            self.na_fila = "F" in flags
             if self.lista and len(p) > 3 and p[3] and self.conta:
                 self.sel_mundo = (self.conta, p[3])
             T = self.tent
@@ -512,6 +676,11 @@ class Cliente:
                 self.pedir_senha(p[1], ok, agora)
             elif cmd == "tentou" and len(p) >= 2:
                 self.iniciar(p[1], agora, "OK pressed")
+            elif cmd == "quem":
+                # v2.258: a tela da fila pergunta quem vai logar: conta, mundo e os personagens com cartao
+                conta = (self.tent and self.tent["conta"]) or self.conta or self.campo or ""
+                mundo = (self.tent and self.tent["mundo"]) or self.mundo_de(conta) or ""
+                self.canal.responder("cartao", conta, mundo, *(self.contas.cartoes(conta, mundo) if self.contas else []))
             elif cmd == "log":
                 self.log("[game]", " ".join(p[1:])[:200])
             elif cmd == "fechar":
@@ -571,6 +740,7 @@ class Cliente:
             return
         T["n"] += 1
         T["t"], T["fase"] = agora, "login"
+        T["fora"], T["pedidos"] = False, 0
         self.conta = T["conta"]
         self.canal.responder("entrar", T["conta"], n, motivo)
         self.log("login of %s: try %d (%s)" % (T["conta"], T["n"], motivo))
@@ -600,12 +770,16 @@ class Cliente:
             self.tent = None
             return
         if T["fase"] in ("abrir", "voltar"):
+            if self.espera_servidor(agora):
+                return
             self.entrar(agora, "opening" if T["fase"] == "abrir" else "reconnecting")
         elif T["fase"] in ("login", "mundo", "jogar") and agora - T["t"] >= RE_ESPERA:
             # v2.191: a volta depois da queda dentro do jogo tenta sem parar (fila, servidor ocupado...)
             if self.contas and not self.contas.retry() and not T.get("reativar"):
                 self.log("login of", T["conta"], "did not go through; Retry is off")
                 self.tent = None
+                return
+            if self.espera_servidor(agora):
                 return
             self.entrar(agora, "still on the login screen")
 
@@ -633,13 +807,31 @@ class Cliente:
         if T["fase"] == "login":
             T["fase"], T["t"] = "mundo", agora
             T["mundo"] = T["mundo"] or self.mundo_de(T["conta"])
+        if T["fase"] == "voltar" and self.lista and T.get("volta_t") and agora - T["volta_t"] >= 65:
+            T["volta_t"] = agora                  # v2.272: o pedido de voltar ao login nao saiu: de novo
+            self.canal.responder("voltar")
+            self.log("still on the world list: back to login again")
+            return
         if T["fase"] != "mundo" or not self.lista or agora < T["prox"]:
+            return
+        if self.na_fila:
+            T["prox"], T["pedidos"] = agora + 5, 0      # v2.272: na fila do servidor: nao mexe
             return
         if not T["mundo"]:
             self.canal.responder("escolha")
             self.log("no world saved for", T["conta"], "(choose it on the list)")
             T["prox"] = agora + 3600
             return
+        if self.espera_servidor(agora):
+            return
+        if T.get("fora") or T.get("pedidos", 0) >= MUNDO_VEZES:
+            # v2.272: a lista de mundos ficou aberta com a conexao morta (28/12: 8 mil OK sem efeito): volta ao login
+            self.log("world list with a dead connection (%s): back to login, then %s -> %s" % (
+                "the server was offline" if T.get("fora") else "%d tries" % T["pedidos"], T["conta"], T["mundo"]))
+            T["fase"], T["t"], T["volta_t"], T["fora"], T["pedidos"] = "voltar", agora, agora, False, 0
+            self.canal.responder("voltar")
+            return
+        T["pedidos"] = T.get("pedidos", 0) + 1
         T["prox"] = agora + RE_MUNDO_ESPERA
         self.canal.responder("mundo", T["mundo"])
         self.log("selecting the world", T["mundo"], "for", T["conta"])
@@ -657,6 +849,8 @@ class Cliente:
             return
         self.m_escrever(D_FLAG_LOGIN, (1 if relogin else 0).to_bytes(4, "little"))
         self.flag_ate = agora + 90
+        if not relogin and conta and self.anota_queda:
+            self.anota_queda(conta, agora)
         if relogin:
             self.jogo_enter = (agora + JOGO_ENTER, 0)
         else:
@@ -684,6 +878,22 @@ class Cliente:
         else:
             self.log("'Connection interrupted' in the game:", conta, "->", mundo, "(character %s)" % (self.pers or "?"))
 
+    def recusado(self, agora):
+        """v2.253 (account18-08, 24/12 23:00): o servidor de login recusa ("Login server is busy now, please try again") e
+        fecha a conexao; o jogo dispara o mesmo evento da queda no mundo (diag+0x1D8). O WBOT.bat tomava por queda no
+        jogo, fechava o client em 5 s e nao reabria. O login continua na tela = recusa: tenta de novo no mesmo client."""
+        self.qj_pend = None
+        n = self.m_ler(D_QJOGO, 4)
+        if n:
+            self.m_escrever(D_OKLOGIN, n)          # essa caixa nao e a do jogo (vale tambem se o WBOT.bat for reaberto)
+        T = self.tent
+        if self.tela != "login" or not T or T["fase"] not in ("login", "mundo", "jogar"):
+            return
+        T["recusas"] = T.get("recusas", 0) + 1
+        espera = RE_OCUPADO[0] if T["recusas"] <= 5 else RE_OCUPADO[1]
+        T["t"] = min(T["t"], agora - RE_ESPERA + espera)
+        self.log("login of %s refused by the server (busy / connection closed), %d time(s)" % (T["conta"], T["recusas"]))
+
     def caixa_aberta(self):
         """v2.232: a caixa da queda apareceu mais vezes do que o OK dela foi a tela de login = ainda esta na tela."""
         n, ok = self.m_ler(D_QJOGO, 4), self.m_ler(D_OKLOGIN, 4)
@@ -692,7 +902,14 @@ class Cliente:
     def fechar_caido(self, agora):
         """v2.232: o OK da caixa da queda. So fecha se vai reabrir; quem saiu por querer nunca chega aqui."""
         self.jogo_fecha = None
+        if self.tela in ("login", "mundo"):
+            return
         if self.saiu or self.amb.saiu_de_proposito(self.pid) or not self.tent or not self.caixa_aberta():
+            # v2.256 (Char39 25/12 04:47: caiu e ficou 1 h na caixa, sem nada no log): diz o motivo
+            self.log("game drop: client left as it is (%s)" % (
+                "marked as Exit Game" if self.saiu or self.amb.saiu_de_proposito(self.pid) else
+                "no login data" if not self.tent else "the box was already answered: %s/%s" % tuple(
+                    int.from_bytes(self.m_ler(k, 4) or b"", "little") for k in (D_QJOGO, D_OKLOGIN))))
             return
         nao = self.nao_reabre(self, agora, True) if self.nao_reabre else "?"
         if nao:
@@ -702,6 +919,40 @@ class Cliente:
             self.log("Ok: closing the disconnected client")
         else:
             self.log("the disconnected client could not be closed")
+
+    def congelado(self, agora):
+        """v2.256: o Lua do WBOT viu que o servidor nao responde (tirou a arma 3 vezes e ela nao saiu do corpo): conexao
+        morta. Fecha este client e reabre a conta, com as mesmas regras da queda no jogo."""
+        if not self.pers or agora < self.cong_prox or self.tela in ("login", "mundo"):
+            return
+        self.cong_prox = agora + 3
+        nome = "".join(ch if ch.isascii() and ch.isalnum() else "_%02x" % ord(ch) for ch in self.pers)
+        arq = os.path.join(self.ui, "wbot_congelado_%s.txt" % nome)
+        try:
+            idade = time.time() - os.path.getmtime(arq)
+            os.remove(arq)
+        except OSError:
+            return
+        if idade > 60 or self.saiu or self.amb.saiu_de_proposito(self.pid):
+            return
+        conta = self.conta_certa()
+        if not conta or not self.contas or not self.contas.senha(conta):
+            self.log(self.pers, "is frozen (the server does not answer):", "account unknown" if not conta
+                     else "no saved password for " + conta, "- not reopening")
+            return
+        self.tent = {"conta": conta, "t": agora, "n": 1, "motivo": "frozen", "fase": "voltar",
+                     "mundo": self.mundo_jogo or self.mundo_de(conta), "prox": 0.0, "so_sel": False, "reativar": True,
+                     "pers": self.pers, "no_jogo": (agora - self.jogo_t) if self.jogo_t else None}
+        nao = self.nao_reabre(self, agora, True) if self.nao_reabre else "?"
+        if nao:
+            self.log(self.pers, "is frozen (the server does not answer): not reopening,", nao)
+            self.tent = None
+            return
+        self.tela = "jogo"
+        self.log(self.pers, "is frozen (the server does not answer): closing the client to open it again")
+        if not self.amb.fechar_client(self.pid):
+            self.log("the frozen client could not be closed")
+            self.tent = None
 
     def conta_certa(self):
         """A conta deste client: a que ele usou no login; senao a da pasta do personagem que esta jogando (client aberto
@@ -760,6 +1011,7 @@ class Cliente:
     # --- passo (a cada volta do ajudante)
     def passo(self, agora):
         self.vigia(agora)
+        self.congelado(agora)
         # v2.185: queda dentro do jogo / Re-Login
         qj, rl = self.m_ler(D_QJOGO, 4), self.m_ler(D_RELOGIN, 4)
         if qj and rl:
@@ -767,7 +1019,7 @@ class Cliente:
             if self.qj_n is None:
                 self.qj_n, self.rl_n = qj, rl
                 if qj and self.caixa_aberta() and self.tela in (None, "jogo"):
-                    self.queda_jogo(agora, False)     # v2.232: WBOT.bat aberto com o client ja parado na caixa
+                    self.qj_pend = agora              # v2.232: WBOT.bat aberto com o client ja parado na caixa
             else:
                 novo_rl = rl != self.rl_n
                 if novo_rl:
@@ -775,7 +1027,10 @@ class Cliente:
                     self.relogin_ate = agora + 60
                 if qj != self.qj_n:
                     self.qj_n = qj
-                    self.queda_jogo(agora, agora < self.relogin_ate)
+                    if agora < self.relogin_ate or self.tela == "jogo":
+                        self.queda_jogo(agora, agora < self.relogin_ate)
+                    else:
+                        self.qj_pend = agora          # v2.253: no login / lista de mundos: espera o proximo aviso
                     self.relogin_ate = 0.0
             if agora >= self.flag_ate and agora >= self.relogin_ate and self.tela in (None, "jogo") and self.contas:
                 # v2.232: o OK da caixa fecha o client (e o Gerente reabre); o Re-Login poe 1 sozinho
@@ -833,6 +1088,9 @@ class Cliente:
                 if M and self.contas and self.contas.guardar_mundo_bot(self.tent["conta"], M):
                     self.log("world of account", self.tent["conta"], "=", M, "(entered by the bot)")
             self.tent = None
+        if self.qj_pend is not None and (self.tela == "jogo" or (self.tela is None and agora - self.qj_pend >= QJ_ESPERA)):
+            self.qj_pend = None
+            self.queda_jogo(agora, False)         # os avisos do login pararam: caiu mesmo dentro do jogo
         if self.papel and self.ficha and self.conta and self.tela == "jogo":
             txt = "%s\t%s\n" % (self.papel, self.conta)
             if txt != self.papel_grav:      # v2.205: o WBOT do client le o papel pela ficha (aba Hell Print)
@@ -854,10 +1112,13 @@ class Gerente:
         self.cli = {}
         self.contas = {}           # ui -> Contas
         self.prox_lista = 0.0
+        self.abrir_T = {"conta": "a new client"}   # v2.272: espera do servidor na fila do "+ Open"
         self.prox_on = 0.0
         self.abrir_vistos, self.abrir_fila, self.abertos, self.abrir_t = {}, [], {}, 0.0
         self.reabrir = {}          # v2.196: conta -> {"pers", "mundo"} do client que fechou sozinho
         self.reabrir_n = {}        # conta -> [horas das reaberturas] (no maximo REABRIR_MAX em REABRIR_JANELA)
+        self.servidores = {}       # v2.272: (host, porta) -> Servidor
+        self.quedas = []           # v2.272: [(t, conta)] das quedas no jogo (queda geral)
         self.reabrir_curtas = {}   # v2.197: conta -> quedas seguidas pouco depois de entrar no jogo
 
     def contas_de(self, pasta):
@@ -865,6 +1126,26 @@ class Gerente:
         if ui not in self.contas:
             self.contas[ui] = Contas(pasta, ui)
         return self.contas[ui]
+
+    def servidor_de(self, pasta):
+        """v2.272: o servidor de login desta pasta (None = endereco desconhecido: tenta sempre, como antes)."""
+        f = getattr(self.amb, "endereco_login", None)
+        e = f(pasta) if f and pasta else None
+        if not e:
+            return None
+        if e not in self.servidores:
+            self.servidores[e] = Servidor(self.amb, *e)
+        return self.servidores[e]
+
+    def anotar_queda(self, conta, agora):
+        self.quedas = [q for q in self.quedas if agora - q[0] < MASSA_JANELA] + [(agora, conta.lower())]
+
+    def queda_geral(self, agora, servidor):
+        """v2.272: o servidor caiu / esta caindo para todos: o limite de reaberturas nao vale (28/12: 7 clients ficaram
+        parados na caixa por causa dele)."""
+        if servidor and servidor.recente(agora):
+            return True
+        return len({c for t, c in self.quedas if agora - t < MASSA_JANELA}) >= MASSA_CONTAS
 
     def cliente(self, pid, h, diag):
         c = self.cli.get(pid)
@@ -879,6 +1160,8 @@ class Gerente:
                 novo.q_n = None
             novo.contas = self.contas_de(pasta) if pasta else None
             novo.nao_reabre = self.motivo_nao
+            novo.anota_queda = self.anotar_queda
+            novo.servidor = self.servidor_de(pasta)
             if c is None:
                 novo.criado = self.amb.criado_em(h)
                 novo.caixa = self.amb.em_sandbox(h)
@@ -915,6 +1198,8 @@ class Gerente:
             return "Sandboxie: open it there"
         if not c.contas.reconectar():
             return "Reconnect is off"
+        if self.queda_geral(agora, c.servidor):
+            return None
         return self.limite(c.tent["conta"], c.tent.get("no_jogo"), agora)
 
     def fechou(self, c, agora):
@@ -956,13 +1241,14 @@ class Gerente:
         k = conta.lower()
         # v2.197: duas quedas seguidas pouco depois de entrar = o servidor esta tirando esse personagem
         ficou = T.get("no_jogo") if queda else ((agora - c.jogo_t) if c.jogo_t else None)
-        nao = self.limite(conta, ficou, agora)
-        self.reabrir_curtas[k] = self.reabrir_curtas.get(k, 0) + 1 if ficou is not None and ficou < REABRIR_CURTO else 0
+        geral = self.queda_geral(agora, c.servidor)
+        nao = None if geral else self.limite(conta, ficou, agora)
+        self.reabrir_curtas[k] = 0 if geral else self.reabrir_curtas.get(k, 0) + 1 if ficou is not None and ficou < REABRIR_CURTO else 0
         if nao:
             c.log("client of", conta, "closed: not reopening,", nao)
             return
         hs = [x for x in self.reabrir_n.get(k, []) if agora - x < REABRIR_JANELA]
-        self.reabrir_n[k] = hs + [agora]
+        self.reabrir_n[k] = hs if geral else hs + [agora]
         self.reabrir[k] = {"pers": c.pers, "mundo": mundo}
         self.abrir_fila.append((conta, C, mundo, None))
         self.abrir_t = max(self.abrir_t, agora + REABRIR_ESPERA)
@@ -989,6 +1275,11 @@ class Gerente:
                 if txt.startswith(b"M"):
                     c.aviso(txt[1:].decode("utf-8", "replace"), agora)
             c.passo(agora)
+        # v2.272: enquanto alguem quer entrar, testa o servidor de login (SRV_TESTE)
+        quer = {c.servidor for c in self.cli.values() if c.servidor and c.tent}
+        quer |= {self.servidor_de(x[1].pasta) for x in self.abrir_fila[:1]}
+        for S in quer - {None}:
+            S.passo(agora)
         if agora >= self.prox_lista:
             self.prox_lista = agora + 15
             for ct in self.contas.values():
@@ -1033,6 +1324,13 @@ class Gerente:
                 else:
                     self.abrir_fila.append((conta, ct, mundo, papel))
         if self.abrir_fila and agora >= self.abrir_t:
+            S = self.servidor_de(self.abrir_fila[0][1].pasta)
+            if S and not S.pode(agora, self.abrir_T):       # v2.272: servidor fora do ar: abre quando voltar
+                if not self.abrir_T.get("fora"):
+                    self.abrir_T["fora"] = True
+                    self.amb.log("opening clients: waiting for the login server (%d in line)" % len(self.abrir_fila))
+                return
+            self.abrir_T = {"conta": "a new client", "fora": self.abrir_T.get("fora") and len(self.abrir_fila) > 1}
             conta, ct, mundo, papel = self.abrir_fila.pop(0)
             volta = self.reabrir.pop(conta.lower(), None)
             if volta is not None and conta.lower() in logadas:

@@ -320,11 +320,31 @@ end
 
 -- algum campo com item (ou a opcao "qualquer item da bolsa")
 function WBOT_EncTemItem()
+	if WBOT_EncListaCheia() then return true end
+	return WBOT_GetCfg("WBotEncBag") == "1" or WBOT_EncPadrao()[1] ~= nil
+end
+
+function WBOT_EncListaCheia()
 	for i = 1, WBOT_ENC_SLOTS do
 		local o, c = WBOT_EncSlot(i)
 		if o or (c and c ~= 0) then return true end
 	end
-	return WBOT_GetCfg("WBotEncBag") == "1"
+	return false
+end
+
+-- v2.276 (Char35 e o time, energia 3292/3292 e "nothing to enhance"): parte 2 vazia = encanta os itens da parte 1 (arma e
+-- depois os assistentes); parte 1 vazia tambem = a arma que esta no corpo
+function WBOT_EncPadrao()
+	local t = {}
+	for i = 1, WBOT_ENC_FIX_N do
+		local o, c = WBOT_EncFixSlot(i)
+		if o or (c and c ~= 0) then table.insert(t, {o, c}) end
+	end
+	if t[1] == nil and EV_EQUIP_PART_MAINTRUMP ~= nil and uiItemGetCurEquipItemByPart then
+		local ok, o, c = pcall(uiItemGetCurEquipItemByPart, EV_EQUIP_PART_MAINTRUMP)
+		if ok and o and o ~= 0 then t[1] = {o, c} end
+	end
+	return t
 end
 
 -- o item (id ou tipo) esta num dos campos? (a bolsa cheia nunca vende nem guarda)
@@ -536,6 +556,16 @@ function WBOT_EncEscolher(agora, soOlhar)
 			end
 		end
 	end
+	if not WBOT_EncListaCheia() then                     -- v2.276
+		for _, p in ipairs(WBOT_EncPadrao()) do
+			local id, parte = WBOT_EncResolver(p[1], p[2])
+			if id then
+				achou = true
+				if not vistos[id] and livre(id) then return id, p[2], parte, -1 end
+				vistos[id] = true
+			end
+		end
+	end
 	if WBOT_GetCfg("WBotEncBag") == "1" and uiItemUpdate_CheckUpdateWeaponItem then
 		local lst = WBOT_BolsaItens()
 		for _, it in ipairs(lst) do
@@ -557,6 +587,7 @@ function WBOT_EncSig()
 		local o, c = WBOT_EncSlot(i)
 		table.insert(t, tostring(o) .. ":" .. tostring(c))
 	end
+	for _, p in ipairs(WBOT_EncPadrao()) do table.insert(t, tostring(p[2])) end   -- v2.276
 	return table.concat(t, ",") .. (WBOT_GetCfg("WBotEncBag") == "1" and "b" or "")
 end
 
@@ -685,7 +716,7 @@ function WBOT_EncTick()
 			end
 			if agora - (E.forcarDesde or agora) < WBOT_ENC_PARADO then return end   -- v2.138: 5 -> 2 s
 			if WBOT.ligado and WBOT_EncLutando(agora) then return end
-			-- v2.183 (log do Char3001: comecou no meio de "Taking next quest: The Test of Green Scarp" e a quest ficou de
+			-- v2.183 (log do Char33: comecou no meio de "Taking next quest: The Test of Green Scarp" e a quest ficou de
 			-- fora): pegando/entregando quest, espera terminar
 			if WBOT.ligado and WBOT_QuestOcupado and WBOT_QuestOcupado(agora) then return end
 			E.pronto = agora
@@ -951,7 +982,7 @@ WBOT_ENC_TAREFA_MAX = 60    -- v2.139: s maximos da tarefa depois de parado (tir
 
 -- v2.138: alvo vivo e em batalha (o pedido de encantar espera a luta acabar)
 function WBOT_EncLutando(agora)
-	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
 	local vivo = id and id ~= 0 and hp and hp > 0 and not (WBOT_IdAmigo and WBOT_IdAmigo(id))
 	return (vivo and WBOT_EmBatalha(agora)) or agora < (WBOT.hpCaiuAte or 0)
 end
@@ -1064,6 +1095,11 @@ end
 
 function WBOT_ArmaDaBolsa()
 	local A = WBOT.enc and WBOT.enc.alvo
+	-- v2.266: a arma que o 55_destrava acabou de tirar, e nao outra igual da bolsa
+	if WBOT.peca and WBOT.peca.nome == "MAINTRUMP" then
+		local oid = WBOT_PecaNaBolsa(WBOT.peca)
+		if oid then return oid, WBOT.peca.cls end
+	end
 	local cands = {}
 	local fo, fc = WBOT_EncFixSlot(1)   -- v2.200: a arma do slot fixo primeiro
 	if fc and fc ~= 0 then table.insert(cands, {fo, fc}) end
@@ -1089,6 +1125,7 @@ end
 
 -- true = sem arma e cuidando disso (o tick nao luta nem puxa mob); false = segue
 function WBOT_ArmaGuarda(agora)
+	if WBOT_GuardTirando() then return false end   -- v2.277: mandando tudo ao guardador
 	local id, cls = WBOT_ArmaSlot()
 	if id == nil then return false end
 	local G = WBOT.arma or {}

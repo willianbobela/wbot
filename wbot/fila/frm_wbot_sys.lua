@@ -40,6 +40,91 @@ function WSYS_Tick(self, delta)
 	if WSYS_MSG_REAL and uiClientMsg ~= WSYS_Msg then uiClientMsg = WSYS_Msg end
 	pcall(WSYS_Hell)
 	pcall(WSYS_Chegou)
+	WSYS.self = self
+	local ok, e = pcall(WSYS_Cartao)
+	if not ok and WSYS.erroCartao == nil then
+		WSYS.erroCartao = tostring(e)
+		if WCONTA_Log then pcall(WCONTA_Log, "character card error: " .. WSYS.erroCartao) end
+	end
+end
+
+-- v2.262 (print do usuario: cartao do Char40 vazio; ele jogou a tarde sem carregar o WBOT): com o WBOT fechado quem grava
+-- o cartao e daqui, com o mesmo codigo (ui/frm_wbot_grava.lua = src/56_cartao.lua) num ambiente proprio: as globais WBOT*
+-- do jogo continuam nil e o -wbot carrega como sempre. Com o WBOT aberto, ele mesmo grava.
+function WSYS_CartaoTime()
+	local T = {membros = {}, temTime = false}
+	local ok, nome, party = pcall(uiGetMyInfo, "Role")
+	local ok2, nivel = pcall(uiGetMyInfo, "Exp")
+	local G = getfenv(0)
+	local function classe(p)
+		for _, c in ipairs({{"EV_PARTY_BH", "fada", "Fairy"}, {"EV_PARTY_EM", "mago", "Wizard"}, {"EV_PARTY_FM", "monge", "Monk"},
+				{"EV_PARTY_QC", "assassino", "Assassin"}, {"EV_PARTY_XQ", "tamer", "Tamer"}}) do
+			if p ~= nil and G[c[1]] == p then return c[2], c[3] end
+		end
+		return nil, "?"
+	end
+	local ch, cn = classe(ok and party or nil)
+	T.eu = {nome = ok and nome or "?", nivel = ok2 and tonumber(nivel) or nil, chave = ch, classe = cn}
+	for i = 1, 4 do
+		local okM, _, _, cap, _, _, _, mn, lv, mp = pcall(uiTeamGetMemberInfo, i)
+		if okM and mn ~= nil and tostring(mn) ~= "" then
+			local _, c2 = classe(mp)
+			table.insert(T.membros, {nome = tostring(mn), nivel = tonumber(lv), classe = c2, lider = cap == true or (type(cap) == "number" and cap ~= 0)})
+			T.temTime = true
+		end
+	end
+	return T
+end
+
+function WSYS_Cartao()
+	if WBOT_CartaoTick ~= nil then WSYS.card = nil; return end      -- o WBOT esta carregado: ele grava
+	if WSYS.t < (WSYS.cardProx or 0) or io == nil or setfenv == nil or loadfile == nil then return end
+	WSYS.cardProx = WSYS.t + 5
+	local okL, lay = pcall(uiGetglobal, "laySelectChar")
+	if okL and lay and lay:getVisible() then WSYS.cardDesde = nil; return end
+	local ok, eu = pcall(uiGetMyInfo, "Role")
+	if not ok or type(eu) ~= "string" or eu == "" then WSYS.cardDesde = nil; return end
+	WSYS.cardDesde = WSYS.cardDesde or WSYS.t
+	if WSYS.t - WSYS.cardDesde < 9 then return end          -- deixa o personagem carregar
+	local E = WSYS.card
+	if E == nil then
+		if WSYS.cardFalhou then return end
+		local dir = WCONTA_DIR or WLOGIN_DIR or "ui/"
+		local f, erro = loadfile(dir .. "frm_wbot_grava.lua")
+		if f == nil then WSYS.cardFalhou = true; error(erro or "frm_wbot_grava.lua not found") end
+		local G = getfenv(0)
+		E = {WBOT = {}, WBOT_CFG_DIR = dir}
+		E._G = E
+		setmetatable(E, {__index = G})
+		E.WBOT_CfgNome = function()
+			local ok2, n = pcall(uiGetMyInfo, "Role")
+			if ok2 and n ~= nil and n ~= "" then return tostring(n) end
+			return nil
+		end
+		E.WBOT_BestMundoNome = function()
+			local w = WLOGIN_MUNDO_ATUAL
+			if (w == nil or w == "") and uiGetConfigureEntry then
+				local ok2, v = pcall(uiGetConfigureEntry, "User", "LastLoginServer")
+				if ok2 then w = v end
+			end
+			return tostring(w or "")
+		end
+		E.WBOT_EncantandoEu = function() return false end
+		E.WBOT_BestCaveAqui = function() return nil end
+		E.WBOT_BestAreaAqui = function() return "?" end
+		E.WBOT_Posicao = function()
+			local c, x, y = uiWorldMap_GetSelfCurSceneInfo()
+			if c == nil or x == nil or y == nil then return nil end
+			return c, x, y
+		end
+		E.WBOT_Filho = function(n) return SAPI.GetChild(WSYS.self, n) end
+		E.WBOT_Log = function(t) if WCONTA_Log then WCONTA_Log(t) end end
+		setfenv(f, E)
+		f()
+		WSYS.card = E
+	end
+	E.WBOT.time = WSYS_CartaoTime()
+	E.WBOT_CartaoTick(WSYS.t)
 end
 
 -- v2.233: entrou no mundo pelo WBOT.bat (volta da queda) ou pelo Auto enter: 3 s com o nome do personagem conhecido =

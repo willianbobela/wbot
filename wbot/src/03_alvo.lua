@@ -12,6 +12,42 @@
 -- proteger o alvo escolhido pelo time, e o modo Quest lia isso como "apanhando": o membro alternava entre "Sync: helping
 -- the leader" e "Fighting attackers first" a cada segundo (v1.190, testes do simulador).
 
+-- ===== v2.238: UNICO lugar que fala com o jogo sobre o alvo =====
+-- (print do usuario na espiral da Snake Cave e codigo do client: uiUserSetTarget so aceita id > 0; com 0 grava o erro
+-- "vTargetId > 0" e nao faz nada). O bot "soltava" o alvo com 0 em mais de 50 lugares, o jogo continuava com o mob
+-- selecionado e o tick seguinte o via vivo de novo: "Skipping unreachable target" por 60 s, corpo da fila sem abrir.
+-- Agora WBOT_AlvoSet(0) marca o mob como solto e WBOT_AlvoInfo() responde "sem alvo" enquanto o jogo ainda o mostrar,
+-- ate o TAB, outro alvo ou a morte dele. O jogo continua com ele selecionado de proposito: o proximo TAB passa ao
+-- seguinte em vez de voltar ao mais perto.
+function WBOT_AlvoInfo()
+	local id, nome, nivel, a, b, c, d, icone, hp, maxhp = uiUserGetTargetInfo()
+	if WBOT.alvoSolto then
+		if id ~= WBOT.alvoSolto or not WBOT.ligado or (tonumber(hp) or 0) <= 0 then WBOT.alvoSolto = nil else return 0 end
+	end
+	return id, nome, nivel, a, b, c, d, icone, hp, maxhp
+end
+
+function WBOT_AlvoSet(id)
+	if id ~= nil and id ~= 0 then
+		WBOT.alvoSolto = nil
+		uiUserSetTarget(id)
+		return
+	end
+	local tid, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	if tid == nil or tid == 0 then return end
+	if (tonumber(hp) or 0) > 0 then
+		-- largado vivo: nao e "matei" nem corpo para abrir
+		if WBOT.alvoLuta == tid then WBOT.alvoLuta = nil end
+		if WBOT.ultimoAlvo == tid then WBOT.ultimoAlvo = nil end
+		WBOT.alvoSolto = tid
+	end
+end
+
+function WBOT_AlvoTab()
+	WBOT.alvoSolto = nil
+	uiSendTestEvent("TargetNearestEnemy")
+end
+
 WBOT_PRIO_APANHANDO = 90   -- mob batendo em mim (HP caindo)
 WBOT_PRIO_TIME = 70        -- ordem do time: ajudar o lider, Follow, time na cave, Defend
 WBOT_PRIO_ACAO = 60        -- acao da rota da cave (boss, matar), duelo de quest
@@ -24,7 +60,7 @@ function WBOT_AlvoDono(agora)
 	local d = WBOT.alvoDono
 	if d == nil then return nil end
 	if agora >= d.ate then WBOT.alvoDono = nil return nil end
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 	if tid ~= d.id or thp == nil or thp <= 0 then WBOT.alvoDono = nil return nil end
 	return d
 end
@@ -63,24 +99,37 @@ function WBOT_Apanhando(agora)
 	return agora < (WBOT.hpCaiuAte or 0)
 end
 
+-- v2.239 (usuario: "o fight back parou de funcionar na cave"): mob que eu estou ferindo (a vida dele caiu nos ultimos
+-- WBOT_FERINDO s) = briga em andamento: os filtros da cave nao largam no meio so porque ele ficou uns segundos sem me
+-- acertar. Mob inalcancavel nao entra: a vida dele nao cai.
+WBOT_FERINDO = 5
+function WBOT_AlvoFerindo(agora, id)
+	return id ~= nil and id ~= 0 and WBOT.followTId == id and agora - (WBOT.followTCaiu or -999) < WBOT_FERINDO
+end
+
 -- pede um alvo. id de outro client sempre passa por WBOT_AlvoDeOutro (aliado nunca vira alvo). true = alvo e meu agora
 function WBOT_AlvoPedir(agora, fonte, prio, id, segundos, motivo)
 	id = tonumber(id)
 	if id == nil or id == 0 then return false end
 	if WBOT_IdAmigo and WBOT_IdAmigo(id) then return false end
 	if WBOT.alvoBloq and (WBOT.alvoBloq[fonte] or 0) > agora then return false end   -- bloqueada pelo vigia
+	if WBOT_ParedeId(agora, id) then return false end   -- v2.279
 	local d = WBOT_AlvoDono(agora)
 	if d and d.id ~= id and d.prio > prio then return false end
 	-- apanhando: so ordem de prioridade maior que "apanhando" tira o mob que esta batendo
-	local tid, _, _, _, _, _, _, _, thp = uiUserGetTargetInfo()
+	local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
 	if WBOT_Apanhando(agora) and tid and tid ~= 0 and tid ~= id and thp and thp > 0 and prio < WBOT_PRIO_APANHANDO then
 		return false
 	end
-	if tid ~= id then pcall(uiUserSetTarget, id) end
-	local nid, nnome, _, _, _, _, _, _, nhp = uiUserGetTargetInfo()
+	if tid ~= id then pcall(WBOT_AlvoSet, id) end
+	local nid, nnome, _, _, _, _, _, _, nhp = WBOT_AlvoInfo()
 	if nid ~= id or nhp == nil or nhp <= 0 then return false end
 	if WBOT_MobNunca(nnome) then   -- v2.202: nunca ataca (nem pedido do time)
-		pcall(uiUserSetTarget, 0)
+		pcall(WBOT_AlvoSet, 0)
+		return false
+	end
+	if WBOT_ParedeCorta(agora, id, nnome, nhp) then   -- v2.279: do outro lado da parede da cave
+		pcall(WBOT_AlvoSet, 0)
 		return false
 	end
 	WBOT.alvoDono = {fonte = fonte, prio = prio, id = id, ate = agora + (segundos or 1.5), motivo = motivo}

@@ -399,8 +399,8 @@ function WBOT_HellIrNpc(agora, F, loc, rotulo)
 	if c == loc[1] then d = WBOT_QDist(loc) end
 	if d > WBOT_Q_PERTO_NPC then
 		F.npcE = nil
-		local id = uiUserGetTargetInfo()
-		if id and id ~= 0 then pcall(uiUserSetTarget, 0) end
+		local id = WBOT_AlvoInfo()
+		if id and id ~= 0 then pcall(WBOT_AlvoSet, 0) end
 		WBOT_QIr(agora, loc)
 		return d
 	end
@@ -622,7 +622,7 @@ end
 function WBOT_HellDanoDentro(agora, F)
 	local c, x, y = WBOT_Posicao()
 	WBOT.ini = F.ini
-	local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
+	local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
 	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0
 	if vivo or agora < (WBOT.hpCaiuAte or 0) then F.lutaT = agora end
 	local luta = agora - (F.lutaT or -99) < 3

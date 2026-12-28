@@ -380,6 +380,7 @@ end
 
 -- "Mail to": o nome so fica gravado com a caixa "Save name" marcada
 function WBOT_CorreioNome()
+	if WBOT.bolsa and WBOT.bolsa.gear then return WBOT.bolsa.gear.dest end   -- v2.277
 	local eb = WBOT_Filho("ebCorreio")
 	local n = eb and eb:getText()
 	if type(n) ~= "string" or n == "" then n = WBOT_GetCfg("WBotCorreio") end
@@ -459,9 +460,43 @@ function WBOT_VendeLinha(tipo)
 	return 0
 end
 
+-- v2.252: com a venda em toda volta da cave, "Others" branco marcado venderia as pocoes em uso: item que esta num atalho
+-- (qualquer barra), pocao da mesma familia de uma dos atalhos e a racao do pet (com a caixa dela ligada) nunca sao vendidos
+function WBOT_EmUso(cid)
+	local agora = WBOT_Agora()
+	local U = WBOT.emUso
+	if U == nil or agora >= U.ate or agora < U.ate - 5 then
+		U = {ate = agora + 5, id = {}, fam = {}}
+		local l = WBOT_ListaAtalhos()
+		for g = 1, 3 do          -- paginas escondidas da barra principal tambem
+			local grupo = uiGetglobal("layWorld.frmSystemButtonEx.MainBarShortcutGroup" .. g)
+			if grupo then for i = 1, 10 do table.insert(l, {grupo, i}) end end
+		end
+		for _, v in ipairs(l) do
+			local bt = SAPI.GetChild(v[1], "btShortcut" .. v[2])
+			local ok, tipo, c = pcall(function() return bt:Get(EV_UI_SHORTCUT_TYPE_KEY), bt:Get(EV_UI_SHORTCUT_CLASSID_KEY) end)
+			c = ok and (EV_SHORTCUT_OBJECT_ITEM == nil or tipo == EV_SHORTCUT_OBJECT_ITEM) and tonumber(c or 0) or 0
+			if c ~= 0 then
+				U.id[c] = true
+				local p = WBOT_PotItemInfo(c)
+				if p then U.fam[p[1]] = true end
+			end
+		end
+		WBOT.emUso = U
+	end
+	if U.id[cid] then return true end
+	local p = WBOT_PotItemInfo(cid)
+	if p and U.fam[p[1]] then return true end
+	if WBOT_GetCfg("WBotPet") == "1" then
+		local cls = uiItemGetItemClassInfoByTableIndex(cid)
+		if cls and cls.Type == WBOT_Constante("EV_ITEM_TYPE_PETFOOD", 70) then return true end
+	end
+	return false
+end
+
 function WBOT_VendeItem(it, marcados)
 	if it.cid == nil or not WBOT_ItemVendavel(it.cid) or WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid)
-		or WBOT_BolsaItemEnc(it) or WBOT_ItemConjunto(it.cid) then return false end   -- v2.204: conjunto nunca
+		or WBOT_BolsaItemEnc(it) or WBOT_ItemConjunto(it.cid) or WBOT_EmUso(it.cid) or WBOT_GuardProtege(it) then return false end   -- v2.204: conjunto nunca
 	local cls = uiItemGetItemClassInfoByTableIndex(it.cid)
 	if cls == nil then return false end
 	local linha = WBOT_VendeLinha(cls.Type)
@@ -481,7 +516,7 @@ function WBOT_BolsaPorque(lst)
 		n.total = n.total + 1
 		if it.cid == nil then n.semInfo = n.semInfo + 1
 		elseif not WBOT_ItemVendavel(it.cid) then n.naoVende = n.naoVende + 1
-		elseif WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid) then n.grade = n.grade + 1
+		elseif WBOT_BancoTem(it.cid) or WBOT_NaoVendeTem(it.cid) or WBOT_EmUso(it.cid) then n.grade = n.grade + 1
 		elseif WBOT_ItemConjunto(it.cid) then n.nunca = n.nunca + 1   -- v2.204
 		elseif WBOT_BolsaItemEnc(it) then n.enc = n.enc + 1
 		else
@@ -503,7 +538,7 @@ function WBOT_BolsaPorque(lst)
 	local d = {}
 	for k, v in pairs(desm) do table.insert(d, k .. "x" .. v) end
 	table.sort(d)
-	return string.format("%d items: %d not bought by NPC (item.csv), %d weapon/talisman, %d in Never sell/Warehouse grid, "
+	return string.format("%d items: %d not bought by NPC (item.csv), %d weapon/talisman, %d in Never sell/Warehouse grid or on a hotkey, "
 		.. "%d Enhance item, %d plus/unknown color, %d no item info; row:color not marked: %s",
 		n.total, n.naoVende, n.nunca, n.grade, n.enc, n.plus, n.semInfo, table.concat(d, " "))
 end
@@ -532,6 +567,7 @@ end
 
 -- v2.118: itens da grade "Mail items" (o item do Enhance nunca)
 function WBOT_BolsaParaCorreio(lst, forca)
+	if WBOT.bolsa and WBOT.bolsa.gear then return WBOT_GuardParaCorreio(lst) end   -- v2.277: equipamento para o guardador
 	local r = {}
 	if not forca and not WBOT_CorreioLigado() then return r end
 	for _, it in ipairs(lst) do
@@ -540,18 +576,116 @@ function WBOT_BolsaParaCorreio(lst, forca)
 	return r
 end
 
+-- ===== v2.251 (pedido do usuario): vender do lado de fora da cave =====
+-- Toda cave tem um NPC de compra e venda perto da porta (Snake Cave 9 passos, Happiness Hall 11, Fantasy Palace 5). O cave
+-- run nunca vendia, e o "Go sell" de dentro da cave gastava o Token ate Stone City. Agora: saiu da cave com a bolsa cheia
+-- ou quase (ate WBOT_BOLSA_SAIDA_LIVRES espacos), ou alguem que me segue assim = vende no NPC mais perto da porta antes de
+-- seguir (quest, reset, proxima volta); e o "Go sell" de dentro sai pela porta.
+WBOT_BOLSA_SAIDA_LIVRES = 6
+WBOT_BOLSA_SAIDA_VALE = 20       -- s depois de sair em que o cave run para para vender
+WBOT_BOLSA_SAIDA_PEDIDO = 60     -- s depois de sair em que quem segue pede (e o lider aceita)
+WBOT_BOLSA_SAIDA_TIME = 60       -- s no maximo esperando o time vender na porta
+WBOT_BOLSA_SAIDA_LONGE = 700      -- mais longe que isso da porta nao compensa: segue com a bolsa cheia
+WBOT_BOLSA_SAIDA_MAX = 400       -- s no maximo andando ate a porta (Go sell de dentro)
+
+-- a cada tick: sai de uma cave = marca a hora
+function WBOT_BolsaPorta(agora, c)
+	if c == nil then return end
+	if c ~= WBOT_GQ_CENA and WBOT_FollowEhCave(c) then
+		WBOT.bolsaCave, WBOT.bolsaSaiuT = c, nil
+	elseif WBOT.bolsaCave then
+		WBOT.bolsaCave = nil
+		WBOT.bolsaSaiuT = agora
+		WBOT.bolsaProx, WBOT.bolsaSemAte, WBOT.bolsaPedProx, WBOT.bolsaPedidoSemAte = 0, nil, 0, nil
+	end
+end
+
+function WBOT_BolsaSaiu(agora, s)
+	return WBOT.bolsaSaiuT ~= nil and agora - WBOT.bolsaSaiuT <= (s or WBOT_BOLSA_SAIDA_VALE)
+end
+
+-- cheia; logo depois de sair de uma cave, quase cheia ja conta
+function WBOT_BolsaPrecisa(agora)
+	local lst, livres, total = WBOT_BolsaItens()
+	local lim = WBOT_BolsaSaiu(agora, WBOT_BOLSA_SAIDA_PEDIDO) and WBOT_BOLSA_SAIDA_LIVRES or 0
+	return total > 0 and livres <= lim, lst
+end
+
+-- 1 = sigo alguem, com "Sell items with followed" e a bolsa (quase) cheia de coisa para vender: vai no meu arquivo
+function WBOT_BolsaQuero(agora)
+	if agora < (WBOT.bolsaQueroProx or 0) then return WBOT.bolsaQuero or 0 end
+	WBOT.bolsaQueroProx, WBOT.bolsaQuero = agora + 3, 0
+	if WBOT.ligado and WBOT_FollowLigado() and WBOT_FollowBolsaLigado("vender") then
+		local lst, livres, total = WBOT_BolsaItens()
+		if total > 0 and livres <= WBOT_BOLSA_SAIDA_LIVRES and table.getn(WBOT_BolsaParaVender(lst, true)) > 0 then WBOT.bolsaQuero = 1 end
+	end
+	return WBOT.bolsaQuero
+end
+
+-- v2.251 (pedido do usuario: "vender no ato de pegar/entregar a quest de reputation, esse NPC compra e vende"): o
+-- Reputation Merchant da quest da cave (406 na Snake Cave, 414 na Happiness Hall) compra itens?
+function WBOT_BolsaRepCompra()
+	local o = WBOT_GqRepu() and WBOT_GqLocal("rep")
+	if not o then return false end
+	for _, n in ipairs(WBOT_BolsaDado(WBOT_NPC_FUNC_O, WBOT_NPC_FUNC_N) or {}) do
+		if n[1] == o[5] and n[6] == "shop" and n[3] == o[1] and math.abs(n[4] - o[2]) + math.abs(n[5] - o[3]) <= 20 then return true end
+	end
+	return false
+end
+
+-- o lider vai passar nele agora para entregar: a porta fica para as outras caves
+function WBOT_BolsaVendeNoRep(agora)
+	local run = WBOT.caveRun
+	if run == nil or not WBOT_GqLigado(run) or not WBOT_BolsaRepCompra() then return false end
+	if run.gq and run.gq.fase == 6 then return true end
+	local _, pronta = WBOT_GqEu(true)
+	for _, a in ipairs(WBOT_GqSeguidores(agora)) do pronta = pronta or a.prontaR end
+	return pronta == true
+end
+
+-- no Reputation Merchant, com a quest dele feita (pega ou entregue): vende o que houver (WBOT_BOLSA_REP_MIN itens) e
+-- espera quem me segue vender; uma vez por visita. true = comecou
+WBOT_BOLSA_REP_MIN = 3
+function WBOT_BolsaNoRep(agora, g)
+	if g.vendeu == g.id then return false end
+	g.vendeu = g.id
+	if not WBOT_BolsaLigada() or not WBOT_BolsaRepCompra() or WBOT_QDist(WBOT_GqLocal("rep")) > 15 then return false end
+	local lst = WBOT_BolsaItens()
+	local quer = WBOT_BolsaTimeQuer(agora)
+	if table.getn(WBOT_BolsaParaVender(lst)) < WBOT_BOLSA_REP_MIN and quer == nil then return false end
+	local s = WBOT_GqSeguidores(agora)
+	if WBOT_BolsaIrAgora("vender", {escolta = quer or (s[1] and s[1].nome), quiet = true}) ~= true then return false end
+	WBOT.bolsa.auto, WBOT.bolsa.porta = true, true
+	return true
+end
+
+-- nome de quem me segue e precisa vender
+function WBOT_BolsaTimeQuer(agora)
+	local me = WBOT_CfgNome()
+	for _, nome in ipairs(WBOT_BolsaTimeMembros()) do
+		local st = WBOT_BolsaTimeLer(agora, nome)
+		if st and st[3] == me and st[5] then return nome end
+	end
+	return nil
+end
+
 -- NPC mais perto com a funcao (shop/bank/mail) -> {cena, x, y, nome, tipo}; outro mapa conta +100000
 function WBOT_BolsaNpc(func)
 	local tab = WBOT_BolsaDado(WBOT_NPC_FUNC_O, WBOT_NPC_FUNC_N) or {}
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return nil end
 	if c == WBOT_GQ_CENA then c, x, y = WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3] end   -- v2.235: Guild Demesne: sai pelo Janitor
+	-- v2.251: dentro da cave conta a partir da porta, do lado de fora; perto da porta, pela distancia andando
+	local porta = WBOT_BolsaSaiu(WBOT_Agora())
+	local e = WBOT_FollowEhCave(c) and WBOT_CAVES and WBOT_CAVES[c] and WBOT_CAVES[c][1]
+	if e then c, x, y, porta = e[4], e[5], e[6], true end
 	local melhor, md = nil, nil
 	local agora = WBOT_Agora()
 	WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
 	for _, n in ipairs(tab) do
 		if n[6] == func and (WBOT.bolsaNpcRuim[n[1] .. ":" .. n[4] .. ":" .. n[5]] or 0) <= agora then
 			local d = math.sqrt((n[4] - x) * (n[4] - x) + (n[5] - y) * (n[5] - y))
+			if porta and n[3] == c and d < 500 then d = WBOT_DistAndando(c, x, y, n[4], n[5]) or d end   -- v2.251
 			if n[3] ~= c then d = d + 100000 end
 			if WBOT_FollowNaCave and WBOT_FollowNaCave(n[3]) then d = d + 1000000 end
 			if md == nil or d < md then melhor, md = n, d end
@@ -704,6 +838,7 @@ function WBOT_BolsaProxFase(B, agora)
 			B.correio = {}
 			for _, it in ipairs(WBOT_BolsaParaCorreio(lst, forca)) do B.correio[it.oid] = it.cid end
 			for _ in pairs(B.correio) do tem = true end
+			if B.gear and (B.gear.tudo or B.gear.receber) then tem = true end   -- v2.277: so o que esta no corpo
 			if tem and WBOT_CorreioNome() == "" then
 				WBOT_BolsaAviso(agora, "no 'Mail to' name (Loot tab: Mail): items stay in the bag", true)
 				tem = false
@@ -719,7 +854,7 @@ function WBOT_BolsaProxFase(B, agora)
 				B.passo = 0
 				-- v2.135: anuncio para quem me segue (campos 15-16 do wbot_luta_<nome>.txt)
 				local cod = WBOT_BOLSA_COD[f]
-				if cod then WBOT.bolsaAnuncio = {((WBOT.bolsaAnuncio and WBOT.bolsaAnuncio[1]) or 0) + 1, cod} end
+				if cod and not B.gear then WBOT.bolsaAnuncio = {((WBOT.bolsaAnuncio and WBOT.bolsaAnuncio[1]) or 0) + 1, cod} end
 				WBOT_BolsaAviso(agora, string.format((B.so and "bag: " or "bag full: ") .. "%s at %s (%d,%d map %d)", WBOT_BOLSA_NOMES[f], tostring(npc[4]), npc[2], npc[3], npc[1]))
 				return true
 			end
@@ -738,6 +873,7 @@ function WBOT_BolsaFim(agora, txt, falhou)
 	WBOT_IrFim()
 	WBOT.qIndo = nil
 	if B and B.ini then WBOT.ini = B.ini end
+	if B and B.gear then pcall(WBOT_GuardFim, B) end   -- v2.277
 	local cheia = WBOT_BolsaCheia()
 	-- v2.135: falhou = 10 min; deu certo mas a bolsa continua cheia (conferida) = 2 min; cancelado = sem espera
 	local espera = falhou and WBOT_BOLSA_ESPERA or (cheia and WBOT_BOLSA_ESPERA_OK) or nil
@@ -851,6 +987,7 @@ end
 
 -- correio: um item por carta; Receiver = "Mail to", Subject = meu nome, corpo vazio, anexo; confere e envia
 function WBOT_BolsaCorreio(agora, B, direto)
+	if B.gear and B.gear.receber then WBOT_EntregaReceber(agora, B); return end   -- v2.278
 	local dest = WBOT_CorreioNome()
 	local M = B.mail
 	if M then                                  -- esperando o resultado do envio
@@ -858,6 +995,7 @@ function WBOT_BolsaCorreio(agora, B, direto)
 		if M.res == 1 or (M.res == nil and not noBag) then
 			B.correio[M.oid] = nil
 			B.enviados = (B.enviados or 0) + 1
+			if B.gear then pcall(WBOT_GuardEnviou, B, M.oid) end   -- v2.277
 			if M.direto then WBOT.mailDiretoRuimAte = nil end
 			if WBOT_Log then pcall(WBOT_Log, "BAG mail: item " .. tostring(M.cid) .. " sent to " .. dest .. (M.direto and " (WBOT mail box, no Post Officer)" or "")) end
 			B.mail = nil
@@ -872,6 +1010,7 @@ function WBOT_BolsaCorreio(agora, B, direto)
 				if WBOT_Log then pcall(WBOT_Log, "BAG mail: direct send " .. (M.res == nil and "got no answer" or ("refused (result " .. tostring(M.res) .. ")")) .. ": going to the Post Officer") end
 				return
 			end
+			if WBOT_EntregaFalhou(B, M.oid) then return end   -- v2.278
 			WBOT_BolsaFim(agora, "mail to " .. dest .. " failed (result " .. tostring(M.res) .. ")", true)
 		end
 		return
@@ -888,6 +1027,8 @@ function WBOT_BolsaCorreio(agora, B, direto)
 			break
 		end
 	end
+	if oid == nil and WBOT_GuardTirar(agora, B) then return end   -- v2.277
+	if oid and B.gear and B.gear.destinos then B.gear.dest = B.gear.destinos[tostring(oid)]; dest = B.gear.dest end   -- v2.278
 	if oid == nil then
 		WBOT_QEsconde("layWorld.frmMailEx")
 		B.feita = "correio"
@@ -901,6 +1042,7 @@ function WBOT_BolsaCorreio(agora, B, direto)
 	end
 	if direto then                               -- v2.112: direto pela funcao do client, sem a janela nem o NPC
 		local eu = uiGetMyInfo("Role") or ""
+		if B.gear then eu = WBOT_ENTREGA_TITULO end   -- v2.278
 		local ok = pcall(uiMailSendMail, eu, dest, "", oid, 0)
 		if not ok then
 			B.direto = false
@@ -924,6 +1066,7 @@ function WBOT_BolsaCorreio(agora, B, direto)
 	if eNome == nil or eTit == nil or bt == nil then return end
 	local eu = uiGetMyInfo("Role") or ""
 	eNome:SetText(dest)
+	if B.gear then eu = WBOT_ENTREGA_TITULO end   -- v2.278: assunto que o outro lado reconhece
 	eTit:SetText(eu)
 	if eTxt then eTxt:SetText("") end
 	bt:Set(EV_UI_SHORTCUT_TYPE_KEY, EV_SHORTCUT_OBJECT_ITEM)
@@ -958,17 +1101,32 @@ function WBOT_Bolsa(agora)
 	local B = WBOT.bolsa
 	local c = WBOT_Posicao()
 	if c == nil then return false end
+	WBOT_BolsaPorta(agora, c)
+	local saiu = WBOT_BolsaSaiu(agora)       -- v2.251
 	if B == nil then
 		-- v2.138: seguindo alguem com "Sell/Warehouse/Mail items with followed": pede ao seguido para ir junto
 		if WBOT_BolsaPedirTime(agora) then return false end
 		local alguma = WBOT_BolsaLigada() or WBOT_BancoLigado() or WBOT_CorreioLigado()   -- v2.118: qualquer uma das 3
 		if not alguma or agora < (WBOT.bolsaProx or 0) or agora < (WBOT.bolsaSemAte or 0) then return false end
 		WBOT.bolsaProx = agora + WBOT_BOLSA_INTERVALO
-		if WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
-		if WBOT_EmBatalha(agora) or agora < (WBOT.hpCaiuAte or 0) then return false end
-		local id, _, _, _, _, _, _, _, hp = uiUserGetTargetInfo()
-		if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) then return false end   -- termina a luta antes
-		local cheia, lst = WBOT_BolsaCheia()
+		if saiu and WBOT_BolsaVendeNoRep(agora) then return false end
+		if (WBOT.caveRun and not saiu) or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
+		if (WBOT_EmBatalha(agora) and not saiu) or agora < (WBOT.hpCaiuAte or 0) then return false end
+		local id, _, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
+		if id and id ~= 0 and hp and hp > 0 and not WBOT_IdAmigo(id) and not saiu then return false end   -- termina a luta antes
+		local cheia, lst = WBOT_BolsaPrecisa(agora)
+		local quer = saiu and WBOT_BolsaTimeQuer(agora)
+		if WBOT.caveRun and (cheia or quer) then    -- so se ha NPC perto da porta
+			local n = WBOT_BolsaNpc("shop")
+			if n == nil or n[1] ~= c or WBOT_QDist(n) > WBOT_BOLSA_SAIDA_LONGE then return false end
+			WBOT_QEsconde("layWorld.frmDialogerEx")
+		end
+		if quer and (not cheia or table.getn(WBOT_BolsaParaVender(lst)) == 0) then
+			-- v2.251: eu nao preciso, mas quem me segue precisa: vou com ele ao NPC da porta
+			if WBOT_BolsaIrAgora("vender", {escolta = quer}) ~= true then return false end
+			WBOT.bolsa.auto, WBOT.bolsa.porta = true, true
+			return true
+		end
 		if not cheia then return false end
 		if table.getn(WBOT_BolsaParaVender(lst)) == 0 and table.getn(WBOT_BolsaParaBanco(lst)) == 0
 				and table.getn(WBOT_BolsaParaCorreio(lst)) == 0 then
@@ -977,7 +1135,7 @@ function WBOT_Bolsa(agora)
 			if WBOT_Log then pcall(WBOT_Log, "BAG why: " .. WBOT_BolsaPorque(lst)) end
 			return false
 		end
-		B = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, auto = true}   -- v2.161: ida automatica
+		B = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, auto = true, porta = saiu or nil, escolta = quer or nil}   -- v2.161: ida automatica
 		WBOT.bolsa = B
 		if WBOT_Log then pcall(WBOT_Log, "BAG full: start") end
 	end
@@ -998,6 +1156,26 @@ function WBOT_Bolsa(agora)
 			return false
 		end
 	end
+	-- v2.251: "Go sell" (ou a ida com o time) dentro da cave: sai pela porta, sem gastar o Token
+	local ent = c ~= WBOT_GQ_CENA and WBOT_FollowEhCave(c) and WBOT_CAVES and WBOT_CAVES[c] and WBOT_CAVES[c][1]
+	if ent and B.npc and B.npc[1] ~= c and not B.semPorta then
+		B.portaIni = B.portaIni or agora
+		B.desde, B.dentro = agora, true
+		if agora - B.portaIni > WBOT_BOLSA_SAIDA_MAX then B.semPorta = true
+		else
+			WBOT.ordemViaja = agora + 2                      -- o dialogo da porta e do WBOT_QEvento
+			if WBOT_QSairCave(agora, ent[4], ent[5], ent[6]) then return true end
+			B.semPorta = true
+		end
+	elseif B.dentro and not ent then
+		B.dentro, B.passo = nil, 0
+		WBOT_IrFim()
+		local run = WBOT.caveRun
+		if run and run.dentro and not (WBOT.caveFim and (WBOT.caveFim[run.cena] or 0) > agora) then
+			run.dentro, run.ini, WBOT.qRota = false, nil, nil    -- saiu so para vender: a volta nao acabou, entra de novo
+		end
+		if WBOT_Log then pcall(WBOT_Log, "BAG out of the cave: selling at " .. tostring(B.npc and B.npc[4])) end
+	end
 	local naGuilda = c == WBOT_GQ_CENA and B.npc and B.npc[1] ~= c      -- v2.235: sair da Guild Demesne tem prazo proprio
 	if naGuilda then
 		B.guIni = B.guIni or agora
@@ -1015,13 +1193,24 @@ function WBOT_Bolsa(agora)
 	end
 	if agora < (B.passo or 0) then return true end
 	B.passo = agora + WBOT_BOLSA_PASSO
+	if B.fase == "vender" and (B.semLink or 0) >= 3 and (B.trocas or 0) < 3 and B.npc then   -- v2.251: este NPC nao compra
+		local n = B.npc
+		WBOT.bolsaNpcRuim = WBOT.bolsaNpcRuim or {}
+		WBOT.bolsaNpcRuim[n[5] .. ":" .. n[2] .. ":" .. n[3]] = agora + 3600
+		local o = WBOT_BolsaNpc("shop")
+		if o then
+			B.trocas, B.semLink, B.npc, B.desde, B.E, B.link = (B.trocas or 0) + 1, 0, o, agora, {}, nil
+			WBOT_QEsconde("layWorld.frmDialogerEx")
+			if WBOT_Log then pcall(WBOT_Log, "BAG " .. tostring(n[4]) .. " does not buy items: going to " .. tostring(o[4])) end
+		end
+	end
 	if naGuilda then
 		WBOT_OrdemViajar(agora, "the city", WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3])
 		WBOT_Estado("Bag: leaving the Guild Demesne")
 		return true
 	end
 	-- v2.112: correio primeiro daqui mesmo (caixa do WBOT); sem resposta ou recusado = vai ao Post Officer
-	if B.fase == "correio" and B.direto ~= false and (B.mail == nil or B.mail.direto) and not WBOT_MailPeloNpc()
+	if B.fase == "correio" and not (B.gear and B.gear.receber) and not WBOT_BolsaJanelaAberta("correio") and B.direto ~= false and (B.mail == nil or B.mail.direto) and not WBOT_MailPeloNpc()
 			and not WBOT_BolsaJanelaAberta("correio") and agora >= (WBOT.mailDiretoRuimAte or 0) then
 		WBOT_IrFim()
 		WBOT_BolsaCorreio(agora, B, true)
@@ -1075,6 +1264,13 @@ function WBOT_Bolsa(agora)
 		WBOT_Estado("Bag full: opening " .. WBOT_BOLSA_NOMES[B.fase])
 		return true
 	end
+	if aberto and not B.link then        -- v2.251: dialogo de outro NPC (o da saida da cave) ainda aberto: fecha e fala de novo
+		B.dlgT = B.dlgT or agora
+		if agora - B.dlgT >= 3 then
+			B.dlgT = nil
+			WBOT_QEsconde("layWorld.frmDialogerEx")
+		end
+	else B.dlgT = nil end
 	if not aberto then
 		B.link = nil
 		WBOT_NpcAbrirDialogo(agora, B.E, "bag " .. B.fase, loc[1], loc[2], loc[3], loc[4], loc[5])
@@ -1137,7 +1333,8 @@ end
 -- enquanto uma ida da bolsa (Go sell/warehouse/mail/auctioneer, Read market ou bolsa cheia) ou o Send pelo Post
 -- Officer esta em andamento, os botoes mostram "Cancel" e o clique para tudo e volta ao que fazia.
 WBOT_BOLSA_BOTOES = {btIrVender = "Go sell", btIrBanco = "Go warehouse", btIrCorreio = "Go mail",
-	btIrLeilao = "Go auctioneer", btLeMercado = "Read market", btPotIr = "Go buy now"}
+	btIrLeilao = "Go auctioneer", btLeMercado = "Read market", btPotIr = "Go buy now",
+	btGrSobras = "Send unused to keeper", btGrTudo = "Send ALL (worn too)"}
 
 function WBOT_BolsaCancelar(agora)
 	local B = WBOT.bolsa
@@ -1502,8 +1699,8 @@ function WBOT_BolsaTimeGravar(agora, ja)
 	WBOT.bolsaTimeSeq = (WBOT.bolsaTimeSeq or 0) + 1
 	local ok, f = pcall(io.open, WBOT_BolsaTimeArq(me), "w")
 	if ok and f then
-		f:write(string.format("%d %d %d %s %d\n", WBOT.bolsaTimeSeq, P and P.seq or 0, P and (WBOT_BOLSA_COD[P.fase] or 0) or 0,
-			string.gsub(seguido, " ", "_"), (WBOT.bolsa ~= nil or P ~= nil) and 1 or 0))
+		f:write(string.format("%d %d %d %s %d %d\n", WBOT.bolsaTimeSeq, P and P.seq or 0, P and (WBOT_BOLSA_COD[P.fase] or 0) or 0,
+			string.gsub(seguido, " ", "_"), (WBOT.bolsa ~= nil or P ~= nil) and 1 or 0, WBOT_BolsaQuero(agora)))
 		f:close()
 	end
 end
@@ -1513,7 +1710,7 @@ function WBOT_BolsaTimeLer(agora, nome)
 	if io == nil or io.open == nil then return nil end
 	local ls = WBOT_LerLinhas(WBOT_BolsaTimeArq(nome), 1)
 	if ls == nil then return nil end
-	local _, _, seq, ps, fc, seg, oc = string.find(ls[1] or "", "^(%d+) (%d+) (%d+) (%S+) (%d+)")
+	local _, _, seq, ps, fc, seg, oc, qr = string.find(ls[1] or "", "^(%d+) (%d+) (%d+) (%S+) (%d+) ?(%d*)")
 	if seq == nil then return nil end
 	local v = WBOT_BOLSATIME_VISTOS[nome]
 	if v == nil or v.seq ~= seq then
@@ -1521,7 +1718,7 @@ function WBOT_BolsaTimeLer(agora, nome)
 		WBOT_BOLSATIME_VISTOS[nome] = v
 	end
 	if agora - v.quando > WBOT_BOLSA_TIME_VELHO then return nil end
-	return {tonumber(ps), WBOT_BOLSA_DE_COD[tonumber(fc)], string.gsub(seg, "_", " "), oc == "1"}, v
+	return {tonumber(ps), WBOT_BOLSA_DE_COD[tonumber(fc)], (string.gsub(seg, "_", " ")), oc == "1", qr == "1"}, v
 end
 
 function WBOT_BolsaTimeMembros()
@@ -1537,6 +1734,20 @@ end
 -- quem segue: bolsa cheia com a caixa "with followed" da etapa marcada = pede ao seguido e espera
 function WBOT_BolsaPedirTime(agora)
 	local P = WBOT.bolsaPedido
+	-- v2.251: o lider esta indo ao Reputation Merchant (ou nele): vende la, com ele
+	if WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome then
+		local _, a = WBOT_GqRaiz(agora, WBOT.follow.nome)
+		-- v2.279: a de guilda e entregue antes: na ida a Guild Demesne ja se sabe que depois passa no Merchant
+		local repDepois = false
+		if a and (a.fase == 1 or a.fase == 3) then
+			local _, minha = WBOT_GqEu(true)
+			repDepois = a.prontaR or minha == true
+		end
+		if a and (a.fase >= 5 or repDepois) then
+			WBOT.bolsaPedido = nil
+			return true
+		end
+	end
 	if P then
 		if agora - P.desde < WBOT_BOLSA_PEDIDO_ESPERA then
 			WBOT_Estado(string.format("Bag full: asked %s to go %s with the team (%d s)", P.lider, WBOT_BOLSA_NOMES[P.fase],
@@ -1569,7 +1780,7 @@ function WBOT_BolsaPedirTime(agora)
 	if WBOT_BolsaTimeLer(agora, F.nome) == nil then return false end   -- o seguido sem o WBOT: vai sozinho como antes
 	local c = WBOT_Posicao()
 	if c == nil or WBOT.caveRun or WBOT_EmVoo() or (WBOT_FollowNaCave and WBOT_FollowNaCave(c)) then return false end
-	local cheia, lst = WBOT_BolsaCheia()
+	local cheia, lst = WBOT_BolsaPrecisa(agora)
 	if not cheia then return false end
 	for _, f in ipairs({"vender", "banco", "correio"}) do
 		if WBOT_FollowBolsaLigado(f) then
@@ -1603,7 +1814,7 @@ function WBOT_BolsaTimeTick(agora)
 		if st and st[1] and st[1] > 0 and st[2] and st[3] == me and v.ped ~= st[1] then
 			v.ped = st[1]
 			local c = WBOT_Posicao()
-			local pode = c ~= nil and not WBOT.caveRun and not WBOT_EmVoo() and not (WBOT_FollowNaCave and WBOT_FollowNaCave(c))
+			local pode = c ~= nil and (not WBOT.caveRun or (WBOT_BolsaSaiu(agora, WBOT_BOLSA_SAIDA_PEDIDO) and not WBOT_BolsaVendeNoRep(agora))) and not WBOT_EmVoo() and not (WBOT_FollowNaCave and WBOT_FollowNaCave(c))
 			if WBOT.bolsa ~= nil then
 				if WBOT.bolsa.fase == st[2] or WBOT.bolsa.so == st[2] then
 					WBOT.bolsaAnuncio = {((WBOT.bolsaAnuncio and WBOT.bolsaAnuncio[1]) or 0) + 1, WBOT_BOLSA_COD[st[2]]}
@@ -1625,14 +1836,15 @@ function WBOT_BolsaTimeOcupado(agora)
 	local me = WBOT_CfgNome()
 	for _, nome in ipairs(WBOT_BolsaTimeMembros()) do
 		local st = WBOT_BolsaTimeLer(agora, nome)
-		if st and st[3] == me and st[4] then return nome end
+		local B = WBOT.bolsa
+		if st and st[3] == me and (st[4] or (st[5] and B and B.porta)) then return nome end
 	end
 	return nil
 end
 
 function WBOT_BolsaEscoltaEspera(agora, B)
 	if B.escoltaIni == nil then B.escoltaIni = agora end
-	if agora - B.escoltaIni > WBOT_BOLSA_ESCOLTA_MAX then return false end
+	if agora - B.escoltaIni > (B.porta and WBOT_BOLSA_SAIDA_TIME or WBOT_BOLSA_ESCOLTA_MAX) then return false end
 	local quem = WBOT_BolsaTimeOcupado(agora)
 	if agora - B.escoltaIni >= WBOT_BOLSA_ESCOLTA_MIN and quem == nil then return false end
 	WBOT_Estado("Bag: waiting the team at the NPC" .. (quem and (" (" .. quem .. ")") or ""))
