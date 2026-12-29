@@ -134,6 +134,7 @@ function WBOT_CaveRotaKill(chave, rota, acao)
 		end
 		if q then
 			q.k, q.m, q.res, q.apos, q.fim, q.npc, q.ver = true, t.m, t.res, t.apos, t.fim, t.npc, t.ver
+			q.fala = t.fala                                   -- v2.281: pessoa com quem falar
 			if t.ver then q.nome = "the sealed gate" end
 			if t.m then
 				for _, a in ipairs(K.alvos) do if a[1] == t.m[1] then q.nome = a[2] end end
@@ -167,6 +168,21 @@ function WBOT_KillMeus(K)
 						if n then r[a[1]] = {tonumber(n), tonumber(m)} end
 					end
 				end
+			end
+			-- v2.281: item que cai de varios mobs (o contador do item manda) e pessoas com quem falar
+			local it = K.itens and K.itens[q]
+			if it then
+				for _, t in ipairs(it[4]) do r[t] = nil end
+				for k, l in ipairs(linhas) do
+					if string.find(l[1], it[2], 1, true) then
+						local _, _, n, m = string.find(l[1], "(%d+)%s*/%s*(%d+)")
+						if n == nil and linhas[k + 1] then _, _, n, m = string.find(linhas[k + 1][1], "^%s*(%d+)%s*/%s*(%d+)") end
+						if n then for _, t in ipairs(it[4]) do r[t] = {tonumber(n), tonumber(m)} end end
+					end
+				end
+			end
+			for t, f in pairs(K.falas or {}) do
+				if f[1] == q then r[t] = {WBOT_BvFalta(K, t) and 0 or 1, 1} end
 			end
 			if uiTaskCanFinishTask(q) == true then
 				for _, a in ipairs(K.alvos) do r[a[1]] = {a[3], a[3]} end
@@ -377,7 +393,7 @@ function WBOT_KillAvancar(agora, R, rota, cy)
 		if F.com == 0 then
 			uiClientMsg("WBOT: nobody in the team has the guild quest; killing the list once.", true)
 		elseif table.getn(F.sem) > 0 then
-			uiClientMsg("WBOT: without the guild quest: " .. table.concat(F.sem, ", "), true)
+			uiClientMsg("WBOT: without the " .. (rota.kill.passos and "quests: " or "guild quest: ") .. table.concat(F.sem, ", "), true)
 		end
 	end
 	local i = R.i
@@ -595,6 +611,7 @@ end
 function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
 	local K = rota.kill
 	if WBOT_FollowLootPendente() then R.alvo = agora; return false end
+	if p.fala then return WBOT_BvPonto(agora, R, rota, p) end   -- v2.281
 	if lider and R.killEsperou ~= R.i then
 		if WBOT_SyncEspera(agora, R, membros, cena, p) then   -- todos perto antes de atacar (a morte conta para o time)
 			R.chegou = agora
@@ -610,7 +627,7 @@ function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
 	if agora - math.max(R.chegou or agora, R.alvo or 0) < WBOT_KILL_VAZIO then
 		local v
 		for _, t in ipairs(p.m or {}) do v = v or F.falta[t] end
-		WBOT_Estado("Guild quest: " .. tostring(p.nome) .. (v and (" " .. v[1] .. "/" .. v[2] .. " " .. v[3]) or ""))
+		WBOT_Estado((K.passos and "Quests: " or "Guild quest: ") .. tostring(p.nome) .. (v and (" " .. v[1] .. "/" .. v[2] .. " " .. v[3]) or ""))
 		return true
 	end
 	return nil

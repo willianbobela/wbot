@@ -1,7 +1,7 @@
 <Widget Location="0,0,1,1" Name="wbWConta" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
 <Form Inherit="NoTitleBarForm" Location="0,0,170,460" Name="frmWC" Show="false">
 <Label BackgroundColor="#C0000000" Inherit="" Location="0,0,170,460" Name="lbWCf" Show="true" />
-<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v2.279" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v2.281" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="144,4,22,20" Name="btWCmin" Show="true" Text="-"><Scripts><OnLClick>WCONTA_Minimizar(true)</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="6,28,50,20" Name="btWCadd" Show="true" Text="Add"><Scripts><OnLClick>WCONTA_Adicionar()</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="58,28,52,20" Name="btWCref" Show="true" Text="Refresh"><Scripts><OnLClick>WCONTA_Atualizar()</OnLClick></Scripts></Button>
@@ -63,7 +63,7 @@
 </Form>
 <Form Inherit="NoTitleBarForm" Location="0,0,170,26" Name="frmWCm" Show="false">
 <Label BackgroundColor="#C0000000" Inherit="" Location="0,0,110,26" Name="lbWCmf" Show="true" />
-<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v2.279" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v2.281" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="144,3,22,20" Name="btWCmax" Show="true" Text="+"><Scripts><OnLClick>WCONTA_Minimizar(false)</OnLClick></Scripts></Button>
 </Form>
 <Scripts><OnUpdate>

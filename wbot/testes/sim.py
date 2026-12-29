@@ -361,7 +361,13 @@ class Mundo:
         for c in favorecidos:
             c.mortes += 1
             for q in c.quests.values():
-                if q["tipo"] == m.tipo and q["feito"] < q["qtd"]:
+                if q.get("partes"):                    # v2.281: varios objetivos (mob, item de mob, pessoa)
+                    q["pt"] = q.get("pt") or [0] * len(q["partes"])
+                    for k, pa in enumerate(q["partes"]):
+                        if m.tipo in pa["mobs"] and q["pt"][k] < pa["n"]:
+                            q["pt"][k] += 1
+                    q["feito"] = sum(q["pt"])
+                elif q["tipo"] == m.tipo and q["feito"] < q["qtd"]:
                     q["feito"] += 1
 
 
@@ -881,6 +887,9 @@ class Personagem:
                     % (q["mob"], link, q["feito"], q["qtd"]))
             ent = ('<Line><Item text="Quest Notify Spot"/></Line><Line><Item text="%s" hlink="%s"/></Line>'
                    % (npc[0], lentrega))
+            if q.get("partes"):
+                pt = q.get("pt") or [0] * len(q["partes"])
+                alvo = "".join('<Line><Item text="%s " /><Item text="%d/%d"/></Line>' % (pa["txt"], pt[k], pa["n"]) for k, pa in enumerate(q["partes"]))
             return tab({"Detail": tab({"target": ent + alvo, "request": ""})})
         a.task_info = task_info
         def pode_entregar(qid):
@@ -915,9 +924,18 @@ class Personagem:
                 return
             if n.get("so_clique") and not clique:
                 return                                   # v2.37: NPC sem "talk": so o clique abre
+            for q in L_ref.quests.values():               # v2.281: pessoa que da o item na conversa
+                for k, pa in enumerate(q.get("partes") or []):
+                    if pa.get("fala") == n["tipo"]:
+                        q["pt"] = q.get("pt") or [0] * len(q["partes"])
+                        q["pt"][k] = pa["n"]
+                        q["feito"] = sum(q["pt"])
             itens = []
             for qid in n["quests"]:
                 q = L_ref.quests.get(qid)
+                dq = mundo.quests[qid]                     # v2.281: quem da e quem recebe podem ser diferentes
+                if dq.get("da") and n["tipo"] != (dq["recebe"] if q else dq["da"]):
+                    continue
                 if q and q["feito"] >= q["qtd"]:
                     if n.get("sem_fim"):                   # v2.109: NPC que nao oferece a entrega (Coward Aborigine 86)
                         itens.append('<Item text="Bye" hlink="String:NpcDialog:bye"/>')

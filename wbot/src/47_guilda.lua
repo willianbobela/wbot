@@ -71,7 +71,7 @@ end
 
 -- modo "Guild quest" da cave (chave de WBOT_KILL) ou nil
 function WBOT_GqModo(cena)
-	for k, v in pairs(WBOT_KILL) do if v.cena == cena then return k end end
+	for k, v in pairs(WBOT_KILL) do if v.cena == cena and v.pega then return k end end   -- v2.281: so os de guilda
 	return nil
 end
 
@@ -106,6 +106,7 @@ end
 function WBOT_GqLista(rep)
 	local K = WBOT_GqK()
 	if rep == nil then rep = WBOT.gqRepu end
+	if rep and WBOT.gqPasso then return K and K.passos and K.passos[WBOT.gqPasso] and WBOT_BvLista(K.passos[WBOT.gqPasso]) or {} end   -- v2.281
 	if rep then return K and K.rep and {K.rep} or {} end
 	return (K and K.pega) or {}
 end
@@ -164,17 +165,18 @@ end
 function WBOT_GqGravar(agora, me)
 	if agora < (WBOT.gqGravaProx or 0) then return end
 	local run = WBOT.caveRun
-	local g = run and WBOT_GqLigado(run) and run.gq or nil
+	local g = run and (WBOT_GqLigado(run) or WBOT_BvLigado(run)) and run.gq or nil
 	local segue = WBOT.ligado and run == nil and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome or nil
 	if not WBOT.ligado then g = nil end                 -- v2.224: grava sempre (segue "-"): sem arquivo vivo = versao antiga
 	WBOT.gqGravaProx = agora + 0.5
 	WBOT.gqSeq = (WBOT.gqSeq or 0) + 1
 	local tem, pronta, todas = WBOT_GqEu(false)
-	local temR, prontaR = WBOT_GqEu(true)
+	local temR, prontaR, todasR = WBOT_GqEu(true)
+	if WBOT.gqPasso then temR = todasR end              -- v2.281
 	local ok, f = pcall(io.open, WBOT_GqArq(me), "w")
 	if ok and f then
 		f:write(string.format("%d %d %d %d %d %d %d %d%d %s %s\n", WBOT.gqSeq, g and g.fase or 0, g and g.id or 0, todas and 2 or (tem and 1 or (WBOT_GqSemGuilda(agora) and 3 or 0)),
-			pronta and 1 or 0, WBOT.gqNaoId or 0, (g and WBOT_GetCfg("WBotGqRep") == "1") and 1 or 0, temR and 1 or 0, prontaR and 1 or 0, g and run.kill or "-", segue or "-"))
+			pronta and 1 or 0, WBOT.gqNaoId or 0, (g and WBOT_GetCfg("WBotGqRep") == "1") and 1 or 0, temR and 1 or 0, prontaR and 1 or 0, g and (run.kill .. (g.passo and ("/" .. g.passo) or "")) or "-", segue or "-"))
 		f:close()
 	end
 end
@@ -193,8 +195,10 @@ function WBOT_GqLer(agora, nome)
 	end
 	if v[1] ~= seq then v[1], v[2] = seq, agora end
 	if agora - v[2] > WBOT_GQ_VALE then return nil end
+	local _, _, kb, passo = string.find(kill, "^(.-)/(%d+)$")      -- v2.281: modo com passos (Bamboo Valley)
+	kill = kb or kill
 	return {fase = tonumber(fase), id = tonumber(id), tem = tem == "1" or tem == "2", semGuilda = tem == "3", todas = tem == "2", kill = kill, pronta = pronta == "1", nao = tonumber(nao),
-		rep = rep == "1", temR = temR == "1", prontaR = prontaR == "1", segue = segue}
+		rep = rep == "1", temR = temR == "1", prontaR = prontaR == "1", segue = segue, passo = tonumber(passo or "")}
 end
 
 -- v2.224 (log do Char30 22/12, "o lider nao esperou os demais pegarem a quest"): so o lider tinha recarregado o bot; os
@@ -276,6 +280,7 @@ function WBOT_GqFalta(agora, g)
 	for _, a in ipairs(WBOT_GqSeguidores(agora)) do
 		local falta
 		if g.fase == 1 then falta = not a.todas or a.pronta
+		elseif g.fase == 5 and g.passo then falta = not a.temR      -- v2.281
 		elseif g.fase == 5 then falta = not a.temR or a.prontaR
 		elseif g.fase == 6 then falta = a.prontaR
 		else falta = a.pronta end
@@ -299,6 +304,7 @@ end
 function WBOT_GqLocal(qual)
 	if qual ~= "rep" then return WBOT_GQ_LOCAIS[qual] end
 	local K = WBOT_GqK()
+	if WBOT.gqPasso and K and K.passos and K.passos[WBOT.gqPasso] then return K.passos[WBOT.gqPasso].npc end   -- v2.281
 	local d = K and K.rep and WBOT_QDADOR[K.rep]        -- {tipo, nome, cena, x, y}
 	return d and {d[3], d[4], d[5], d[2], d[1]} or WBOT_GQ_LOCAIS.entra
 end
@@ -338,6 +344,12 @@ function WBOT_GqNpc(agora, G, qual)
 	if c == WBOT_GQ_CENA and WBOT_AstarIr(agora, "gq", c, loc[2], loc[3], true) ~= "sem" then return d end
 	if qual == "rep" then                               -- v2.229: perto da cave: viagem comum (teleporte se compensar)
 		if WBOT_FollowEhCave(c) then
+			local kb = WBOT.gqPasso and WBOT_GqK()
+			if kb and kb.passos and c == kb.cena then       -- v2.281: quem segue tambem sai pela Myth Stele
+				G.bv = G.bv or {kill = WBOT.caveRun and WBOT.caveRun.kill or WBOT.gqKill}
+				local _, bx, by = WBOT_Posicao()
+				if WBOT_BvEstela(agora, G.bv, c, bx, by) then return d end
+			end
 			WBOT.followViagem = agora + 2
 			if WBOT_QSairCave(agora, loc[1], loc[2], loc[3]) then return d end
 		end
@@ -404,7 +416,7 @@ function WBOT_GqEvento(event, arg)
 		else
 			G.semLink = (G.semLink or 0) + 1
 			G.pausa, G.esconder = agora + 1.5, agora + 0.4
-			WBOT_GqLog(string.format("%s does not offer to %s more (%d)", G.dlg == "rep" and "Reputation Merchant" or "Stone of Sword", G.quero == "pegar" and "take" or "deliver", G.semLink))
+			WBOT_GqLog(string.format("%s does not offer to %s more (%d)", G.dlg == "rep" and WBOT_GqLocal("rep")[4] or "Stone of Sword", G.quero == "pegar" and "take" or "deliver", G.semLink))
 		end
 		return true
 	elseif event == "event_show_task_dialog" and WBOT_GqEhMinha(tonumber(arg[2])) and (G.dlg == "pedra" or G.dlg == "rep") then
@@ -459,9 +471,9 @@ end
 -- pegar / entregar / sair da Guild Demesne: "ok", "nao" ou nil (cuidando)
 function WBOT_GqPasso(agora, quero)
 	local G = WBOT.gqG
-	if G == nil or G.quero ~= quero or G.rep ~= WBOT.gqRepu or agora - (G.visto or agora) > 10 then
+	if G == nil or G.quero ~= quero or G.rep ~= WBOT.gqRepu or G.passo ~= WBOT.gqPasso or agora - (G.visto or agora) > 10 then
 		if G then WBOT_GqFechar() end
-		G = {quero = quero, rep = WBOT.gqRepu, ini = agora}
+		G = {quero = quero, rep = WBOT.gqRepu, passo = WBOT.gqPasso, ini = agora}
 		WBOT.gqG = G
 	end
 	G.visto = agora
@@ -507,7 +519,7 @@ function WBOT_GqPasso(agora, quero)
 	local qual = quero == "sair" and "sai" or (c == WBOT_GQ_CENA and "pedra" or "entra")
 	if WBOT.gqRepu and quero ~= "sair" then qual = (c == WBOT_GQ_CENA) and "sai" or "rep" end
 	local d = WBOT_GqNpc(agora, G, qual)
-	WBOT_Estado(string.format((WBOT.gqRepu and "Reputation" or "Guild") .. " quest (%s): %s%s", quero == "pegar" and "take" or (quero == "entregar" and "deliver" or "leave"),
+	WBOT_Estado(string.format((WBOT.gqPasso and "Bamboo Valley" or WBOT.gqRepu and "Reputation" or "Guild") .. " quest (%s): %s%s", quero == "pegar" and "take" or (quero == "entregar" and "deliver" or "leave"),
 		WBOT_GqLocal(qual)[4], d >= 99999 and " (other map)" or string.format(" (%d)", math.floor(d))))
 	return nil
 end
@@ -709,11 +721,14 @@ function WBOT_GqSeguidor(agora, F, nome)
 	nome = raiz or nome
 	if a == nil or a.fase == 4 then
 		if WBOT.gqG then WBOT_GqFechar() end
+		WBOT.gqPasso = nil
 		return false
 	end
 	WBOT.gqKill = WBOT_KILL[a.kill] and a.kill or nil
 	WBOT.gqRepu = a.fase >= 5
+	WBOT.gqPasso = a.fase >= 5 and a.passo or nil
 	if WBOT_FollowApanhando(agora) then return false end
+	if a.fase == 2 and a.passo and WBOT.gqKill and WBOT_BvSegue(agora, WBOT_KILL[a.kill]) then return true end   -- v2.281
 	local c = WBOT_Posicao()
 	local tem, pronta, todas = WBOT_GqEu()
 	local quero
@@ -721,7 +736,9 @@ function WBOT_GqSeguidor(agora, F, nome)
 		local _, pos = WBOT_FollowLerLuta(agora, nome)
 		if c == WBOT_GQ_CENA and pos and pos[1] ~= WBOT_GQ_CENA then quero = "sair" end
 	elseif WBOT.gqNaoId ~= a.id then
-		if pronta then quero = "entregar" elseif (a.fase == 1 or a.fase == 5) and not todas then quero = "pegar" end
+		if a.passo then                                 -- v2.281: cada passo so pega ou so entrega
+			if a.fase == 6 then quero = pronta and "entregar" or nil elseif not todas then quero = "pegar" end
+		elseif pronta then quero = "entregar" elseif (a.fase == 1 or a.fase == 5) and not todas then quero = "pegar" end
 	end
 	if quero ~= nil and quero ~= "sair" and not WBOT.gqRepu and WBOT_GqSemGuilda(agora) then   -- v2.275: nem tenta
 		WBOT.gqNaoId, quero = a.id, nil

@@ -10,6 +10,7 @@
 -- cfg WBotCaveRun = chave da opcao ("" = nenhuma).
 WBOT_CAVERUN_OPCOES = {
 	{chave = "19F", cena = 19, modo = "F", nome = "Bamboo Valley", modoNome = "Full cave"},
+	{chave = "19Q", cena = 19, modo = "F", nome = "Bamboo Valley", modoNome = "All quests (best route)", rota = "19Q", kill = "19Q"},   -- v2.281: 65_bamboo
 	{chave = "2F", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Full cave"},
 	{chave = "2G", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Guild quest (kill list)", kill = "2G"},   -- v2.218: 46_cavequest
 	{chave = "2B", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Chosen bosses", bosses = true},   -- v2.213: pelas caixas de boss
@@ -98,7 +99,7 @@ function WBOT_CaveRunNovo()
 	return {cena = o.cena, modo = o.modo, nome = o.nome, modoNome = o.modoNome, soEntra = o.soEntra, voltas = 0,
 		dentro = false, rota = o.rota, kill = o.kill,
 		killBoss = o.kill and WBOT_KillBossSel(o.cena) or nil,   -- v2.242
-		gqOp = o.kill and {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GqRepuCfg(o.kill)} or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
+		gqOp = o.kill and (WBOT_KILL[o.kill].passos and {false, false} or {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GqRepuCfg(o.kill)}) or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
 end
 
 -- ===== v2.15: rotas extras de uma cave (WBOT_CAVE_VARIANTES, wbot_cave_rota.py "3Q") =====
@@ -777,7 +778,9 @@ function WBOT_CaveRun(agora)
 			return false
 		end
 		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then
-			if WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
+			-- v2.281: Bamboo Valley: a estela fica ao lado do boss: nao espera a vida para sair
+			if not (WBOT_BvLigado(run) and run.estela ~= "fim" and not WBOT_FollowApanhando(agora))
+					and WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
 			-- v2.213: bosses escolhidos: a saida pode ser longe, com mobs no caminho: apanhando, luta e depois segue
 			-- v2.242: em todo modo menos o speed run (na HH saiu arrastando a cave inteira)
 			if run.modo ~= "S" and WBOT_FbRevida(agora, true) then
@@ -791,7 +794,9 @@ function WBOT_CaveRun(agora)
 					return false
 				end
 			end
-			if run.kill and WBOT_SairComItem(agora, cc, cx, cy) then return true end
+			if WBOT_BvLigado(run) then
+				if WBOT_BvEstela(agora, run, cc, cx, cy) then return true end   -- v2.281
+			elseif run.kill and WBOT_SairComItem(agora, cc, cx, cy) then return true end
 			local ent = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
 			if ent and WBOT_QSairCave(agora, ent[4], ent[5], ent[6]) then
 				WBOT_Estado(string.format("Cave run %d: route done, leaving", run.voltas + 1))
@@ -812,6 +817,7 @@ function WBOT_CaveRun(agora)
 		WBOT.qRota, WBOT.qSair, WBOT.qSairN = nil, nil, 0
 		if WBOT_Log then pcall(WBOT_Log, "CAVERUN left " .. cena .. " (runs " .. run.voltas .. ")") end
 		WBOT.qSairE = nil   -- v2.49
+		if WBOT_BvLigado(run) then WBOT_BvSaiu(agora, run, fimRota) return true end   -- v2.281
 		if WBOT_GqLigado(run) then   -- v2.223: Guild Token e entrega
 			WBOT_GqSaiu(agora, run, fimRota)
 			return true
@@ -837,6 +843,10 @@ function WBOT_CaveRun(agora)
 		WBOT_IrFim()
 		WBOT.ini = {cc, cx, cy}
 		return false
+	end
+	if WBOT_BvLigado(run) then                          -- v2.281: Bamboo Valley: pega / caca / entrega fora da cave
+		local rb = WBOT_BvCaveRun(agora, run)
+		if rb ~= nil then return rb end
 	end
 	if WBOT_GqCaveRun(agora, run) then return true end   -- v2.223: quest de guilda (pegar / entregar / esperar quem segue)
 	local e = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]

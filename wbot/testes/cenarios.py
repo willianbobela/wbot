@@ -6135,6 +6135,42 @@ def hh_time_reviveu():
     return _hh_time("00100", 280, (414, 168), morte=True)
 
 
+def hh_boss_bate_no_time():
+    """log do Char30 28/12 20:17: o Green Robe Master batia nas fadas e o tank ficou 27 s em 'boss: later'"""
+    import cen_hh_time as h
+    import sys
+    r = Relatorio("Happiness Hall: boss batendo no time antes do passo dele, o tank ataca")
+    w, cs, mobs = h.monta(sys.modules[__name__], sim, "3B", "00010", (540, 203), so=(500, 150, 600, 230))
+    try:
+        b = next(m for m in mobs if m.tipo == 262)
+        for m in mobs:
+            if m is not b:
+                m.hp, m.morto_em = 0, 0
+        b.x, b.y, b.dano = 540, 199, 45
+        for c in cs[1:]:        # como no log: o time so cura / espera a vida, ninguem revida
+            c.dano = 0
+            c.lua("WBOT_SetCfg('WBotCvHp', '100'); WBOT_AlvoTab = function() end; WBOT_AlvoPedir = function() return false end")
+        g = cs[0]
+        g.dano = 0              # os primeiros golpes nao tiram vida (no jogo ele ainda anda ate o boss / esquiva)
+        nele = tot = 0
+        while w.t < 20:
+            b.aggro = "Char20"
+            w.passo(0.2)
+            if w.t > 8:
+                tot += 1
+                nele += int(g.L.eval("tonumber((WBOT_AlvoInfo())) or 0")) == b.id
+        r.checa(nele >= 0.9 * tot, "o tank ficou no boss em %d%% do tempo" % (100 * nele / tot))
+        r.checa(g.L.eval("SIM_WIDGET('lbEstado')._texto").find("later") < 0, "nao pula o boss")
+        g.dano, b.hp = 110, 1000
+        while w.t < 45 and b.vivo:
+            w.passo(0.2)
+        r.checa(not b.vivo, "matou o boss (%.0f s)" % w.t)
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+
 def hh_time_entrada():
     """da entrada: na v2.242 o Char30 e o Char23 morriam em 189,142"""
     import cen_hh_time as h
@@ -7617,6 +7653,110 @@ def _rc_guilda(caso):
     finally:
         w.fechar()
     return r
+
+
+BV_SPAWN = {5321: [(661, 212), (700, 216), (668, 196), (676, 212), (710, 205), (682, 181), (689, 198), (702, 180), (675, 161), (693, 159), (680, 140), (662, 127)], 5322: [(718, 135), (733, 142), (743, 135), (731, 99), (729, 120), (714, 98), (744, 111), (685, 99), (717, 81), (686, 86), (662, 106), (658, 85)], 5323: [(635, 143), (629, 130), (580, 119), (562, 104), (542, 130), (547, 152), (581, 97), (545, 110), (563, 85), (561, 125), (607, 147), (585, 147)], 5324: [(553, 214), (582, 213), (597, 200), (600, 181), (580, 192), (562, 190), (544, 198), (546, 175), (564, 169), (599, 163), (582, 172), (565, 147)], 5325: [(562, 64)]}
+BV_NOME = {5321: "Lurker", 5322: "Barren Blader", 5323: "Elite Flying Centipede", 5324: "Elite Flying Snake", 5325: "Evil Chieftain"}
+BV_FALA = {5339: ("Scout of Cloud Mountain", 668, 145, "Scout's Information"), 5340: ("Monk Huian", 546, 95, "Spy's Information"),
+           5341: ("Caravan Survivor", 567, 221, "Survivor's Letter"), 5342: ("Caravan Captain", 715, 218, "Caravan Seal")}
+
+
+def _bv_mundo(seed, agressivo=6):
+    """Bamboo Valley (cena 19) com spawns, pessoas, estela e as 6 quests reais; fora, os 2 NPCs e as cobras"""
+    w = sim.Mundo(seed)
+    w.renascer, w.escala_mob = 9999, 20
+    mobs = [w.add_mob(t, BV_NOME[t], 19, x, y, hp=1900 if t == 5325 else 330, dano=6, agressivo=agressivo) for t, ps in BV_SPAWN.items() for x, y in ps]
+    for k in range(8):
+        w.add_mob(6, "Green Bamboo Snake", 1, 405 + 5 * (k % 4), -18 - 6 * (k // 4), hp=260, dano=3, agressivo=0)
+    w.add_npc(40, "Wounded Panda", 1, 332, 157)["quests"] = [103, 1675]
+    m = w.add_npc(41, "White Cloud Master", 1, 397, 185)
+    m["quests"], m["entrada"] = [103, 104, 1676, 1677, 1682], (19, 672.0, 31.0)
+    for t, (n, x, y, _) in BV_FALA.items():
+        w.add_npc(t, n, 19, x, y)
+    w.add_npc(5333, "Floating Ghost", 19, 680, 27)["saida"] = (1, 399.0, 183.0)
+    w.add_estacao(83, 5343, "Myth Stele (Teleport to Exit)", 19, 569, 61)
+    w.estacoes[82] = {"cena": 19, "x": 680, "y": 29, "id": 0, "tipo": 0, "nome": ""}
+    w.add_linha(83, 82)
+
+    def q(i, nome, da, rec, partes):
+        w.quests[i] = {"id": i, "nome": nome, "tipo": 0, "mob": "", "cena": 1, "x": 397, "y": 185, "qtd": sum(p["n"] for p in partes),
+                       "npc": (rec[0], 1, rec[1], rec[2]), "partes": partes, "da": da, "recebe": 40 if rec[0] == "Wounded Panda" else 41}
+    P, M = ("Wounded Panda", 332, 157), ("White Cloud Master", 397, 185)
+    pa = lambda txt, n, *mobs: {"txt": txt, "n": n, "mobs": mobs}
+    q(103, "Send Letter to the Nunnery", 40, M, [])
+    q(104, "Avoid the Evil in the Nunnery", 41, M, [pa("Get Apotropaion Letter", 5, 6)])
+    q(1675, "Seize Treasures back", 40, P, [pa("Get Stolen Property", 5, 5321, 5322)])
+    q(1676, "Battle in Bamboo Valley", 41, M, [pa("Kill Elite Flying Centipede", 10, 5323), pa("Kill Elite Flying Snake", 10, 5324)])
+    q(1677, "Exterminate Evil Chieftain", 41, M, [pa("Kill Lurker", 6, 5321), pa("Kill Barren Blader", 6, 5322), pa("Kill Evil Chieftain", 1, 5325)])
+    q(1682, "Different Identities", 41, M, [dict(pa("Get " + f[3], 1), fala=t) for t, f in BV_FALA.items()])
+    return w, mobs
+
+
+def _bv_roda(caso):
+    r = Relatorio("Bamboo Valley: todas as quests na melhor rota (%s)" % ("sozinho" if caso == 0 else "lider + 2 seguindo" if caso == 1 else "metade ja feita"))
+    w, mobs = _bv_mundo(281 + caso, agressivo=6 if caso != 1 else 0)
+    try:
+        cs = []
+        for k, n in enumerate(["Guia", "SegA", "SegB"][:3 if caso == 1 else 1]):
+            cfg = {"WBotCaveRun": "19Q", "WBotGqPega": "1"} if k == 0 else {"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0"}
+            c = w.add_char(n, x=380 + k, y=170, campos=CAMPOS, cfg=dict(cfg, WBotMontar="0"), hp=4000)
+            c.vel = 14
+            cs.append(c)
+        if caso == 1:
+            w.formar_time("Guia", [c.nome for c in cs])
+        for c in cs:
+            c.carregar()
+            c.lua("WBOT_MeuNivel = function() return 13 end")
+        g = cs[0]
+        cave = grade_da_cave(g.L, 19)
+        w.grade = cave | {(x, y) for x in range(280, 520) for y in range(-220, 260)}
+        espera = {103, 104, 1675, 1676, 1677, 1682}
+        if caso == 2:                               # a carta e as cobras ja feitas; so falta a cave
+            g.feitas.update({103, 104, 1682})
+            espera -= {103, 104, 1682}
+        for c in cs:
+            c.lua("WBOT_LigarDesligar()")
+        dentro, ult, passos, falas = 0.0, None, 0.0, 0
+        while w.t < 900 and g.L.eval("WBOT.ligado"):
+            w.passo(0.2)
+            if FALA_BV and int(w.t * 5) % 50 == 0:
+                print("%4d %s" % (w.t, " | ".join("%s %d %d,%d %s" % (c.nome, c.cena, c.x, c.y, c.L.eval("SIM_WIDGET('lbEstado')._texto")) for c in cs)), flush=True)
+            if g.cena == 19:
+                dentro += 0.2
+                if ult:
+                    passos += math.hypot(g.x - ult[0], g.y - ult[1]) if math.hypot(g.x - ult[0], g.y - ult[1]) < 20 else 0
+                ult = (g.x, g.y)
+            else:
+                ult = None
+        st = g.L.eval("SIM_WIDGET('lbEstado')._texto")
+        for c in cs:
+            ent = [q for _, q in c.entregues]
+            r.checa(set(ent) == espera and len(ent) == len(espera), "%s entregou %s" % (c.nome, ent))
+        r.checa(not g.L.eval("WBOT.ligado"), "terminou em %d s, %d s na cave: %s" % (w.t, dentro, st))
+        r.checa(len(w.saidas_cave) == len(cs), "uma volta so na cave (%d saidas)" % len(w.saidas_cave))
+        r.checa(passos <= 1500, "andou %d passos na cave" % passos)
+        r.checa({t[1] for t in w.teleportes if t[2:] == (83, 82)} == {c.nome for c in cs}, "todos sairam pela Myth Stele %s" % w.teleportes[:4])
+        r.checa(str(g.L.eval("WBOT_GetCfg('WBotCaveRun') or ''")) == "", "o modo foi desmarcado")
+        r.checa(not any(c.morto for c in cs), "ninguem morreu")
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+
+FALA_BV = bool(os.environ.get("FALA_BV"))
+
+
+def bv_quests_sozinho():
+    return _bv_roda(0)
+
+
+def bv_quests_time():
+    return _bv_roda(1)
+
+
+def bv_quests_metade():
+    return _bv_roda(2)
 
 
 def rc_guilda_todos():
@@ -10419,5 +10559,5 @@ def janela_guilda_botoes():
     return r
 
 
-TODOS = cen_login.TODOS + cen_fila.TODOS + [caverun_espiral_time, gear_entrega, accept_perdido, gear_guardador, gear_vestir, gear_relatorio, destrava_montando, janela_guilda_botoes, pocoes_no_meio_do_descanso, cartao_no_jogo, lider_reset_team, destrava_posicao, destrava_pausas_e_bolsa_cheia, guilda_para_no_limite_do_lider, loot_todo_corpo, guilda_membro_sem_guilda, guilda_forte_ajuda, contador_do_dia, cave_lider_espera_time_depois_de_morrer, fay_membro_fora_da_cena, cave_mode_sem_tecla, follow_dois_teleportes, bolsa_nao_vende_pocao_em_uso, bolsa_no_reputation, bolsa_na_porta_da_cave, hunt_point_da_demesne, guilda_cadeia_e_mao, reset_sem_resposta_e_mao, mana_descanso, mana_intensidade_solo, mana_intensidade, mana_fay, janela_follow_esconde, hh_boss_que_esquiva_sozinho, follow_sai_da_hh_pela_porta, hh_time_mao, hh_time_fa_yuan, hh_time_young, hh_time_green, hh_time_moon, hh_time_reviveu, hh_time_entrada, hh_salao_sem_puxar_zaton, reset_segunda_vez, hh_boss_so_com_o_time, hh_lider_volta_ajudar, hh_chegada_longe_do_boss, hh_termina_sem_arrastar, hh_boss_com_cura_e_marcados, guilda_pega_na_mao_e_preso, caverun_quest_continua, cave_fight_back_nao_larga, descanso_senta, follow_teleporte_dentro_da_cave, ordem_vem, ordem_segura, ordem_reset, ordem_ataca_recua, ordem_follow_mount_start, ordem_mail_sell, ordem_todos, hunt_point_teleporte, guilda_sai_da_demesne, hh_rotas_astar, hh_bosses_escolhidos, guilda_e_reputacao, cave_hunt_point, luta_rapida_e_loot_depois, volta_sem_lutar, fight_back_opcoes, token_antes_do_charm, time_lider_cai_e_volta, cave_monta_so_mais7, guilda_seguidor_versao_antiga, hh_guilda_todos, rc_guilda_todos, rc_guilda_metade, rc_cave_cheia_e_bosses, rc_ciclo_guilda, rc_ida_a_entrada, rc_ida_seguindo, rc_atalho, hh_guilda_misturado, guilda_hh_duas_quests, guilda_ciclo_time, guilda_sozinho_e_sem_repetir, time_membro_por_conta_propria, caverun_modo_economico, caverun_ida_transport_fay, caverun_espiral_sem_parede, caverun_espiral_corpo_pendente, alvo_solto_como_no_jogo, caverun_quest_guilda_zero, caverun_quest_guilda_meio, follow_montaria_lenta, follow_defende_opcoes, caverun_conversa_bosses, caverun_bosses_snake, astar_snake_cave, astar_snake_follow, menu_do_time, leilao_mercado_por_char, follow_hh_trilha_e_defesa, hell_print_damage_apps, hell_print_stele_e_pedra, hell_print_coletar, conjunto_protegido, bestiario_time_sem_duplicar, mob_passivo_nao_ataca, fay_ida_travada, encantar_v2200, encantar_longo_e_quest, pocoes_stop_na_ida, fay_cura_pela_rota_da_cave, fay_ataca_mob_comum, fay_fora_da_area_do_boss, follow_defesa_sem_puxar, cave_mode_fay_revive, guarda_volta_ao_ponto, encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, bestiario_por_mundo, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_quest_perto_antes_da_longe, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+TODOS = cen_login.TODOS + cen_fila.TODOS + [caverun_espiral_time, gear_entrega, accept_perdido, gear_guardador, gear_vestir, gear_relatorio, destrava_montando, janela_guilda_botoes, pocoes_no_meio_do_descanso, cartao_no_jogo, lider_reset_team, destrava_posicao, destrava_pausas_e_bolsa_cheia, guilda_para_no_limite_do_lider, loot_todo_corpo, guilda_membro_sem_guilda, guilda_forte_ajuda, contador_do_dia, cave_lider_espera_time_depois_de_morrer, fay_membro_fora_da_cena, cave_mode_sem_tecla, follow_dois_teleportes, bolsa_nao_vende_pocao_em_uso, bolsa_no_reputation, bolsa_na_porta_da_cave, hunt_point_da_demesne, guilda_cadeia_e_mao, reset_sem_resposta_e_mao, mana_descanso, mana_intensidade_solo, mana_intensidade, mana_fay, janela_follow_esconde, hh_boss_que_esquiva_sozinho, follow_sai_da_hh_pela_porta, hh_time_mao, hh_time_fa_yuan, hh_time_young, hh_time_green, hh_time_moon, hh_time_reviveu, hh_time_entrada, hh_boss_bate_no_time, hh_salao_sem_puxar_zaton, reset_segunda_vez, hh_boss_so_com_o_time, hh_lider_volta_ajudar, hh_chegada_longe_do_boss, hh_termina_sem_arrastar, hh_boss_com_cura_e_marcados, guilda_pega_na_mao_e_preso, caverun_quest_continua, cave_fight_back_nao_larga, descanso_senta, follow_teleporte_dentro_da_cave, ordem_vem, ordem_segura, ordem_reset, ordem_ataca_recua, ordem_follow_mount_start, ordem_mail_sell, ordem_todos, hunt_point_teleporte, guilda_sai_da_demesne, hh_rotas_astar, hh_bosses_escolhidos, guilda_e_reputacao, cave_hunt_point, luta_rapida_e_loot_depois, volta_sem_lutar, fight_back_opcoes, token_antes_do_charm, time_lider_cai_e_volta, cave_monta_so_mais7, guilda_seguidor_versao_antiga, hh_guilda_todos, rc_guilda_todos, bv_quests_sozinho, bv_quests_time, bv_quests_metade, rc_guilda_metade, rc_cave_cheia_e_bosses, rc_ciclo_guilda, rc_ida_a_entrada, rc_ida_seguindo, rc_atalho, hh_guilda_misturado, guilda_hh_duas_quests, guilda_ciclo_time, guilda_sozinho_e_sem_repetir, time_membro_por_conta_propria, caverun_modo_economico, caverun_ida_transport_fay, caverun_espiral_sem_parede, caverun_espiral_corpo_pendente, alvo_solto_como_no_jogo, caverun_quest_guilda_zero, caverun_quest_guilda_meio, follow_montaria_lenta, follow_defende_opcoes, caverun_conversa_bosses, caverun_bosses_snake, astar_snake_cave, astar_snake_follow, menu_do_time, leilao_mercado_por_char, follow_hh_trilha_e_defesa, hell_print_damage_apps, hell_print_stele_e_pedra, hell_print_coletar, conjunto_protegido, bestiario_time_sem_duplicar, mob_passivo_nao_ataca, fay_ida_travada, encantar_v2200, encantar_longo_e_quest, pocoes_stop_na_ida, fay_cura_pela_rota_da_cave, fay_ataca_mob_comum, fay_fora_da_area_do_boss, follow_defesa_sem_puxar, cave_mode_fay_revive, guarda_volta_ao_ponto, encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, bestiario_por_mundo, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_quest_perto_antes_da_longe, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

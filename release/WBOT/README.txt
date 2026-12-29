@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.279, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v2.281, work in progress)
 ===========================================================================
 
 Requirements
@@ -53,6 +53,16 @@ Changes in v2.191
 
 Changes in v2.190
 - Follow ("Take leader's quests"): followers now take a quest only after the followed character accepts it (before, opening the quest window was enough).
+
+Changes in v2.281
+- Bamboo Valley: new mode "All quests (best route)" (Caves tab). Takes every Bamboo Valley quest at the Wounded Panda and the White Cloud Master, does all of them in one single run by the shortest way, leaves by the Myth Stele next to the Evil Chieftain and delivers everything. Includes the two quests outside the cave (the letter and the Green Bamboo Snakes).
+- Followers take, talk to the four people and deliver by themselves; the leader waits for them.
+- Quests already done are skipped. Level 10+.
+- All team members need this version: -wbotr.
+
+Changes in v2.280
+- Cave bosses: when a boss is already hitting someone of the team, the tank attacks it at once. Before, if the boss was hitting the Fays and not the tank, the tank kept dropping it ("boss: later") and stood still.
+- Only -wbotr is needed.
 
 Changes in v2.279
 - Caves: nobody in the team attacks a mob on the other side of a wall any more (Snake Cave spiral). If a melee character cannot reach the target, the whole team lets it go and moves on.

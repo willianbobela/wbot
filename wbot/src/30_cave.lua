@@ -868,6 +868,14 @@ function WBOT_QRotaCave(agora, cena, a)
 		R.alvo = agora
 		return false
 	end
+	-- v2.280: boss ja em luta com o time (mesmo sem bater em mim): ataca, nao pula
+	local noTime = false
+	if cx and not speed and not correndo and optAtac and not R.ate and WBOT_ChefeNoTime(agora, R, segue, cena, cc, cx, cy, tp == 2) then
+		noTime = true
+		id, tnome, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
+		vivo = true
+		ferindo = WBOT_AlvoFerindo(agora, id)
+	end
 	-- v1.184: chefe da rota (boss / chefe chamado pela fala) pego pelo TAB antes do passo dele: pula (o time todo
 	-- atacava a Soul of Snake Demon no ponto de caca antes do boss). Batendo em mim, luta.
 	WBOT.ignorados = WBOT.ignorados or {}
@@ -919,6 +927,15 @@ function WBOT_QRotaCave(agora, cena, a)
 			end
 			R.chefeVivo = nil
 		end
+	end
+	if noTime and vivo then
+		R.alvo, R.fimDesde, R.coleira = agora, nil, nil
+		WBOT.lutaTime = {id = id, ate = agora + 0.6}
+		WBOT.ini = {cc, cx, cy}
+		WBOT.semCaca = false
+		WBOT_IrFim()
+		WBOT_Estado("Team: fighting " .. tostring(tnome))
+		return false
 	end
 	-- v2.222: mob do outro lado da parede (espiral da Snake Cave): larga logo
 	if vivo and rota.direto and tp ~= 2 and WBOT_DiretaLarga(agora, R, rota, id, tnome, hp, cx, cy, atacado, tp == 1 and d <= WBOT_DIRETA_PERTO) then

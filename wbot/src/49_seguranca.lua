@@ -327,6 +327,54 @@ function WBOT_ChefeBatendo(agora, R, id)
 	return WBOT_FollowApanhando(agora) and agora - B.desde >= ((WBOT_AlvoDist() or 999) <= WBOT_KILL_COLADO and 1.5 or 4)
 end
 
+-- v2.280 (log do Char30 28/12 20:17, Green Robe Master): o boss, puxado antes do passo dele, batia nas fadas e na maga; como
+-- nao batia no tank, a rota o largava a cada 3 s ("boss: later") e ele ficou 27 s parado com o time a 5% de vida. Boss da
+-- rota (ou mob "do not pull") ja ferido, ou visto perto com alguem do time apanhando sem outro mob conhecido = ja esta em
+-- luta: o tank ataca. true = o boss e o meu alvo agora
+WBOT_CHEFE_TIME = 3         -- s com o time apanhando (uma pancada antiga vale 2,5 s)
+WBOT_CHEFE_PERTO = 400      -- distancia do jogo (20 passos)
+WBOT_CHEFE_FOLGA = 8        -- passos
+WBOT_CHEFE_VISTO = 8        -- s desde a ultima vez que o vi
+function WBOT_ChefeNoTime(agora, R, membros, cena, cc, cx, cy, noPasso)
+	local id, nome, _, _, _, _, _, _, hp, hpm = WBOT_AlvoInfo()
+	if id and id ~= 0 and hp and hp > 0 and (WBOT_RotaEhChefe(cena, nome) or WBOT_RotaEvita(cena, nome)) then
+		if (WBOT_AlvoDist() or 999) <= WBOT_CHEFE_PERTO then
+			R.chefeV = {id = id, nome = nome, t = agora, d = WBOT_AlvoDist(), ferido = tonumber(hpm) ~= nil and hp < tonumber(hpm)}
+		end
+	end
+	local V, quem = R.chefeV, nil
+	for _, m in ipairs(membros or {}) do
+		if m.pos and m.pos[1] == cc and m.apanhando then
+			local alvo = WBOT_AlvoDeOutro(m.alvo)
+			local dx, dy = cx - m.pos[2], cy - m.pos[3]
+			if alvo and (V == nil or alvo ~= V.id) then
+				quem = nil      -- o time esta com outro mob: a ajuda normal cuida
+				break
+			end
+			local dm = math.sqrt(dx * dx + dy * dy)
+			-- o boss tem de estar mais ou menos onde esta quem apanha (senao e outro mob batendo nele)
+			if dm <= 25 and (V == nil or V.d == nil or math.abs(V.d / 20 - dm) <= WBOT_CHEFE_FOLGA) then quem = m.nome end
+		end
+	end
+	local T = R.chefeT
+	if quem then
+		if T == nil or agora - T.t > 1 then T = {desde = agora}; R.chefeT = T end
+		T.t, T.quem = agora, quem
+	end
+	if V == nil or agora - V.t > WBOT_CHEFE_VISTO then return false end
+	-- no passo do boss (noPasso) a luta normal cuida dele ferido
+	if not (V.ferido and not noPasso) and not (quem and agora - T.desde >= WBOT_CHEFE_TIME) then return false end
+	if WBOT.ignorados then WBOT.ignorados[V.id] = nil end
+	if WBOT.rotaLonge then WBOT.rotaLonge[V.id] = nil end
+	if not WBOT_AlvoPedir(agora, "time:chefe", WBOT_PRIO_TIME, V.id, 3, "boss " .. tostring(V.nome)) then return false end
+	V.t, V.d = agora, WBOT_AlvoDist()
+	if R.chefeLog ~= V.id then
+		R.chefeLog = V.id
+		WBOT_Log(string.format("ROUTE %s is already fighting the team (%s): attacking it", tostring(V.nome), tostring(quem or "hurt")))
+	end
+	return true
+end
+
 function WBOT_CaveTimeTodos(agora, cena, membros)
 	local r = {caveTime = true, parados = {}}
 	local tem = {}

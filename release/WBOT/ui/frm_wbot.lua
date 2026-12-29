@@ -10,7 +10,7 @@ do -- ===== modulo 00_base.lua =====
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.279"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "2.281"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 -- v2.177: o -wbotr recarrega com o bot parado; se estava ligado, o tick liga de novo (o Char6 parou de cacar
@@ -13903,6 +13903,14 @@ function WBOT_QRotaCave(agora, cena, a)
 		R.alvo = agora
 		return false
 	end
+	-- v2.280: boss ja em luta com o time (mesmo sem bater em mim): ataca, nao pula
+	local noTime = false
+	if cx and not speed and not correndo and optAtac and not R.ate and WBOT_ChefeNoTime(agora, R, segue, cena, cc, cx, cy, tp == 2) then
+		noTime = true
+		id, tnome, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
+		vivo = true
+		ferindo = WBOT_AlvoFerindo(agora, id)
+	end
 	-- v1.184: chefe da rota (boss / chefe chamado pela fala) pego pelo TAB antes do passo dele: pula (o time todo
 	-- atacava a Soul of Snake Demon no ponto de caca antes do boss). Batendo em mim, luta.
 	WBOT.ignorados = WBOT.ignorados or {}
@@ -13954,6 +13962,15 @@ function WBOT_QRotaCave(agora, cena, a)
 			end
 			R.chefeVivo = nil
 		end
+	end
+	if noTime and vivo then
+		R.alvo, R.fimDesde, R.coleira = agora, nil, nil
+		WBOT.lutaTime = {id = id, ate = agora + 0.6}
+		WBOT.ini = {cc, cx, cy}
+		WBOT.semCaca = false
+		WBOT_IrFim()
+		WBOT_Estado("Team: fighting " .. tostring(tnome))
+		return false
 	end
 	-- v2.222: mob do outro lado da parede (espiral da Snake Cave): larga logo
 	if vivo and rota.direto and tp ~= 2 and WBOT_DiretaLarga(agora, R, rota, id, tnome, hp, cx, cy, atacado, tp == 1 and d <= WBOT_DIRETA_PERTO) then
@@ -14646,6 +14663,7 @@ do -- ===== modulo 32_caverun.lua =====
 -- cfg WBotCaveRun = chave da opcao ("" = nenhuma).
 WBOT_CAVERUN_OPCOES = {
 	{chave = "19F", cena = 19, modo = "F", nome = "Bamboo Valley", modoNome = "Full cave"},
+	{chave = "19Q", cena = 19, modo = "F", nome = "Bamboo Valley", modoNome = "All quests (best route)", rota = "19Q", kill = "19Q"},   -- v2.281: 65_bamboo
 	{chave = "2F", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Full cave"},
 	{chave = "2G", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Guild quest (kill list)", kill = "2G"},   -- v2.218: 46_cavequest
 	{chave = "2B", cena = 2, modo = "F", nome = "Snake Cave", modoNome = "Chosen bosses", bosses = true},   -- v2.213: pelas caixas de boss
@@ -14734,7 +14752,7 @@ function WBOT_CaveRunNovo()
 	return {cena = o.cena, modo = o.modo, nome = o.nome, modoNome = o.modoNome, soEntra = o.soEntra, voltas = 0,
 		dentro = false, rota = o.rota, kill = o.kill,
 		killBoss = o.kill and WBOT_KillBossSel(o.cena) or nil,   -- v2.242
-		gqOp = o.kill and {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GqRepuCfg(o.kill)} or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
+		gqOp = o.kill and (WBOT_KILL[o.kill].passos and {false, false} or {WBOT_GetCfg("WBotGqPega") == "1", WBOT_GqRepuCfg(o.kill)}) or nil, bossSel = o.bosses and WBOT_CaveBossSel(o.cena) or nil}
 end
 
 -- ===== v2.15: rotas extras de uma cave (WBOT_CAVE_VARIANTES, wbot_cave_rota.py "3Q") =====
@@ -15413,7 +15431,9 @@ function WBOT_CaveRun(agora)
 			return false
 		end
 		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then
-			if WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
+			-- v2.281: Bamboo Valley: a estela fica ao lado do boss: nao espera a vida para sair
+			if not (WBOT_BvLigado(run) and run.estela ~= "fim" and not WBOT_FollowApanhando(agora))
+					and WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
 			-- v2.213: bosses escolhidos: a saida pode ser longe, com mobs no caminho: apanhando, luta e depois segue
 			-- v2.242: em todo modo menos o speed run (na HH saiu arrastando a cave inteira)
 			if run.modo ~= "S" and WBOT_FbRevida(agora, true) then
@@ -15427,7 +15447,9 @@ function WBOT_CaveRun(agora)
 					return false
 				end
 			end
-			if run.kill and WBOT_SairComItem(agora, cc, cx, cy) then return true end
+			if WBOT_BvLigado(run) then
+				if WBOT_BvEstela(agora, run, cc, cx, cy) then return true end   -- v2.281
+			elseif run.kill and WBOT_SairComItem(agora, cc, cx, cy) then return true end
 			local ent = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
 			if ent and WBOT_QSairCave(agora, ent[4], ent[5], ent[6]) then
 				WBOT_Estado(string.format("Cave run %d: route done, leaving", run.voltas + 1))
@@ -15448,6 +15470,7 @@ function WBOT_CaveRun(agora)
 		WBOT.qRota, WBOT.qSair, WBOT.qSairN = nil, nil, 0
 		if WBOT_Log then pcall(WBOT_Log, "CAVERUN left " .. cena .. " (runs " .. run.voltas .. ")") end
 		WBOT.qSairE = nil   -- v2.49
+		if WBOT_BvLigado(run) then WBOT_BvSaiu(agora, run, fimRota) return true end   -- v2.281
 		if WBOT_GqLigado(run) then   -- v2.223: Guild Token e entrega
 			WBOT_GqSaiu(agora, run, fimRota)
 			return true
@@ -15473,6 +15496,10 @@ function WBOT_CaveRun(agora)
 		WBOT_IrFim()
 		WBOT.ini = {cc, cx, cy}
 		return false
+	end
+	if WBOT_BvLigado(run) then                          -- v2.281: Bamboo Valley: pega / caca / entrega fora da cave
+		local rb = WBOT_BvCaveRun(agora, run)
+		if rb ~= nil then return rb end
 	end
 	if WBOT_GqCaveRun(agora, run) then return true end   -- v2.223: quest de guilda (pegar / entregar / esperar quem segue)
 	local e = WBOT_CAVES and WBOT_CAVES[cena] and WBOT_CAVES[cena][1]
@@ -22626,6 +22653,7 @@ function WBOT_CaveRotaKill(chave, rota, acao)
 		end
 		if q then
 			q.k, q.m, q.res, q.apos, q.fim, q.npc, q.ver = true, t.m, t.res, t.apos, t.fim, t.npc, t.ver
+			q.fala = t.fala                                   -- v2.281: pessoa com quem falar
 			if t.ver then q.nome = "the sealed gate" end
 			if t.m then
 				for _, a in ipairs(K.alvos) do if a[1] == t.m[1] then q.nome = a[2] end end
@@ -22659,6 +22687,21 @@ function WBOT_KillMeus(K)
 						if n then r[a[1]] = {tonumber(n), tonumber(m)} end
 					end
 				end
+			end
+			-- v2.281: item que cai de varios mobs (o contador do item manda) e pessoas com quem falar
+			local it = K.itens and K.itens[q]
+			if it then
+				for _, t in ipairs(it[4]) do r[t] = nil end
+				for k, l in ipairs(linhas) do
+					if string.find(l[1], it[2], 1, true) then
+						local _, _, n, m = string.find(l[1], "(%d+)%s*/%s*(%d+)")
+						if n == nil and linhas[k + 1] then _, _, n, m = string.find(linhas[k + 1][1], "^%s*(%d+)%s*/%s*(%d+)") end
+						if n then for _, t in ipairs(it[4]) do r[t] = {tonumber(n), tonumber(m)} end end
+					end
+				end
+			end
+			for t, f in pairs(K.falas or {}) do
+				if f[1] == q then r[t] = {WBOT_BvFalta(K, t) and 0 or 1, 1} end
 			end
 			if uiTaskCanFinishTask(q) == true then
 				for _, a in ipairs(K.alvos) do r[a[1]] = {a[3], a[3]} end
@@ -22869,7 +22912,7 @@ function WBOT_KillAvancar(agora, R, rota, cy)
 		if F.com == 0 then
 			uiClientMsg("WBOT: nobody in the team has the guild quest; killing the list once.", true)
 		elseif table.getn(F.sem) > 0 then
-			uiClientMsg("WBOT: without the guild quest: " .. table.concat(F.sem, ", "), true)
+			uiClientMsg("WBOT: without the " .. (rota.kill.passos and "quests: " or "guild quest: ") .. table.concat(F.sem, ", "), true)
 		end
 	end
 	local i = R.i
@@ -23087,6 +23130,7 @@ end
 function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
 	local K = rota.kill
 	if WBOT_FollowLootPendente() then R.alvo = agora; return false end
+	if p.fala then return WBOT_BvPonto(agora, R, rota, p) end   -- v2.281
 	if lider and R.killEsperou ~= R.i then
 		if WBOT_SyncEspera(agora, R, membros, cena, p) then   -- todos perto antes de atacar (a morte conta para o time)
 			R.chegou = agora
@@ -23102,7 +23146,7 @@ function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
 	if agora - math.max(R.chegou or agora, R.alvo or 0) < WBOT_KILL_VAZIO then
 		local v
 		for _, t in ipairs(p.m or {}) do v = v or F.falta[t] end
-		WBOT_Estado("Guild quest: " .. tostring(p.nome) .. (v and (" " .. v[1] .. "/" .. v[2] .. " " .. v[3]) or ""))
+		WBOT_Estado((K.passos and "Quests: " or "Guild quest: ") .. tostring(p.nome) .. (v and (" " .. v[1] .. "/" .. v[2] .. " " .. v[3]) or ""))
 		return true
 	end
 	return nil
@@ -23182,7 +23226,7 @@ end
 
 -- modo "Guild quest" da cave (chave de WBOT_KILL) ou nil
 function WBOT_GqModo(cena)
-	for k, v in pairs(WBOT_KILL) do if v.cena == cena then return k end end
+	for k, v in pairs(WBOT_KILL) do if v.cena == cena and v.pega then return k end end   -- v2.281: so os de guilda
 	return nil
 end
 
@@ -23217,6 +23261,7 @@ end
 function WBOT_GqLista(rep)
 	local K = WBOT_GqK()
 	if rep == nil then rep = WBOT.gqRepu end
+	if rep and WBOT.gqPasso then return K and K.passos and K.passos[WBOT.gqPasso] and WBOT_BvLista(K.passos[WBOT.gqPasso]) or {} end   -- v2.281
 	if rep then return K and K.rep and {K.rep} or {} end
 	return (K and K.pega) or {}
 end
@@ -23275,17 +23320,18 @@ end
 function WBOT_GqGravar(agora, me)
 	if agora < (WBOT.gqGravaProx or 0) then return end
 	local run = WBOT.caveRun
-	local g = run and WBOT_GqLigado(run) and run.gq or nil
+	local g = run and (WBOT_GqLigado(run) or WBOT_BvLigado(run)) and run.gq or nil
 	local segue = WBOT.ligado and run == nil and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome or nil
 	if not WBOT.ligado then g = nil end                 -- v2.224: grava sempre (segue "-"): sem arquivo vivo = versao antiga
 	WBOT.gqGravaProx = agora + 0.5
 	WBOT.gqSeq = (WBOT.gqSeq or 0) + 1
 	local tem, pronta, todas = WBOT_GqEu(false)
-	local temR, prontaR = WBOT_GqEu(true)
+	local temR, prontaR, todasR = WBOT_GqEu(true)
+	if WBOT.gqPasso then temR = todasR end              -- v2.281
 	local ok, f = pcall(io.open, WBOT_GqArq(me), "w")
 	if ok and f then
 		f:write(string.format("%d %d %d %d %d %d %d %d%d %s %s\n", WBOT.gqSeq, g and g.fase or 0, g and g.id or 0, todas and 2 or (tem and 1 or (WBOT_GqSemGuilda(agora) and 3 or 0)),
-			pronta and 1 or 0, WBOT.gqNaoId or 0, (g and WBOT_GetCfg("WBotGqRep") == "1") and 1 or 0, temR and 1 or 0, prontaR and 1 or 0, g and run.kill or "-", segue or "-"))
+			pronta and 1 or 0, WBOT.gqNaoId or 0, (g and WBOT_GetCfg("WBotGqRep") == "1") and 1 or 0, temR and 1 or 0, prontaR and 1 or 0, g and (run.kill .. (g.passo and ("/" .. g.passo) or "")) or "-", segue or "-"))
 		f:close()
 	end
 end
@@ -23304,8 +23350,10 @@ function WBOT_GqLer(agora, nome)
 	end
 	if v[1] ~= seq then v[1], v[2] = seq, agora end
 	if agora - v[2] > WBOT_GQ_VALE then return nil end
+	local _, _, kb, passo = string.find(kill, "^(.-)/(%d+)$")      -- v2.281: modo com passos (Bamboo Valley)
+	kill = kb or kill
 	return {fase = tonumber(fase), id = tonumber(id), tem = tem == "1" or tem == "2", semGuilda = tem == "3", todas = tem == "2", kill = kill, pronta = pronta == "1", nao = tonumber(nao),
-		rep = rep == "1", temR = temR == "1", prontaR = prontaR == "1", segue = segue}
+		rep = rep == "1", temR = temR == "1", prontaR = prontaR == "1", segue = segue, passo = tonumber(passo or "")}
 end
 
 -- v2.224 (log do Char30 22/12, "o lider nao esperou os demais pegarem a quest"): so o lider tinha recarregado o bot; os
@@ -23387,6 +23435,7 @@ function WBOT_GqFalta(agora, g)
 	for _, a in ipairs(WBOT_GqSeguidores(agora)) do
 		local falta
 		if g.fase == 1 then falta = not a.todas or a.pronta
+		elseif g.fase == 5 and g.passo then falta = not a.temR      -- v2.281
 		elseif g.fase == 5 then falta = not a.temR or a.prontaR
 		elseif g.fase == 6 then falta = a.prontaR
 		else falta = a.pronta end
@@ -23410,6 +23459,7 @@ end
 function WBOT_GqLocal(qual)
 	if qual ~= "rep" then return WBOT_GQ_LOCAIS[qual] end
 	local K = WBOT_GqK()
+	if WBOT.gqPasso and K and K.passos and K.passos[WBOT.gqPasso] then return K.passos[WBOT.gqPasso].npc end   -- v2.281
 	local d = K and K.rep and WBOT_QDADOR[K.rep]        -- {tipo, nome, cena, x, y}
 	return d and {d[3], d[4], d[5], d[2], d[1]} or WBOT_GQ_LOCAIS.entra
 end
@@ -23449,6 +23499,12 @@ function WBOT_GqNpc(agora, G, qual)
 	if c == WBOT_GQ_CENA and WBOT_AstarIr(agora, "gq", c, loc[2], loc[3], true) ~= "sem" then return d end
 	if qual == "rep" then                               -- v2.229: perto da cave: viagem comum (teleporte se compensar)
 		if WBOT_FollowEhCave(c) then
+			local kb = WBOT.gqPasso and WBOT_GqK()
+			if kb and kb.passos and c == kb.cena then       -- v2.281: quem segue tambem sai pela Myth Stele
+				G.bv = G.bv or {kill = WBOT.caveRun and WBOT.caveRun.kill or WBOT.gqKill}
+				local _, bx, by = WBOT_Posicao()
+				if WBOT_BvEstela(agora, G.bv, c, bx, by) then return d end
+			end
 			WBOT.followViagem = agora + 2
 			if WBOT_QSairCave(agora, loc[1], loc[2], loc[3]) then return d end
 		end
@@ -23515,7 +23571,7 @@ function WBOT_GqEvento(event, arg)
 		else
 			G.semLink = (G.semLink or 0) + 1
 			G.pausa, G.esconder = agora + 1.5, agora + 0.4
-			WBOT_GqLog(string.format("%s does not offer to %s more (%d)", G.dlg == "rep" and "Reputation Merchant" or "Stone of Sword", G.quero == "pegar" and "take" or "deliver", G.semLink))
+			WBOT_GqLog(string.format("%s does not offer to %s more (%d)", G.dlg == "rep" and WBOT_GqLocal("rep")[4] or "Stone of Sword", G.quero == "pegar" and "take" or "deliver", G.semLink))
 		end
 		return true
 	elseif event == "event_show_task_dialog" and WBOT_GqEhMinha(tonumber(arg[2])) and (G.dlg == "pedra" or G.dlg == "rep") then
@@ -23570,9 +23626,9 @@ end
 -- pegar / entregar / sair da Guild Demesne: "ok", "nao" ou nil (cuidando)
 function WBOT_GqPasso(agora, quero)
 	local G = WBOT.gqG
-	if G == nil or G.quero ~= quero or G.rep ~= WBOT.gqRepu or agora - (G.visto or agora) > 10 then
+	if G == nil or G.quero ~= quero or G.rep ~= WBOT.gqRepu or G.passo ~= WBOT.gqPasso or agora - (G.visto or agora) > 10 then
 		if G then WBOT_GqFechar() end
-		G = {quero = quero, rep = WBOT.gqRepu, ini = agora}
+		G = {quero = quero, rep = WBOT.gqRepu, passo = WBOT.gqPasso, ini = agora}
 		WBOT.gqG = G
 	end
 	G.visto = agora
@@ -23618,7 +23674,7 @@ function WBOT_GqPasso(agora, quero)
 	local qual = quero == "sair" and "sai" or (c == WBOT_GQ_CENA and "pedra" or "entra")
 	if WBOT.gqRepu and quero ~= "sair" then qual = (c == WBOT_GQ_CENA) and "sai" or "rep" end
 	local d = WBOT_GqNpc(agora, G, qual)
-	WBOT_Estado(string.format((WBOT.gqRepu and "Reputation" or "Guild") .. " quest (%s): %s%s", quero == "pegar" and "take" or (quero == "entregar" and "deliver" or "leave"),
+	WBOT_Estado(string.format((WBOT.gqPasso and "Bamboo Valley" or WBOT.gqRepu and "Reputation" or "Guild") .. " quest (%s): %s%s", quero == "pegar" and "take" or (quero == "entregar" and "deliver" or "leave"),
 		WBOT_GqLocal(qual)[4], d >= 99999 and " (other map)" or string.format(" (%d)", math.floor(d))))
 	return nil
 end
@@ -23820,11 +23876,14 @@ function WBOT_GqSeguidor(agora, F, nome)
 	nome = raiz or nome
 	if a == nil or a.fase == 4 then
 		if WBOT.gqG then WBOT_GqFechar() end
+		WBOT.gqPasso = nil
 		return false
 	end
 	WBOT.gqKill = WBOT_KILL[a.kill] and a.kill or nil
 	WBOT.gqRepu = a.fase >= 5
+	WBOT.gqPasso = a.fase >= 5 and a.passo or nil
 	if WBOT_FollowApanhando(agora) then return false end
+	if a.fase == 2 and a.passo and WBOT.gqKill and WBOT_BvSegue(agora, WBOT_KILL[a.kill]) then return true end   -- v2.281
 	local c = WBOT_Posicao()
 	local tem, pronta, todas = WBOT_GqEu()
 	local quero
@@ -23832,7 +23891,9 @@ function WBOT_GqSeguidor(agora, F, nome)
 		local _, pos = WBOT_FollowLerLuta(agora, nome)
 		if c == WBOT_GQ_CENA and pos and pos[1] ~= WBOT_GQ_CENA then quero = "sair" end
 	elseif WBOT.gqNaoId ~= a.id then
-		if pronta then quero = "entregar" elseif (a.fase == 1 or a.fase == 5) and not todas then quero = "pegar" end
+		if a.passo then                                 -- v2.281: cada passo so pega ou so entrega
+			if a.fase == 6 then quero = pronta and "entregar" or nil elseif not todas then quero = "pegar" end
+		elseif pronta then quero = "entregar" elseif (a.fase == 1 or a.fase == 5) and not todas then quero = "pegar" end
 	end
 	if quero ~= nil and quero ~= "sair" and not WBOT.gqRepu and WBOT_GqSemGuilda(agora) then   -- v2.275: nem tenta
 		WBOT.gqNaoId, quero = a.id, nil
@@ -24336,6 +24397,54 @@ function WBOT_ChefeBatendo(agora, R, id)
 	if B == nil or B.id ~= id or agora - B.visto > 8 then B = {id = id, desde = agora}; R.chefeB = B end
 	B.visto = agora
 	return WBOT_FollowApanhando(agora) and agora - B.desde >= ((WBOT_AlvoDist() or 999) <= WBOT_KILL_COLADO and 1.5 or 4)
+end
+
+-- v2.280 (log do Char30 28/12 20:17, Green Robe Master): o boss, puxado antes do passo dele, batia nas fadas e na maga; como
+-- nao batia no tank, a rota o largava a cada 3 s ("boss: later") e ele ficou 27 s parado com o time a 5% de vida. Boss da
+-- rota (ou mob "do not pull") ja ferido, ou visto perto com alguem do time apanhando sem outro mob conhecido = ja esta em
+-- luta: o tank ataca. true = o boss e o meu alvo agora
+WBOT_CHEFE_TIME = 3         -- s com o time apanhando (uma pancada antiga vale 2,5 s)
+WBOT_CHEFE_PERTO = 400      -- distancia do jogo (20 passos)
+WBOT_CHEFE_FOLGA = 8        -- passos
+WBOT_CHEFE_VISTO = 8        -- s desde a ultima vez que o vi
+function WBOT_ChefeNoTime(agora, R, membros, cena, cc, cx, cy, noPasso)
+	local id, nome, _, _, _, _, _, _, hp, hpm = WBOT_AlvoInfo()
+	if id and id ~= 0 and hp and hp > 0 and (WBOT_RotaEhChefe(cena, nome) or WBOT_RotaEvita(cena, nome)) then
+		if (WBOT_AlvoDist() or 999) <= WBOT_CHEFE_PERTO then
+			R.chefeV = {id = id, nome = nome, t = agora, d = WBOT_AlvoDist(), ferido = tonumber(hpm) ~= nil and hp < tonumber(hpm)}
+		end
+	end
+	local V, quem = R.chefeV, nil
+	for _, m in ipairs(membros or {}) do
+		if m.pos and m.pos[1] == cc and m.apanhando then
+			local alvo = WBOT_AlvoDeOutro(m.alvo)
+			local dx, dy = cx - m.pos[2], cy - m.pos[3]
+			if alvo and (V == nil or alvo ~= V.id) then
+				quem = nil      -- o time esta com outro mob: a ajuda normal cuida
+				break
+			end
+			local dm = math.sqrt(dx * dx + dy * dy)
+			-- o boss tem de estar mais ou menos onde esta quem apanha (senao e outro mob batendo nele)
+			if dm <= 25 and (V == nil or V.d == nil or math.abs(V.d / 20 - dm) <= WBOT_CHEFE_FOLGA) then quem = m.nome end
+		end
+	end
+	local T = R.chefeT
+	if quem then
+		if T == nil or agora - T.t > 1 then T = {desde = agora}; R.chefeT = T end
+		T.t, T.quem = agora, quem
+	end
+	if V == nil or agora - V.t > WBOT_CHEFE_VISTO then return false end
+	-- no passo do boss (noPasso) a luta normal cuida dele ferido
+	if not (V.ferido and not noPasso) and not (quem and agora - T.desde >= WBOT_CHEFE_TIME) then return false end
+	if WBOT.ignorados then WBOT.ignorados[V.id] = nil end
+	if WBOT.rotaLonge then WBOT.rotaLonge[V.id] = nil end
+	if not WBOT_AlvoPedir(agora, "time:chefe", WBOT_PRIO_TIME, V.id, 3, "boss " .. tostring(V.nome)) then return false end
+	V.t, V.d = agora, WBOT_AlvoDist()
+	if R.chefeLog ~= V.id then
+		R.chefeLog = V.id
+		WBOT_Log(string.format("ROUTE %s is already fighting the team (%s): attacking it", tostring(V.nome), tostring(quem or "hurt")))
+	end
+	return true
 end
 
 function WBOT_CaveTimeTodos(agora, cena, membros)
@@ -28641,6 +28750,348 @@ function WBOT_ParedeLer(agora, linha)
 	if v and v ~= 0 and not WBOT_ParedeId(agora, v) then WBOT_ParedeMarca(agora, v, WBOT_PAREDE_FORA - 5) end
 end
 end -- ===== fim 64_parede.lua =====
+do -- ===== modulo 65_bamboo.lua =====
+-- WBOT modulo 65_bamboo: todas as quests da Bamboo Valley na melhor rota (v2.281).
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+
+-- Pedido do usuario: "faca a melhor rota para as quests relacionadas a bamboo cave". Modo "19Q" da aba Caves. Dados do
+-- client oficial (task.dat / npc.dat / npclocation):
+--   dentro: 1675 Seize Treasures back (5 Stolen Property dos Lurker / Barren Blader), 1676 Battle in Bamboo Valley
+--   (10 Flying Centipede + 10 Flying Snake), 1677 Exterminate Evil Chieftain (6 Lurker, 6 Barren Blader e o boss), 1682
+--   Different Identities (falar com 4 pessoas); fora, nos mesmos NPCs: 103 (carta do Wounded Panda para o White Cloud
+--   Master, que e a entrada da cave) e 104 (5 Apotropaion Letter das Green Bamboo Snake, ao sul da entrada).
+-- Uma volta so: Panda -> Master -> cobras -> Master / cave -> Evil Chieftain -> Myth Stele ao lado dele (teleporta para a
+-- porta) -> Master -> Panda. Rota de dentro: 913 passos (menor caminho entre os mobs pedidos e as 4 pessoas, com o
+-- bloqueio do .blb); com a estela nao volta os 255 ate a saida.
+-- Usa a lista de mobs do 46_cavequest (com K.passos no lugar do Stone of Sword do 47_guilda). Quem segue (Follow) pega,
+-- fala com as 4 pessoas e entrega sozinho; quem roda o modo espera.
+WBOT_KILL["19Q"] = {cena = 19, nome = "Bamboo Valley", quests = {1675, 1676, 1677, 1682},
+	lista = {
+		[1675] = {[5321] = 1, [5322] = 1}, [1676] = {[5323] = 1, [5324] = 1},
+		[1677] = {[5321] = 1, [5322] = 1, [5325] = 1}, [1682] = {[5339] = 1, [5340] = 1, [5341] = 1, [5342] = 1},
+	},
+	alvos = {{5321, "Lurker", 6}, {5322, "Barren Blader", 6}, {5323, "Flying Centipede", 10}, {5324, "Flying Snake", 10},
+		{5325, "Evil Chieftain", 1}, {5339, "Scout's Information", 1}, {5340, "Spy's Information", 1},
+		{5341, "Survivor's Letter", 1}, {5342, "Caravan Seal", 1}},
+	itens = {[1675] = {4989, "Stolen Property", 5, {5321, 5322}}},          -- item que cai de qualquer um dos tipos
+	falas = {[5339] = {1682, 5576, "Scout's Information", "Scout of Cloud Mountain", 668, 145},
+		[5340] = {1682, 5577, "Spy's Information", "Monk Huian", 546, 95},
+		[5341] = {1682, 5578, "Survivor's Letter", "Caravan Survivor", 567, 221},
+		[5342] = {1682, 5579, "Caravan Seal", "Caravan Captain", 715, 218}},
+	estela = {83, 82},                                                       -- Myth Stele -> porta da cave
+	passos = {
+		{f = 5, npc = {1, 332, 157, "Wounded Panda", 40}, q = {1675, 103}},
+		{f = 6, npc = {1, 397, 185, "White Cloud Master", 41}, q = {103}},
+		{f = 5, npc = {1, 397, 185, "White Cloud Master", 41}, q = {104, 1676, 1677, 1682}},
+		{caca = 104, tipo = 6, nome = "Green Bamboo Snake", cena = 1,          -- areas do npc_assign
+			pts = {{413, -20}, {406, -62}, {387, -104}, {347, -102}, {353, -132}, {391, -158}, {471, -103}}},
+		{f = 6, npc = {1, 397, 185, "White Cloud Master", 41}, q = {104}},
+		{cave = true},
+		{f = 6, npc = {1, 397, 185, "White Cloud Master", 41}, q = {1676, 1677, 1682}},
+		{f = 6, npc = {1, 332, 157, "Wounded Panda", 40}, q = {1675}},
+	},
+	pontos = {
+		{658, 85, m = {5322}}, {686, 86, m = {5322}}, {717, 81, m = {5322}}, {714, 98, m = {5322}}, {685, 99, m = {5322}},
+		{662, 106, m = {5322}}, {680, 140, m = {5321}}, {693, 159, m = {5321}}, {702, 180, m = {5321}}, {710, 205, m = {5321}},
+		{715, 218, m = {5342}, fala = 5342}, {682, 181, m = {5321}}, {675, 161, m = {5321}}, {668, 196, m = {5321}, res = true},
+		{689, 198, m = {5321}, res = true}, {676, 212, m = {5321}, res = true}, {661, 212, m = {5321}, res = true},
+		{700, 216, m = {5321}, res = true}, {662, 127, m = {5321}, res = true}, {718, 135, m = {5322}, res = true},
+		{733, 142, m = {5322}, res = true}, {743, 135, m = {5322}, res = true}, {744, 111, m = {5322}, res = true},
+		{729, 120, m = {5322}, res = true}, {731, 99, m = {5322}, res = true}, {668, 145, m = {5339}, fala = 5339},
+		{635, 143, m = {5323}}, {629, 130, m = {5323}}, {607, 147, m = {5323}}, {599, 163, m = {5324}}, {600, 181, m = {5324}},
+		{597, 200, m = {5324}}, {582, 213, m = {5324}}, {567, 221, m = {5341}, fala = 5341}, {553, 214, m = {5324}},
+		{544, 198, m = {5324}}, {562, 190, m = {5324}}, {564, 169, m = {5324}}, {582, 172, m = {5324}},
+		{580, 192, m = {5324}, res = true}, {546, 175, m = {5324}, res = true}, {585, 147, m = {5323}}, {565, 147, m = {5324}},
+		{547, 152, m = {5323}}, {542, 130, m = {5323}}, {561, 125, m = {5323}}, {545, 110, m = {5323}},
+		{546, 95, m = {5340}, fala = 5340}, {562, 104, m = {5323}}, {563, 85, m = {5323}}, {581, 97, m = {5323}, res = true},
+		{580, 119, m = {5323}, res = true}, {npc = 5325, m = {5325}},
+	}}
+WBOT_BV_VER = 2.5            -- s lendo os arquivos de quem me segue em cada passo
+WBOT_BV_FALA_MAX = 40        -- s no maximo em cada pessoa (com a espera de quem segue)
+WBOT_BV_CACA_MAX = 600       -- s nas cobras sem o contador mudar
+WBOT_BV_ENTRADAS = 3         -- vezes que entra de novo se saiu sem terminar
+
+function WBOT_BvLigado(run)
+	return run ~= nil and run.kill ~= nil and WBOT_KILL[run.kill] ~= nil and WBOT_KILL[run.kill].passos ~= nil
+end
+
+function WBOT_BvLog(s)
+	if WBOT_Log then pcall(WBOT_Log, "CAVE quests: " .. s) end
+end
+
+-- lista do passo atual: ao pegar, sem as que ja terminei (de uma vez so)
+function WBOT_BvLista(p)
+	local r = {}
+	for _, q in ipairs(p.q or {}) do
+		if p.f == 6 or WBOT_QEstaAceita(q) or uiTaskIsFinished(q) ~= true then table.insert(r, q) end
+	end
+	return r
+end
+
+-- quest aceita e ainda incompleta, minha ou de quem me segue
+function WBOT_BvIncompleta(agora, qs)
+	local s = WBOT_GqSeguidores(agora)
+	for _, q in ipairs(qs) do
+		if WBOT_QEstaAceita(q) and uiTaskCanFinishTask(q) ~= true then return true end
+		for _, a in ipairs(s) do
+			local Q = WBOT_QTemLer(a.nome)
+			if Q and Q.tem[q] and not Q.pronta[q] then return true end
+		end
+	end
+	return false
+end
+
+function WBOT_BvPasso(agora, run, i)
+	local g, K = run.gq, WBOT_KILL[run.kill]
+	g.passo = i
+	local p = K.passos[i]
+	WBOT.gqPasso, WBOT.bvCaca = p and p.f and i or nil, nil
+	if WBOT.gqG then WBOT_GqFechar() end
+	WBOT.semCaca = false
+	if p == nil then return end
+	WBOT_GqFase(agora, g, p.f or 2)
+	WBOT_BvLog(string.format("step %d/%d %s", i, table.getn(K.passos),
+		p.f and ((p.f == 5 and "take at " or "deliver at ") .. p.npc[4]) or p.caca and p.nome or "cave"))
+end
+
+function WBOT_BvAcabou(run)
+	local g = run.gq
+	local txt = (g.feitas or 0) > 0 and string.format("Bamboo Valley quests: delivered %d", g.feitas)
+		or "Bamboo Valley quests: nothing to do (level 10+, or already finished)"
+	WBOT.gqRepu, WBOT.gqPasso = nil, nil
+	uiClientMsg("WBOT: " .. txt, true)
+	WBOT_BvLog(txt)
+	if (g.feitas or 0) > 0 and WBOT_HuntDepois(txt) then return end
+	WBOT_SetCfg("WBotCaveRun", "")                      -- quests de uma vez so
+	pcall(WBOT_CRDesenhar)
+	WBOT_Desligar(txt)
+end
+
+-- fora da cave: true = cuidando; false = caca aqui; nil = segue para a cave
+function WBOT_BvCaveRun(agora, run)
+	local K = WBOT_KILL[run.kill]
+	if run.gq == nil then
+		run.gq = {feitas = 0, entradas = 0}
+		WBOT_BvPasso(agora, run, 1)
+	end
+	local g = run.gq
+	local p = K.passos[g.passo]
+	if p == nil then WBOT_BvAcabou(run) return true end
+	local segue = WBOT_GqSeguidores(agora)
+	if p.cave then
+		if WBOT_BvIncompleta(agora, K.quests) and g.entradas < WBOT_BV_ENTRADAS then return nil end
+		WBOT_BvPasso(agora, run, g.passo + 1)
+		return true
+	end
+	if p.caca then
+		if not WBOT_BvIncompleta(agora, {p.caca}) then
+			WBOT_BvPasso(agora, run, g.passo + 1)
+			return true
+		end
+		return WBOT_BvCaca(agora, run, p)
+	end
+	if g.eu == nil then                                 -- a minha parte
+		local tem, pronta, todas, np = WBOT_GqEu()
+		if p.f == 6 then
+			if pronta then g.minha = math.max(g.minha or 0, np) end
+			if not pronta then
+				g.feitas = g.feitas + (g.minha or 0)
+				g.minha, g.eu = nil, "ok"
+				WBOT_GqFechar()
+			else
+				local r = WBOT_GqPasso(agora, "entregar")
+				if r == "nao" then g.eu, g.minha = r, nil end
+				return true
+			end
+		elseif todas then g.eu = "ok"
+		else
+			g.eu = WBOT_GqPasso(agora, "pegar")
+			return true
+		end
+		g.euT = agora
+	end
+	if segue[1] and agora - g.desde < WBOT_BV_VER then
+		WBOT_IrFim()
+		WBOT_Estado("Quests: checking the team")
+		return true
+	end
+	local falta = WBOT_GqFalta(agora, g)
+	if falta[1] and agora - (g.euT or g.desde) < WBOT_GQ_ESPERA then
+		if WBOT_Posicao() == p.npc[1] and WBOT_QDist(p.npc) > 15 then WBOT_QIr(agora, p.npc) else WBOT_IrFim() end
+		WBOT_Estado("Quests: waiting " .. table.concat(falta, ", ") .. (p.f == 6 and " to deliver at " or " to take at ") .. p.npc[4])
+		return true
+	end
+	if falta[1] then WBOT_BvLog("gave up waiting " .. table.concat(falta, ", ")) end
+	WBOT_BvPasso(agora, run, g.passo + 1)
+	return true
+end
+
+-- saiu da cave
+function WBOT_BvSaiu(agora, run, fim)
+	local g = run.gq or {feitas = 0, entradas = 0}
+	run.gq = g
+	g.entradas = (g.entradas or 0) + 1
+	run.estela = nil
+	local K = WBOT_KILL[run.kill]
+	for i, p in ipairs(K.passos) do if p.cave then g.passo = i end end
+	if fim or not WBOT_BvIncompleta(agora, K.quests) then WBOT_BvPasso(agora, run, g.passo + 1) end
+end
+
+-- cobras da 104: anda pelas areas e ataca so elas
+function WBOT_BvCaca(agora, run, p)
+	local B = WBOT.bvCaca
+	local c, x, y = WBOT_Posicao()
+	if c == nil then return true end
+	local cont = WBOT_QAssinatura and tostring(WBOT_QAssinatura(p.caca)) or ""
+	if B == nil then
+		B = {i = 1, desde = agora, cont = cont}
+		local md
+		for i, q in ipairs(p.pts) do
+			local d = math.abs(q[1] - x) + math.abs(q[2] - y)
+			if c == p.cena and (md == nil or d < md) then B.i, md = i, d end
+		end
+		WBOT.bvCaca = B
+	end
+	if B.cont ~= cont then B.cont, B.desde = cont, agora end
+	if agora - B.desde > WBOT_BV_CACA_MAX then
+		WBOT_BvLog("no progress with " .. p.nome .. ", going on")
+		WBOT_BvPasso(agora, run, run.gq.passo + 1)
+		return true
+	end
+	if WBOT_FollowLootPendente() then
+		WBOT.ini, WBOT.semCaca = {c, x, y}, true
+		WBOT_IrFim()
+		return false
+	end
+	local loc = {p.cena, p.pts[B.i][1], p.pts[B.i][2], p.nome}
+	local id, nome, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
+	local bom = id and id ~= 0 and hp and hp > 0 and nome == p.nome and ((WBOT.ignorados or {})[id] or 0) <= agora
+	if not bom and c == p.cena and agora >= (B.prox or 0) then
+		B.prox = agora + 0.6
+		local melhor, md
+		for _, oid in ipairs(WBOT_RotaObjs(p.tipo)) do
+			if ((WBOT.ignorados or {})[oid] or 0) <= agora then
+				pcall(WBOT_AlvoSet, oid)
+				local tid, _, _, _, _, _, _, _, thp = WBOT_AlvoInfo()
+				local d = WBOT_AlvoDist() or 999
+				if tid == oid and thp and thp > 0 and d <= 500 and (md == nil or d < md) then melhor, md = oid, d end
+			end
+		end
+		if melhor then bom = WBOT_AlvoPedir(agora, "quest:bv", WBOT_PRIO_QUEST, melhor, 3, p.nome)
+		else pcall(WBOT_AlvoSet, 0) end
+	end
+	if bom then
+		B.vazio = nil
+		WBOT.ini, WBOT.semCaca = {c, x, y}, false
+		WBOT_IrFim()
+		return false
+	end
+	WBOT.semCaca = true
+	if c == p.cena and WBOT_QDist(loc) <= 6 then
+		B.vazio = B.vazio or agora
+		if agora - B.vazio < 1.5 then return true end
+		B.vazio, B.i = nil, math.mod(B.i, table.getn(p.pts)) + 1
+		WBOT_IrFim()
+		return true
+	end
+	WBOT_QIr(agora, loc)
+	WBOT_Estado(string.format("Quests: looking for %s", p.nome))
+	return true
+end
+
+-- ===== dentro da cave =====
+-- falta falar com esta pessoa?
+function WBOT_BvFalta(K, tipo)
+	local f = K.falas and K.falas[tipo]
+	if f == nil or not WBOT_QEstaAceita(f[1]) or uiTaskCanFinishTask(f[1]) == true then return false end
+	return WBOT_QItemFalta(f[1], f[2], f[3]) and WBOT_AcharItem(f[2]) == nil
+end
+
+-- perto dela: fala (o servidor da o item na conversa) e fecha o dialogo
+function WBOT_BvFalar(agora, K, tipo)
+	local f = K.falas[tipo]
+	local E = WBOT.bvE
+	if E == nil or E.tipo ~= tipo then E = {tipo = tipo, n = 0, prox = 0}; WBOT.bvE = E end
+	local dlg = uiGetglobal("layWorld.frmDialogerEx")
+	if dlg and dlg:getVisible() then
+		E.visto = E.visto or agora
+		if agora - E.visto >= 0.8 then E.visto = nil; WBOT_QEsconde("layWorld.frmDialogerEx") end
+	else
+		E.visto = nil
+		WBOT_NpcAbrirDialogo(agora, E, "talk", K.cena, f[5], f[6], f[4], tipo)
+	end
+	WBOT_Estado("Quests: talking to " .. f[4])
+end
+
+-- ponto de conversa da rota: true = parado aqui; nil = pronto
+function WBOT_BvPonto(agora, R, rota, p)
+	local K = rota.kill
+	if R.falaP ~= p then R.falaP, R.falaIni = p, agora end
+	if agora - R.falaIni > WBOT_BV_FALA_MAX then
+		WBOT_BvLog("gave up at " .. K.falas[p.fala][4])
+		R.pulou = R.pulou or {}
+		R.pulou[R.i] = true
+		return nil
+	end
+	R.alvo = agora
+	WBOT.semCaca = true
+	if WBOT_BvFalta(K, p.fala) then WBOT_BvFalar(agora, K, p.fala) return true end
+	local v = WBOT_KillFalta(agora, K).falta[p.fala]
+	if v then WBOT_Estado("Quests: waiting " .. tostring(v[3]) .. " to talk to " .. K.falas[p.fala][4]) return true end
+	return nil
+end
+
+-- quem segue, dentro da cave: passa por uma das 4 pessoas = fala com ela. true = cuidando
+function WBOT_BvSegue(agora, K)
+	local c, x, y = WBOT_Posicao()
+	if c ~= K.cena or x == nil or agora < (WBOT.bvFora or 0) then return false end
+	for tipo, f in pairs(K.falas or {}) do
+		local d = math.sqrt((x - f[5]) * (x - f[5]) + (y - f[6]) * (y - f[6]))
+		if d <= 18 and not WBOT_AstarParede(c, x, y, f[5], f[6]) and WBOT_BvFalta(K, tipo) then
+			if WBOT.bvSeg ~= tipo then WBOT.bvSeg, WBOT.bvSegT = tipo, agora end
+			if agora - WBOT.bvSegT > WBOT_BV_FALA_MAX then WBOT.bvSeg, WBOT.bvFora = nil, agora + 60 return false end
+			if d > 4 and WBOT_AstarIr(agora, "bv:fala", c, f[5], f[6]) == "andando" then
+				WBOT_Estado("Quests: going to " .. f[4])
+				return true
+			end
+			WBOT_IrFim()
+			WBOT_BvFalar(agora, K, tipo)
+			return true
+		end
+	end
+	return false
+end
+
+-- lista feita: Myth Stele ao lado do boss -> porta. true = cuidando
+function WBOT_BvEstela(agora, run, c, x, y)
+	local K = WBOT_KILL[run.kill]
+	if run.estela == "fim" or K.estela == nil or WBOT_ESTACOES == nil then return false end
+	local e = WBOT_ESTACOES[K.estela[1]]
+	WBOT.follow = WBOT.follow or {}
+	local F = WBOT.follow
+	F.ruim = F.ruim or {}
+	if run.estela == nil then
+		local s = WBOT_ESTACOES[K.estela[2]]
+		if e == nil or math.abs(s[2] - x) + math.abs(s[3] - y) < 60 or (F.ruim[K.estela[1]] or 0) > agora then
+			run.estela = "fim"
+			return false
+		end
+		run.estela = "indo"
+		run.T = {de = K.estela[1], para = K.estela[2], ini = agora, seguiu = true}
+		WBOT_QEsconde("layWorld.frmDialogerEx")
+		WBOT_BvLog("leaving by the Myth Stele")
+	end
+	local id = WBOT_AlvoInfo()
+	if id and id ~= 0 then pcall(WBOT_AlvoSet, 0) end
+	F.tele = run.T                                      -- (o Follow apaga o F.tele a cada tick)
+	if WBOT_FollowTele(agora, F, c, x, y) and F.tele then
+		WBOT_Estado("Quests done: leaving by the Myth Stele")
+		return true
+	end
+	run.estela, F.tele = "fim", nil
+	return false
+end
+end -- ===== fim 65_bamboo.lua =====
 do -- ===== modulo 90_tick.lua =====
 -- WBOT modulo 90_tick: Orquestrador: OnUpdate e WBOT_Tick.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -31062,6 +31513,214 @@ WBOT_ASTAR_GRADE = {
     "a50b2c2d14c1b1a56",
     "a51b2c16b1a56",
     "a52b18a56",
+  }, {}},
+  [19] = {534, 20, 224, 206, {
+    "a139b21a64",
+    "a133b7c19b1a64",
+    "a127b7c7d17c1b1a64",
+    "a127b1c7d23c1b1a64",
+    "a126b2c1d29c1b1a64",
+    "a126b1c2d29c1b1a64",
+    "a126b1c1d30c1b1a64",
+    "a125b2c1d30c1b1a64",
+    "a125b1c2d30c1b1a64",
+    "a125b1c1d31c1b1a64",
+    "a123b3c1d31c1b1a64",
+    "a122b2c3d31c1b1a64",
+    "a121b2c2d28c6b1a64",
+    "a121b1c2d28c2b6a64",
+    "a121b1c1d29c1b2a69",
+    "a121b1c1d29c1b1a70",
+    "a121b1c1d21c9b1a70",
+    "a121b1c1d17c5b9a70",
+    "a121b1c1d15c3b5a78",
+    "a121b1c1d15c1b3a82",
+    "a121b1c4d9c4b1a84",
+    "a121b4c1d9c1b4a84",
+    "a124b1c3d7c1b1a87",
+    "a124b3c1d6c2b1a87",
+    "a126b1c1d6c1b2a87",
+    "a126b1c3d1c4b1a88",
+    "a126b3c1d1c1b4a88",
+    "a128b1c1d1c1b1a91",
+    "a128b1c1d1c1b1a91",
+    "a128b1c1d1c1b1a91",
+    "a124b5c1d1c1b2a90",
+    "a124b1c5d1c2b2a89",
+    "a124b1c1d6c2b2a88",
+    "a123b2c1d7c2b1a88",
+    "a122b2c2d8c1b2a87",
+    "a121b2c2d9c2b1a87",
+    "a120b2c2d11c1b1a87",
+    "a120b1c2d12c1b1a87",
+    "a118b3c1d13c1b1a87",
+    "a32b3a83b1c3d13c1b1a87",
+    "a23b4a3b3c1b1a83b1c1d15c1b1a87",
+    "a23b1c2b5c3b2a82b1c1d14c2b1a87",
+    "a21b3c8d1c2b2a81b1c1d14c1b2a87",
+    "a21b1c3d9c2b1a81b1c1d14c1b1a88",
+    "a21b1c1d12c1b3a79b1c1d14c1b1a88",
+    "a21b1c1d12c3b1a78b2c1d14c1b1a88",
+    "a21b1c1d14c1b1a78b1c2d14c1b1a88",
+    "a21b1c1d13c2b1a78b1c1d15c1b1a88",
+    "a21b1c1d13c1b2a78b1c1d15c1b1a88",
+    "a20b2c1d13c1b1a78b2c1d15c1b1a88",
+    "a20b1c2d13c1b1a78b1c2d15c1b1a88",
+    "a20b1c1d13c2b1a78b1c1d16c1b1a40b6a9b4a4b4a21",
+    "a20b1c2d11c2b2a78b1c1d16c1b1a40b1c4b1a5b5c2b1a4b1c2b1a21",
+    "a20b2c1d11c1b2a79b1c1d15c2b1a39b2c1d2c1b7c6b3a2b1c2b1a21",
+    "a21b1c1d11c1b1a80b1c1d15c1b2a37b3c2d2c9d4c3b4c2b2a20",
+    "a21b1c1d11c1b1a80b1c1d15c1b1a37b2c3d18c8b3a18",
+    "a21b1c1d11c1b1a80b1c1d15c1b1a37b1c2d27c3b1a18",
+    "a21b1c1d11c1b1a80b1c1d15c1b1a37b1c1d30c1b1a18",
+    "a21b1c1d11c1b2a79b1c1d15c1b1a37b1c1d30c1b1a18",
+    "a21b1c1d11c2b1a79b1c1d15c1b3a35b1c1d30c1b1a18",
+    "a21b1c3d10c1b1a78b2c1d15c3b8a28b1c1d30c1b1a18",
+    "a21b3c1d10c1b1a78b1c2d17c8b10a19b1c1d30c1b1a18",
+    "a23b1c1d10c1b1a11b8a59b1c1d25c10b1a18b2c1d30c1b1a18",
+    "a23b1c1d10c1b1a11b1c6b1a59b1c1d34c1b3a16b1c2d30c1b1a18",
+    "a23b1c2d9c1b1a8b4c1d4c1b1a59b1c1d34c3b2a15b1c1d31c1b1a18",
+    "a23b2c1d9c1b1a8b1c4d4c1b1a59b1c1d36c2b17c1d31c1b1a18",
+    "a24b1c1d8c2b1a6b3c1d7c1b1a59b1c1d37c19d31c1b1a18",
+    "a24b1c1d8c1b2a6b1c3d7c1b1a59b1c1d87c1b1a18",
+    "a24b1c1d8c1b1a5b3c1d8c2b1a59b1c1d87c1b1a18",
+    "a24b1c1d8c1b1a3b3c3d8c1b2a59b1c1d87c1b1a18",
+    "a24b1c1d8c1b1a2b2c3d10c1b1a60b1c1d87c1b2a17",
+    "a24b1c1d8c1b1a2b1c2d12c1b1a60b1c1d87c2b2a16",
+    "a14b11c1d8c1b4c1d13c1b1a60b1c1d88c2b17",
+    "a13b2c11d8c6d13c1b1a60b1c1d89c17b1",
+    "a3b11c2d37c1b1a60b1c1d105c1b1",
+    "a2b2c11d38c1b1a60b1c1d105c1b1",
+    "a2b1c2d48c1b1a60b1c1d105c1b1",
+    "a2b1c1d49c1b1a60b1c1d36c20d49c1b1",
+    "a2b1c1d49c1b2a59b1c2d35c1b18c1d49c1b1",
+    "a2b1c1d49c2b1a59b2c1d35c1b1a16b1c2d48c1b1",
+    "a2b1c1d50c1b1a60b1c1d34c2b1a16b2c3d46c1b1",
+    "a2b1c1d50c1b1a60b1c1d25c10b2a17b3c2d45c1b1",
+    "a2b1c1d50c1b1a60b1c1d17c9b10a20b2c1d45c1b1",
+    "a2b1c1d50c1b1a60b1c1d17c1b9a30b1c1d45c1b1",
+    "a2b1c4d47c1b1a60b1c1d17c1b1a38b1c1d45c1b1",
+    "a2b4c1d45c3b1a60b1c1d17c1b1a38b1c1d44c2b1",
+    "a5b1c1d44c2b3a60b1c1d17c1b1a37b2c1d44c1b2",
+    "a5b1c1d44c1b2a62b1c2d16c1b1a37b1c2d44c1b1a1",
+    "a5b1c1d44c1b1a63b2c1d16c1b1a37b1c3d43c1b1a1",
+    "a5b1c2d43c1b1a64b1c1d16c1b1a37b3c1d43c1b1a1",
+    "a5b2c1d43c1b1a64b1c1d16c1b1a39b1c5d39c1b1a1",
+    "a6b1c1d43c1b1a64b1c1d16c1b1a39b5c1d39c1b1a1",
+    "a6b1c1d43c1b1a63b2c1d16c1b1a43b1c4d36c1b1a1",
+    "a6b1c1d43c1b2a62b1c2d16c1b1a43b4c1d35c2b1a1",
+    "a6b1c1d43c2b1a62b1c1d17c1b1a46b1c6d30c1b2a1",
+    "a6b1c1d44c1b1a62b1c1d17c1b1a46b6c1d30c1b1a2",
+    "a6b1c1d44c1b1a62b1c1d17c1b2a50b1c1d30c1b1a2",
+    "a6b1c1d44c1b1a62b1c1d17c2b2a49b1c1d30c1b1a2",
+    "a6b1c1d42c3b1a46b17c1d18c2b2a48b1c1d30c1b1a2",
+    "a6b1c1d11c6d25c1b3a46b1c17d19c2b1a48b1c1d30c1b2a1",
+    "a6b1c1d11c1b4c1d25c1b1a48b1c1d36c1b2a47b1c1d30c2b2",
+    "a6b1c1d8c4b1a2b1c1d25c1b1a47b2c1d36c2b1a46b2c1d31c2b1",
+    "a6b1c1d8c1b4a2b1c1d25c1b1a46b2c2d37c1b1a43b4c2d32c1b1",
+    "a5b2c1d8c1b1a3b3c1d25c1b1a46b1c2d38c1b1a43b1c4d33c1b1",
+    "b6c2d8c1b1a3b1c3d25c1b1a46b1c1d39c1b1a43b1c1d36c1b1",
+    "b1c6d9c1b5c1d27c1b1a45b2c1d39c1b1a42b2c1d36c1b1",
+    "b1c1d14c7d27c1b1a44b2c2d39c1b1a40b3c2d36c1b1",
+    "b1c1d48c1b1a44b1c2d40c1b5a36b1c3d37c1b1",
+    "b1c1d48c1b7a38b1c1d41c5b1a35b2c1d39c1b1",
+    "b1c1d44c11b1a37b2c1d45c1b3a30b4c2d39c1b1",
+    "b1c5d39c2b4c2d3c1b3a34b2c2d45c3b1a30b1c4d40c1b1",
+    "b5c1d39c1b2a2b2c1d3c3b2a32b2c2d48c1b1a29b2c1d43c1b1",
+    "a4b1c3d37c1b1a4b1c1d5c2b1a31b2c2d49c1b1a29b1c2d41c3b1",
+    "a4b3c1d37c1b1a4b1c4d3c1b1a31b1c2d50c1b1a29b1c1d42c1b3",
+    "a6b1c1d37c1b2a2b5c1d3c1b1a25b7c1d51c1b3a27b1c1d42c1b1a2",
+    "a6b1c1d6c6d25c2b5a2b1c1d3c1b1a24b2c7d51c3b1a27b1c1d42c1b1a2",
+    "a6b1c3d3c2b4c1d26c5b1a2b1c1d3c1b4a20b2c2d59c1b3a23b3c1d42c1b1a2",
+    "a6b3c1d3c1b2a2b1c1d30c1b4c1d3c4b1a7b3a9b2c2d60c3b1a23b1c3d42c1b1a2",
+    "a8b1c1d3c1b1a3b1c1d23c13d6c1b1a6b2c1b11c2d63c1b1a23b1c1d44c1b3",
+    "a8b1c1d3c1b1a3b1c1d23c1b5c1d12c1b1a5b2c14d64c1b1a23b1c1d44c3b1",
+    "a8b1c5b2a2b1c1d23c1b1a3b1c1d7c6b7c2d77c1b1a23b1c2d45c1b1",
+    "a8b1c1b4c1b4c1d23c1b1a3b1c1d7c1b4c9d78c1b3a21b2c2d44c1b1",
+    "a8b1c1b1a2b1c6d23c1b1a3b1c1d7c1b1a2b1c1d50c16d20c3b1a22b2c2d43c1b1",
+    "a8b1c1b1a2b1c3d26c1b5c1d7c1b1a2b1c1d29c8d12c2b14c2d21c1b3a21b2c2d42c1b1",
+    "a8b1c1b6c1d26c7d7c1b4c1d28c2b6c10d2c2b2a12b2c3d19c3b1a22b2c2d40c2b1",
+    "a7b2c3b1a2b1c1d40c6d27c2b2a4b10c4b2a14b3c1d21c1b1a23b2c2d39c1b2",
+    "a6b2c2d1c1b1a2b1c1d72c2b2a14b2c2b2a17b1c13d5c5b1a24b2c2d14c10d14c1b1a1",
+    "a6b1c2d2c1b4c1d71c2b2a16b1c1b2a18b9c1b3c1d5c1b3c1b1a25b2c2d12c2b8c2d13c1b1a1",
+    "a6b1c1d3c6d70c2b2a17b3a27b1c1b1a1b1c1d5c1b1a1b1c1b1a26b2c2d10c2b2a6b2c1d13c1b1a1",
+    "a6b1c1d78c2b2a48b1c1b1a1b1c1d5c1b1a1b1c1b1a27b2c1d10c1b2a8b1c1d12c2b1a1",
+    "a6b1c1d78c1b2a45b5c1b3c1d5c1b3c1b3a26b1c3d8c1b1a9b1c1d10c3b2a1",
+    "a6b1c1d78c1b1a46b1c5b1a1b1c1d5c1b1a1b1c3b1a26b3c2d7c1b1a9b1c1d8c3b3a2",
+    "a6b1c2d76c2b1a46b1c1d3c1b1a1b1c1d5c1b1a1b1c1d1c1b1a28b2c2d6c1b1a9b1c1d7c2b3a4",
+    "a6b2c2d11c6d56c3b2a46b1c1d3c1b3c1d5c1b3c1d1c1b3a27b2c8b1a9b1c1d6c2b2a6",
+    "a7b2c1d11c1b4c1d55c2b3a47b1c1d3c5d5c5d1c3b1a28b10a9b1c8b2a7",
+    "a8b1c1d11c1b1a2b1c1d53c3b2a49b1c1d21c1b1a47b10a8",
+    "a8b1c3d9c1b1a2b1c1d53c1b3a50b1c1d21c1b4a62",
+    "a8b3c1d9c1b1a2b1c1d53c1b1a52b1c1d21c4b4a59",
+    "a10b1c1d9c1b4c1d52c2b1a52b1c2d23c4b1a59",
+    "a10b1c1d9c6d50c3b2a52b2c1d26c1b1a59",
+    "a10b1c1d64c2b3a54b1c1d26c1b1a59",
+    "a10b1c1d64c1b2a56b1c1d26c1b1a59",
+    "a10b1c1d34c6d24c1b1a57b1c1d26c1b1a59",
+    "a10b1c1d34c1b4c1d24c1b1a57b1c1d26c1b1a59",
+    "a10b1c1d34c1b1a2b1c1d24c1b1a57b1c1d26c1b4a56",
+    "a10b1c1d34c1b1a2b1c1d24c1b1a57b1c1d26c4b2a55",
+    "a10b1c1d34c1b4c1d24c1b1a57b1c1d29c2b2a54",
+    "a9b2c1d34c6d24c1b1a57b1c1d30c2b2a53",
+    "a8b2c2d52c7d5c1b1a56b2c1d31c2b2a52",
+    "a6b3c2d53c1b5c1d5c1b1a56b1c2d32c2b2a51",
+    "a6b1c3d54c1b1a3b1c1d5c1b1a56b1c1d34c2b2a50",
+    "a5b2c1d49c6d1c1b1a3b1c1d5c1b1a56b1c1d35c2b2a49",
+    "a3b3c2d49c1b4c1d1c1b1a3b1c1d5c1b1a56b1c1d36c2b2a48",
+    "a3b1c3d50c1b1a2b1c1d1c1b5c1d5c1b1a56b1c1d37c2b1a48",
+    "a1b3c1d20c6d26c1b1a2b1c1d1c7d4c2b1a54b3c1d37c1b2a48",
+    "a1b1c3d20c1b4c1d26c1b4c1d11c2b2a54b1c3d37c1b1a49",
+    "a1b1c3d20c1b1a2b1c1d21c11d11c1b2a55b1c1d39c1b1a49",
+    "a1b3c2d19c1b1a2b1c1d21c1b5c1d15c1b1a55b2c1d39c1b3a47",
+    "a3b2c2d18c1b4c1d21c1b1a3b1c1d15c1b1a54b2c2d39c3b1a47",
+    "a4b2c2d8c6d3c6d21c1b1a3b1c1d15c1b1a54b2c1d42c1b1a47",
+    "a5b2c1d8c1b4c1d30c1b5c1d15c1b1a55b1c1d42c1b1a47",
+    "a6b1c1d8c1b1a2b1c1d30c7d15c1b1a55b1c1d42c1b1a47",
+    "a6b1c2d6c2b1a2b1c1d28c9d15c1b2a54b1c1d42c1b1a47",
+    "a6b2c2d5c1b5c1d9c9d9c2b7c2d14c2b1a51b4c1d42c1b2a46",
+    "a7b2c1d5c1b1a2b1c2d9c1b7c1d9c1b2a5b2c2d13c2b1a51b1c4d42c2b1a46",
+    "a8b1c1d5c1b1a2b1c1d10c1b1a5b1c2d8c1b1a7b2c1d11c3b2a50b2c1d46c1b1a46",
+    "a8b1c1d5c1b4c5d4c3b1a5b2c1d8c1b1a8b1c1d10c2b3a50b2c2d46c1b1a46",
+    "a8b1c1d5c3b6c1d4c1b3a6b1c1d8c1b1a8b1c1d9c2b2a52b1c2d47c1b1a46",
+    "a8b1c1d7c1b1a4b1c1d4c1b1a8b1c1d8c1b1a8b1c1d9c1b2a53b1c1d48c1b1a46",
+    "a8b1c1d7c1b1a4b1c1d4c1b1a8b1c1d8c1b2a5b3c1d9c1b1a54b1c1d48c1b1a46",
+    "a8b1c1d7c1b1a3b2c1d4c1b1a8b1c1d8c2b1a4b2c3d9c1b1a54b1c1d48c1b1a46",
+    "a8b1c1d7c1b5c2d4c1b1a7b2c1d9c1b6c2d11c1b1a53b2c1d48c1b1a46",
+    "a8b1c1d7c7d5c1b3a4b2c2d9c8d11c2b1a52b2c2d48c1b1a46",
+    "a8b1c1d19c3b6c2d28c2b2a52b1c2d49c1b1a46",
+    "a7b2c1d21c8d29c1b2a53b1c1d50c1b1a46",
+    "a6b2c2d40c10d8c1b1a54b1c1d49c2b1a46",
+    "a2b5c2d40c2b8c1d6c3b1a54b1c1d49c1b2a46",
+    "a1b2c5d11c8d22c1b2a6b1c1d6c1b3a54b1c1d49c1b1a47",
+    "a1b1c2d14c2b6c3d18c3b1a7b1c1d5c2b1a55b2c1d49c1b1a47",
+    "a1b1c1d15c1b2a4b3c1d18c1b3a7b1c1d4c2b2a54b2c2d49c1b6a42",
+    "a1b1c1d15c1b1a7b1c2d17c1b1a8b2c1d4c1b2a55b1c2d50c6b1a42",
+    "a1b1c1d13c3b1a7b2c1d17c1b1a8b1c2d4c1b1a55b2c1d56c1b1a42",
+    "a1b1c6d8c1b3a8b1c1d17c1b1a8b1c1d5c1b1a54b2c2d56c1b1a42",
+    "a1b6c1d8c1b1a10b1c1d6c7d4c1b2a7b1c1d5c1b1a54b1c2d57c1b2a41",
+    "a6b1c2d7c1b1a10b1c1d5c2b5c2d3c2b4a3b2c1d5c1b1a54b1c1d58c2b3a39",
+    "a6b2c2d6c1b1a10b1c1d5c1b2a3b2c2d3c4b5c2d5c1b1a53b2c1d59c3b1a39",
+    "a7b2c4d3c1b2a8b2c1d5c1b1a5b2c1d6c7d6c1b3a51b1c2d61c1b1a39",
+    "a8b4c2d2c2b4a2b4c2d4c2b1a6b1c3d17c3b1a51b1c2d24c9d2c9d17c1b1a39",
+    "a11b2c2d2c4b4c4d5c1b2a6b3c1d19c1b2a50b2c1d24c1b3c1b3c1d2c1b3c1b3c1d17c1b1a39",
+    "a12b2c2d4c6d8c1b1a9b1c1d19c2b1a51b1c1d24c1b1a1b1c1b1a1b1c1d2c1b1a1b1c1b1a1b1c1d16c2b1a39",
+    "a13b2c1d18c1b1a9b1c1d12c9b1a51b1c1d24c1b1a1b1c1b1a1b1c1d2c1b1a1b1c1b1a1b1c1d16c1b2a39",
+    "a14b1c1d18c1b1a9b1c1d11c2b9a51b1c1d24c1b3c1b3c4b3c1b3c1d16c1b1a40",
+    "a14b1c1d18c1b2a8b1c1d8c4b2a59b1c1d24c2b9c9d16c1b1a40",
+    "a14b1c1d18c2b3a4b3c1d7c2b4a60b1c1d23c2b2a7b2c3d21c1b3a38",
+    "a14b1c1d19c3b1a3b2c3d7c1b2a63b1c1d22c2b2a9b3c4d18c3b1a38",
+    "a14b1c1d21c1b5c2d9c1b1a64b1c1d19c4b2a12b4c3d18c1b1a38",
+    "a13b2c1d21c7d9c2b1a64b1c1d3c6d5c6b4a16b3c1d18c1b1a38",
+    "a11b3c2d36c2b2a64b1c1d3c1b4c2d2c3b6a21b1c1d18c1b1a38",
+    "a10b2c3d27c11b2a65b1c1d3c1b1a2b2c4b3a26b1c1d18c1b1a38",
+    "a10b1c2d27c3b11a66b1c5b1a3b6a28b1c4d15c1b1a38",
+    "a10b1c2d24c4b3a76b7a37b4c1d15c1b1a38",
+    "a10b2c2d23c1b4a125b1c1d15c1b1a38",
+    "a11b2c13d10c2b1a128b1c1d15c1b1a38",
+    "a12b13c9d2c1b2a128b1c1d15c1b1a38",
+    "a24b9c4b1a129b1c17b1a38",
+    "a32b6a129b19a38",
   }, {}},
 }
 -- ===== fim WBOT_ASTAR_GRADE =====
@@ -38625,6 +39284,13 @@ WBOT_CAVE_VARIANTES["4S"] = {cena = 4,   -- fb003, entrada (105, -191), 121 pont
 }
 -- ===== fim WBOT_CAVE_VARIANTES =====
 end -- ===== fim dados/WBOT_CAVE_VARIANTES.lua =====
+do -- ===== modulo dados/WBOT_CAVE_VARIANTES_BV.lua =====
+-- v2.281: rota do modo "19Q" (Bamboo Valley, 65_bamboo): so o passo do boss; os pontos ficam em WBOT_KILL["19Q"].
+WBOT_CAVE_VARIANTES["19Q"] = {cena = 19,
+  rota = {{672, 31, 0, 3, 1}, {563, 67, 2, 3, 1, 1}},
+  secoes = {[1] = {"Lurker", "Barren Blader", "Flying Centipede", "Flying Snake", "Evil Chieftain"}},
+  acao = {{tipo = "boss", npc = 5325, nome = "Evil Chieftain", chefe = 5325, chefe_nome = "Evil Chieftain", pos = {562, 64}}}}
+end -- ===== fim dados/WBOT_CAVE_VARIANTES_BV.lua =====
 do -- ===== modulo dados/WBOT_CONJ.lua =====
 -- ===== WBOT_CONJ (gerado por ferramentas/evtool/wbot_conjuntos.py; pecas de conjunto = nunca apagar/vender) =====
 WBOT_CONJ_O = {
