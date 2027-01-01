@@ -94,7 +94,7 @@ end
 
 -- ===== arquivo =====
 function WBOT_GqArq(nome)
-	return WBOT_CFG_DIR .. "wbot_gq_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+	return WBOT_CFG_DIR .. "wbot_gq_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. WBOT_MundoSufixo() .. ".txt"
 end
 
 -- quests que o modo pega no Stone of Sword: as minhas (rodando) ou as do seguido (WBOT.gqKill)

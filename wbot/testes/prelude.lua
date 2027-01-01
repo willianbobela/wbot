@@ -7,6 +7,20 @@ do
 		return ip(...)
 	end
 end
+-- v3.25: id de objeto (> 2^24) como chave numerica: no client o pairs pode nao acabar nunca (ver WBOT_TabId, 00_base)
+do
+	local pr = pairs
+	SIM_PAIRS = pr
+	function pairs(t)
+		for k in pr(t) do
+			if type(k) == "number" and (k >= 16777216 or k <= -16777216) then
+				SIM_ID_ERRO = "pairs with an object id as key (" .. tostring(k) .. "): use WBOT_TabId/WBOT_IdLista " .. debug.traceback()
+				error(SIM_ID_ERRO, 2)
+			end
+		end
+		return pr(t)
+	end
+end
 -- Ambiente falso do client para o simulador (sim.py). PY = objeto Python do personagem.
 
 -- ===== widgets =====

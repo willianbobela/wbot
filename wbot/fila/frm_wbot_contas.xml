@@ -1,7 +1,7 @@
 <Widget Location="0,0,1,1" Name="wbWConta" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
 <Form Inherit="NoTitleBarForm" Location="0,0,170,460" Name="frmWC" Show="false">
 <Label BackgroundColor="#C0000000" Inherit="" Location="0,0,170,460" Name="lbWCf" Show="true" />
-<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v2.281" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v3.26" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="144,4,22,20" Name="btWCmin" Show="true" Text="-"><Scripts><OnLClick>WCONTA_Minimizar(true)</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="6,28,50,20" Name="btWCadd" Show="true" Text="Add"><Scripts><OnLClick>WCONTA_Adicionar()</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="58,28,52,20" Name="btWCref" Show="true" Text="Refresh"><Scripts><OnLClick>WCONTA_Atualizar()</OnLClick></Scripts></Button>
@@ -63,15 +63,580 @@
 </Form>
 <Form Inherit="NoTitleBarForm" Location="0,0,170,26" Name="frmWCm" Show="false">
 <Label BackgroundColor="#C0000000" Inherit="" Location="0,0,110,26" Name="lbWCmf" Show="true" />
-<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v2.281" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v3.26" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="144,3,22,20" Name="btWCmax" Show="true" Text="+"><Scripts><OnLClick>WCONTA_Minimizar(false)</OnLClick></Scripts></Button>
 </Form>
-<Scripts><OnUpdate>
+<!-- painel de times (painel_xml.py) -->
+<Form Inherit="NoTitleBarForm" Location="0,0,1000,620" Name="frmWP" Show="false" MouseWheel="true">
+<Label Inherit="bg1" Location="0,0,1000,620" Name="lbWPf" Show="true" />
+<Label AlignCol="CENTER" Inherit="" Location="300,10,400,20" Name="lbWPtit" Show="true" MouseEvent="false" Pick="false" Text="TALISMAN ONLINE  -  TEAMS" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="15" />
+<Label AlignCol="RIGHT" Inherit="" Location="780,12,170,18" Name="lbWPver" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="bg3" Location="14,40,286,528" Name="lbWPe" Show="true" />
+<Label Inherit="" Location="24,46,120,18" Name="lbWPet" Show="true" MouseEvent="false" Pick="false" Text="CHARACTERS" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+<Label AlignCol="RIGHT" Inherit="" Location="140,47,150,18" Name="lbWPen" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="24,66,266,21" Name="btWPfw" Show="true" Text="World: all"><Scripts><OnLClick>WPAINEL_MundoPasso(1)</OnLClick><OnRClick>WPAINEL_MundoPasso(-1)</OnRClick><OnHint>self:SetHintText('Shows only the characters and teams of this world. Click = next, right click = previous')</OnHint></Scripts></Button>
+<EditBox AutoScrollV="false" BackgroundColor="#C0000000" EnableInput="true" Inherit="" Location="24,92,214,20" Name="ebWPq" Show="true" MaxChar="24"></EditBox>
+<Button Inherit="PushButton" Location="242,92,48,20" Name="btWPql" Show="true" Text="Clear"><Scripts><OnLClick>WPAINEL_Limpar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="24,117,84,20" Name="btWPfc" Show="true" Text="All classes"><Scripts><OnLClick>WPAINEL_Filtro('classe', 1)</OnLClick><OnRClick>WPAINEL_Filtro('classe', -1)</OnRClick></Scripts></Button>
+<Button Inherit="PushButton" Location="112,117,84,20" Name="btWPfn" Show="true" Text="All levels"><Scripts><OnLClick>WPAINEL_Filtro('nivel', 1)</OnLClick><OnRClick>WPAINEL_Filtro('nivel', -1)</OnRClick></Scripts></Button>
+<Button Inherit="PushButton" Location="200,117,90,20" Name="btWPft" Show="true" Text="All"><Scripts><OnLClick>WPAINEL_Filtro('time', 1)</OnLClick></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,150,250,20" Name="lbWPc1r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,152,180,18" Name="lbWPc1t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,152,84,18" Name="lbWPc1p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,142,240,32" Name="lbWPp1r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,142,240,32" Name="lbWPp1s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,144,28,28" Name="lbWPp1i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,143,120,17" Name="lbWPp1n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,158,62,16" Name="lbWPp1l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,143,60,16" Name="lbWPp1t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,158,110,16" Name="lbWPp1hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,158,110,16" Name="lbWPp1hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,158,110,16" Name="lbWPp1hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,158,110,16" Name="lbWPp1hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,142,222,32" Name="arWPl1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,148,20,20" Name="btWPp1" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(1)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,184,250,20" Name="lbWPc2r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,186,180,18" Name="lbWPc2t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,186,84,18" Name="lbWPc2p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,176,240,32" Name="lbWPp2r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,176,240,32" Name="lbWPp2s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,178,28,28" Name="lbWPp2i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,177,120,17" Name="lbWPp2n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,192,62,16" Name="lbWPp2l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,177,60,16" Name="lbWPp2t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,192,110,16" Name="lbWPp2hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,192,110,16" Name="lbWPp2hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,192,110,16" Name="lbWPp2hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,192,110,16" Name="lbWPp2hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,176,222,32" Name="arWPl2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(2)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,182,20,20" Name="btWPp2" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(2)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,218,250,20" Name="lbWPc3r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,220,180,18" Name="lbWPc3t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,220,84,18" Name="lbWPc3p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,210,240,32" Name="lbWPp3r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,210,240,32" Name="lbWPp3s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,212,28,28" Name="lbWPp3i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,211,120,17" Name="lbWPp3n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,226,62,16" Name="lbWPp3l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,211,60,16" Name="lbWPp3t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,226,110,16" Name="lbWPp3hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,226,110,16" Name="lbWPp3hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,226,110,16" Name="lbWPp3hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,226,110,16" Name="lbWPp3hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,210,222,32" Name="arWPl3" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(3)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,216,20,20" Name="btWPp3" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(3)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,252,250,20" Name="lbWPc4r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,254,180,18" Name="lbWPc4t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,254,84,18" Name="lbWPc4p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,244,240,32" Name="lbWPp4r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,244,240,32" Name="lbWPp4s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,246,28,28" Name="lbWPp4i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,245,120,17" Name="lbWPp4n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,260,62,16" Name="lbWPp4l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,245,60,16" Name="lbWPp4t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,260,110,16" Name="lbWPp4hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,260,110,16" Name="lbWPp4hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,260,110,16" Name="lbWPp4hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,260,110,16" Name="lbWPp4hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,244,222,32" Name="arWPl4" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(4)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,250,20,20" Name="btWPp4" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(4)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,286,250,20" Name="lbWPc5r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,288,180,18" Name="lbWPc5t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,288,84,18" Name="lbWPc5p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,278,240,32" Name="lbWPp5r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,278,240,32" Name="lbWPp5s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,280,28,28" Name="lbWPp5i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,279,120,17" Name="lbWPp5n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,294,62,16" Name="lbWPp5l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,279,60,16" Name="lbWPp5t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,294,110,16" Name="lbWPp5hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,294,110,16" Name="lbWPp5hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,294,110,16" Name="lbWPp5hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,294,110,16" Name="lbWPp5hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,278,222,32" Name="arWPl5" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(5)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,284,20,20" Name="btWPp5" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(5)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,320,250,20" Name="lbWPc6r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,322,180,18" Name="lbWPc6t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,322,84,18" Name="lbWPc6p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,312,240,32" Name="lbWPp6r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,312,240,32" Name="lbWPp6s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,314,28,28" Name="lbWPp6i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,313,120,17" Name="lbWPp6n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,328,62,16" Name="lbWPp6l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,313,60,16" Name="lbWPp6t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,328,110,16" Name="lbWPp6hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,328,110,16" Name="lbWPp6hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,328,110,16" Name="lbWPp6hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,328,110,16" Name="lbWPp6hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,312,222,32" Name="arWPl6" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(6)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,318,20,20" Name="btWPp6" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(6)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,354,250,20" Name="lbWPc7r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,356,180,18" Name="lbWPc7t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,356,84,18" Name="lbWPc7p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,346,240,32" Name="lbWPp7r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,346,240,32" Name="lbWPp7s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,348,28,28" Name="lbWPp7i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,347,120,17" Name="lbWPp7n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,362,62,16" Name="lbWPp7l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,347,60,16" Name="lbWPp7t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,362,110,16" Name="lbWPp7hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,362,110,16" Name="lbWPp7hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,362,110,16" Name="lbWPp7hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,362,110,16" Name="lbWPp7hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,346,222,32" Name="arWPl7" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(7)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,352,20,20" Name="btWPp7" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(7)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,388,250,20" Name="lbWPc8r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,390,180,18" Name="lbWPc8t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,390,84,18" Name="lbWPc8p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,380,240,32" Name="lbWPp8r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,380,240,32" Name="lbWPp8s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,382,28,28" Name="lbWPp8i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,381,120,17" Name="lbWPp8n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,396,62,16" Name="lbWPp8l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,381,60,16" Name="lbWPp8t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,396,110,16" Name="lbWPp8hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,396,110,16" Name="lbWPp8hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,396,110,16" Name="lbWPp8hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,396,110,16" Name="lbWPp8hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,380,222,32" Name="arWPl8" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(8)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,386,20,20" Name="btWPp8" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(8)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,422,250,20" Name="lbWPc9r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,424,180,18" Name="lbWPc9t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,424,84,18" Name="lbWPc9p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,414,240,32" Name="lbWPp9r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,414,240,32" Name="lbWPp9s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,416,28,28" Name="lbWPp9i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,415,120,17" Name="lbWPp9n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,430,62,16" Name="lbWPp9l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,415,60,16" Name="lbWPp9t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,430,110,16" Name="lbWPp9hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,430,110,16" Name="lbWPp9hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,430,110,16" Name="lbWPp9hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,430,110,16" Name="lbWPp9hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,414,222,32" Name="arWPl9" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(9)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,420,20,20" Name="btWPp9" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(9)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,456,250,20" Name="lbWPc10r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,458,180,18" Name="lbWPc10t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,458,84,18" Name="lbWPc10p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,448,240,32" Name="lbWPp10r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,448,240,32" Name="lbWPp10s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,450,28,28" Name="lbWPp10i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,449,120,17" Name="lbWPp10n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,464,62,16" Name="lbWPp10l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,449,60,16" Name="lbWPp10t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,464,110,16" Name="lbWPp10hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,464,110,16" Name="lbWPp10hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,464,110,16" Name="lbWPp10hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,464,110,16" Name="lbWPp10hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,448,222,32" Name="arWPl10" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(10)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,454,20,20" Name="btWPp10" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(10)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<Label BackgroundColor="#96603C14" Inherit="" Location="24,490,250,20" Name="lbWPc11r" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="30,492,180,18" Name="lbWPc11t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,492,84,18" Name="lbWPc11p" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="34,482,240,32" Name="lbWPp11r" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#AA6E501E" Inherit="" Location="34,482,240,32" Name="lbWPp11s" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="37,484,28,28" Name="lbWPp11i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="72,483,120,17" Name="lbWPp11n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+<Label Inherit="" Location="72,498,62,16" Name="lbWPp11l" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="184,483,60,16" Name="lbWPp11t" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,498,110,16" Name="lbWPp11hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,498,110,16" Name="lbWPp11hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,498,110,16" Name="lbWPp11hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="134,498,110,16" Name="lbWPp11hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="24,482,222,32" Name="arWPl11" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Linha(11)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="250,488,20,20" Name="btWPp11" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_Mais(11)</OnLClick><OnHint>self:SetHintText('Put in the selected team')</OnHint></Scripts></Button>
+<ScrollBarV Inherit="DefaultSbv" Location="277,142,14,372" Name="sbWPl" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnScroll>WPAINEL_Barrinha()</OnScroll></Scripts></ScrollBarV>
+<Button Inherit="PushButton" Location="24,540,80,20" Name="btWPna" Show="true" Text="+ Account"><Scripts><OnLClick>WPAINEL_Conta('')</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="108,540,80,20" Name="btWPed" Show="true" Text="Edit"><Scripts><OnLClick>WPAINEL_Conta()</OnLClick><OnHint>self:SetHintText('Password of the selected account (shows its name)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="192,540,98,20" Name="btWPvc" Show="true" Text="Show accounts"><Scripts><OnLClick>WPAINEL_VerConta()</OnLClick><OnHint>self:SetHintText('Shows or hides the account names. Always hidden when the game opens')</OnHint></Scripts></Button>
+<Label Inherit="bg3" Location="306,40,262,528" Name="lbWPm" Show="true" />
+<Label AlignCol="CENTER" Inherit="" Location="316,46,242,20" Name="lbWPmn" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="15" />
+<Label AlignCol="CENTER" Inherit="" Location="316,66,242,18" Name="lbWPmk" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="12" />
+<Label BackgroundColor="#78000000" Inherit="" Location="360,88,154,272" Name="lbWPmb" Show="true" MouseEvent="false" Pick="false" />
+<ModelView Inherit="" Location="362,90,150,268" Name="mvWP" Show="false" MouseEvent="false" MouseMove="false" Pick="false" />
+<Label AlignCol="CENTER" Inherit="" Location="362,200,150,18" Name="lbWPmv" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Label BackgroundColor="#96785F32" Inherit="" Location="316,88,38,38" Name="lbWPq0" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="319,91,32,32" Name="btWPi0" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 0)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="316,127,38,38" Name="lbWPq1" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="319,130,32,32" Name="btWPi1" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 1)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="316,166,38,38" Name="lbWPq2" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="319,169,32,32" Name="btWPi2" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 2)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="316,205,38,38" Name="lbWPq3" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="319,208,32,32" Name="btWPi3" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 3)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="316,244,38,38" Name="lbWPq4" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="319,247,32,32" Name="btWPi4" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 4)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="316,283,38,38" Name="lbWPq8" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="319,286,32,32" Name="btWPi8" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 8)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,88,38,38" Name="lbWPq5" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,91,32,32" Name="btWPi5" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 5)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,127,38,38" Name="lbWPq6" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,130,32,32" Name="btWPi6" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 6)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,166,38,38" Name="lbWPq7" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,169,32,32" Name="btWPi7" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 7)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,205,38,38" Name="lbWPq9" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,208,32,32" Name="btWPi9" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 9)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,244,38,38" Name="lbWPq10" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,247,32,32" Name="btWPi10" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 10)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,283,38,38" Name="lbWPq11" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,286,32,32" Name="btWPi11" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 11)</OnHint></Scripts></Button>
+<Label BackgroundColor="#96785F32" Inherit="" Location="520,322,38,38" Name="lbWPq12" Show="true" MouseEvent="false" Pick="false" />
+<Button Inherit="" Location="523,325,32,32" Name="btWPi12" Show="true" MouseEvent="true" MouseMove="true"><Scripts><OnHint>WPAINEL_DicaItem(self, 12)</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="372,364,40,20" Name="btWPg1" Show="true" Text="&lt;"><Scripts><OnLClick>WPAINEL_Girar(-1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="414,364,46,20" Name="btWPg0" Show="true" Text="Stop"><Scripts><OnLClick>WPAINEL_Girar(0)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="462,364,40,20" Name="btWPg2" Show="true" Text="&gt;"><Scripts><OnLClick>WPAINEL_Girar(1)</OnLClick></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="316,388,242,104" Name="lbWPvf" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="324,390,226,18" Name="lbWPv0" Show="true" MouseEvent="false" Pick="false" Text="LAST SEEN" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="324,407,232,17" Name="lbWPv1" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="324,424,232,17" Name="lbWPv2" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="324,441,232,17" Name="lbWPv3" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="324,458,232,17" Name="lbWPv4" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="324,475,232,17" Name="lbWPv5" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="RIGHT" Inherit="" Location="440,390,110,18" Name="lbWPvsg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="440,390,110,18" Name="lbWPvsy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="440,390,110,18" Name="lbWPvsr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="440,390,110,18" Name="lbWPvsz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="316,496,119,22" Name="btWPea" Show="true" Text="Enter alone"><Scripts><OnLClick>WPAINEL_EntrarSo()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="439,496,119,22" Name="btWPeb" Show="true" Text="Put in team"><Scripts><OnLClick>WPAINEL_Mais()</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="316,521,242,18" Name="lbWPmc" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="384,541,106,20" Name="btWPmc" Show="true" Text="Show account"><Scripts><OnLClick>WPAINEL_VerConta()</OnLClick></Scripts></Button>
+<Label Inherit="bg3" Location="574,40,412,202" Name="lbWPt1f" Show="true" />
+<Label BackgroundColor="#FF286EDC" Inherit="" Location="580,47,6,188" Name="lbWPt1c1" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF1E9646" Inherit="" Location="580,47,6,188" Name="lbWPt1c2" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF8C3CBE" Inherit="" Location="580,47,6,188" Name="lbWPt1c3" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FFD77814" Inherit="" Location="580,47,6,188" Name="lbWPt1c4" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FFC82D2D" Inherit="" Location="580,47,6,188" Name="lbWPt1c5" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF1496A0" Inherit="" Location="580,47,6,188" Name="lbWPt1c6" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FFBE3C82" Inherit="" Location="580,47,6,188" Name="lbWPt1c7" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF6E6E6E" Inherit="" Location="580,47,6,188" Name="lbWPt1c8" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#5AFFC060" Inherit="" Location="590,45,390,22" Name="lbWPt1s" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="596,47,180,20" Name="lbWPt1n" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="RIGHT" Inherit="" Location="776,49,200,18" Name="lbWPt1q" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="590,45,118,22" Name="arWPt1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Time(1)</OnLClick><OnHint>self:SetHintText('Click = this team receives the characters')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="804,46,88,19" Name="btWPt1g" Show="false" Text="Reload bot"><Scripts><OnLClick>WPAINEL_TimeRecarregar(1)</OnLClick><OnHint>self:SetHintText('Same as -wbotr, on everybody of this team who is in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="712,46,88,19" Name="btWPt1j" Show="false" Text="Form team"><Scripts><OnLClick>WPAINEL_TimeJuntar(1)</OnLClick><OnHint>self:SetHintText('They are in the game but not in the same team: the leader invites everybody again')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,69,386,22" Name="lbWPm1_1r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,70,20,20" Name="lbWPm1_1i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,72,92,18" Name="lbWPm1_1n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,72,92,18" Name="lbWPm1_1L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,72,64,18" Name="lbWPm1_1k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,72,122,18" Name="lbWPm1_1hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,72,122,18" Name="lbWPm1_1hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,72,122,18" Name="lbWPm1_1hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,72,122,18" Name="lbWPm1_1hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,69,284,22" Name="arWPm1_1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(1, 1)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,69,24,22" Name="arWPL1_1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(1, 1)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,70,50,20" Name="btWPm1_1" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(1, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,70,50,20" Name="btWPL1_1" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(1, 1)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,70,22,20" Name="btWPr1_1" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(1, 1)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,92,386,22" Name="lbWPm1_2r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,93,20,20" Name="lbWPm1_2i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,95,92,18" Name="lbWPm1_2n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,95,92,18" Name="lbWPm1_2L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,95,64,18" Name="lbWPm1_2k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,95,122,18" Name="lbWPm1_2hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,95,122,18" Name="lbWPm1_2hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,95,122,18" Name="lbWPm1_2hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,95,122,18" Name="lbWPm1_2hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,92,284,22" Name="arWPm1_2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(1, 2)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,92,24,22" Name="arWPL1_2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(1, 2)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,93,50,20" Name="btWPm1_2" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(1, 2)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,93,50,20" Name="btWPL1_2" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(1, 2)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,93,22,20" Name="btWPr1_2" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(1, 2)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,115,386,22" Name="lbWPm1_3r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,116,20,20" Name="lbWPm1_3i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,118,92,18" Name="lbWPm1_3n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,118,92,18" Name="lbWPm1_3L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,118,64,18" Name="lbWPm1_3k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,118,122,18" Name="lbWPm1_3hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,118,122,18" Name="lbWPm1_3hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,118,122,18" Name="lbWPm1_3hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,118,122,18" Name="lbWPm1_3hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,115,284,22" Name="arWPm1_3" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(1, 3)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,115,24,22" Name="arWPL1_3" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(1, 3)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,116,50,20" Name="btWPm1_3" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(1, 3)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,116,50,20" Name="btWPL1_3" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(1, 3)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,116,22,20" Name="btWPr1_3" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(1, 3)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,138,386,22" Name="lbWPm1_4r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,139,20,20" Name="lbWPm1_4i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,141,92,18" Name="lbWPm1_4n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,141,92,18" Name="lbWPm1_4L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,141,64,18" Name="lbWPm1_4k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,141,122,18" Name="lbWPm1_4hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,141,122,18" Name="lbWPm1_4hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,141,122,18" Name="lbWPm1_4hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,141,122,18" Name="lbWPm1_4hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,138,284,22" Name="arWPm1_4" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(1, 4)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,138,24,22" Name="arWPL1_4" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(1, 4)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,139,50,20" Name="btWPm1_4" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(1, 4)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,139,50,20" Name="btWPL1_4" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(1, 4)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,139,22,20" Name="btWPr1_4" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(1, 4)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,161,386,22" Name="lbWPm1_5r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,162,20,20" Name="lbWPm1_5i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,164,92,18" Name="lbWPm1_5n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,164,92,18" Name="lbWPm1_5L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,164,64,18" Name="lbWPm1_5k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,164,122,18" Name="lbWPm1_5hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,164,122,18" Name="lbWPm1_5hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,164,122,18" Name="lbWPm1_5hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,164,122,18" Name="lbWPm1_5hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,161,284,22" Name="arWPm1_5" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(1, 5)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,161,24,22" Name="arWPL1_5" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(1, 5)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,162,50,20" Name="btWPm1_5" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(1, 5)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,162,50,20" Name="btWPL1_5" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(1, 5)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,162,22,20" Name="btWPr1_5" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(1, 5)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="596,80,380,18" Name="lbWPt1v" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="596,185,380,16" Name="lbWPt1w" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="592,184,386,17" Name="arWPw1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_ListaAbrir(1)</OnLClick><OnHint>self:SetHintText('What the team does by itself after entering. Click to edit')</OnHint></Scripts></Button>
+<Label Inherit="" Location="596,200,380,16" Name="lbWPt1r" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="592,216,312,20" Name="btWPt1a" Show="true" Text="ENTER TEAM"><Scripts><OnLClick>WPAINEL_TimeEntrar(1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="908,216,68,20" Name="btWPt1e" Show="true" Text="Edit"><Scripts><OnLClick>WPAINEL_TimeEditar(1)</OnLClick></Scripts></Button>
+<Label Inherit="bg3" Location="574,246,412,202" Name="lbWPt2f" Show="true" />
+<Label BackgroundColor="#FF286EDC" Inherit="" Location="580,253,6,188" Name="lbWPt2c1" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF1E9646" Inherit="" Location="580,253,6,188" Name="lbWPt2c2" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF8C3CBE" Inherit="" Location="580,253,6,188" Name="lbWPt2c3" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FFD77814" Inherit="" Location="580,253,6,188" Name="lbWPt2c4" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FFC82D2D" Inherit="" Location="580,253,6,188" Name="lbWPt2c5" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF1496A0" Inherit="" Location="580,253,6,188" Name="lbWPt2c6" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FFBE3C82" Inherit="" Location="580,253,6,188" Name="lbWPt2c7" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#FF6E6E6E" Inherit="" Location="580,253,6,188" Name="lbWPt2c8" Show="false" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#5AFFC060" Inherit="" Location="590,251,390,22" Name="lbWPt2s" Show="false" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="596,253,180,20" Name="lbWPt2n" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="RIGHT" Inherit="" Location="776,255,200,18" Name="lbWPt2q" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="590,251,118,22" Name="arWPt2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Time(2)</OnLClick><OnHint>self:SetHintText('Click = this team receives the characters')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="804,252,88,19" Name="btWPt2g" Show="false" Text="Reload bot"><Scripts><OnLClick>WPAINEL_TimeRecarregar(2)</OnLClick><OnHint>self:SetHintText('Same as -wbotr, on everybody of this team who is in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="712,252,88,19" Name="btWPt2j" Show="false" Text="Form team"><Scripts><OnLClick>WPAINEL_TimeJuntar(2)</OnLClick><OnHint>self:SetHintText('They are in the game but not in the same team: the leader invites everybody again')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,275,386,22" Name="lbWPm2_1r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,276,20,20" Name="lbWPm2_1i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,278,92,18" Name="lbWPm2_1n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,278,92,18" Name="lbWPm2_1L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,278,64,18" Name="lbWPm2_1k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,278,122,18" Name="lbWPm2_1hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,278,122,18" Name="lbWPm2_1hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,278,122,18" Name="lbWPm2_1hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,278,122,18" Name="lbWPm2_1hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,275,284,22" Name="arWPm2_1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(2, 1)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,275,24,22" Name="arWPL2_1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(2, 1)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,276,50,20" Name="btWPm2_1" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(2, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,276,50,20" Name="btWPL2_1" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(2, 1)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,276,22,20" Name="btWPr2_1" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(2, 1)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,298,386,22" Name="lbWPm2_2r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,299,20,20" Name="lbWPm2_2i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,301,92,18" Name="lbWPm2_2n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,301,92,18" Name="lbWPm2_2L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,301,64,18" Name="lbWPm2_2k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,301,122,18" Name="lbWPm2_2hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,301,122,18" Name="lbWPm2_2hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,301,122,18" Name="lbWPm2_2hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,301,122,18" Name="lbWPm2_2hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,298,284,22" Name="arWPm2_2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(2, 2)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,298,24,22" Name="arWPL2_2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(2, 2)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,299,50,20" Name="btWPm2_2" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(2, 2)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,299,50,20" Name="btWPL2_2" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(2, 2)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,299,22,20" Name="btWPr2_2" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(2, 2)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,321,386,22" Name="lbWPm2_3r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,322,20,20" Name="lbWPm2_3i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,324,92,18" Name="lbWPm2_3n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,324,92,18" Name="lbWPm2_3L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,324,64,18" Name="lbWPm2_3k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,324,122,18" Name="lbWPm2_3hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,324,122,18" Name="lbWPm2_3hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,324,122,18" Name="lbWPm2_3hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,324,122,18" Name="lbWPm2_3hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,321,284,22" Name="arWPm2_3" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(2, 3)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,321,24,22" Name="arWPL2_3" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(2, 3)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,322,50,20" Name="btWPm2_3" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(2, 3)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,322,50,20" Name="btWPL2_3" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(2, 3)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,322,22,20" Name="btWPr2_3" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(2, 3)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,344,386,22" Name="lbWPm2_4r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,345,20,20" Name="lbWPm2_4i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,347,92,18" Name="lbWPm2_4n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,347,92,18" Name="lbWPm2_4L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,347,64,18" Name="lbWPm2_4k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,347,122,18" Name="lbWPm2_4hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,347,122,18" Name="lbWPm2_4hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,347,122,18" Name="lbWPm2_4hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,347,122,18" Name="lbWPm2_4hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,344,284,22" Name="arWPm2_4" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(2, 4)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,344,24,22" Name="arWPL2_4" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(2, 4)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,345,50,20" Name="btWPm2_4" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(2, 4)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,345,50,20" Name="btWPL2_4" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(2, 4)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,345,22,20" Name="btWPr2_4" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(2, 4)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="592,367,386,22" Name="lbWPm2_5r" Show="true" MouseEvent="false" Pick="false" />
+<Label BackgroundColor="#00000000" Inherit="" Location="594,368,20,20" Name="lbWPm2_5i" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="620,370,92,18" Name="lbWPm2_5n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="620,370,92,18" Name="lbWPm2_5L" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="712,370,64,18" Name="lbWPm2_5k" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Label Inherit="" Location="778,370,122,18" Name="lbWPm2_5hg" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF78E678" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,370,122,18" Name="lbWPm2_5hy" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFDC5A" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,370,122,18" Name="lbWPm2_5hr" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="778,370,122,18" Name="lbWPm2_5hz" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="" Location="616,367,284,22" Name="arWPm2_5" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Membro(2, 5)</OnLClick></Scripts></Button>
+<Button Inherit="" Location="592,367,24,22" Name="arWPL2_5" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_Lider(2, 5)</OnLClick><OnHint>self:SetHintText('Click = team leader (enters first)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="902,368,50,20" Name="btWPm2_5" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Vaga(2, 5)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="902,368,50,20" Name="btWPL2_5" Show="false" Text="Leader"><Scripts><OnLClick>WPAINEL_Lider(2, 5)</OnLClick><OnHint>self:SetHintText('Makes this character the team leader, here and in the game')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="954,368,22,20" Name="btWPr2_5" Show="false" Text="X"><Scripts><OnLClick>WPAINEL_Tirar(2, 5)</OnLClick><OnHint>self:SetHintText('Take out of this team. His client is not touched, even if he is in the game')</OnHint></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="596,286,380,18" Name="lbWPt2v" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Label Inherit="" Location="596,391,380,16" Name="lbWPt2w" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="" Location="592,390,386,17" Name="arWPw2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_ListaAbrir(2)</OnLClick><OnHint>self:SetHintText('What the team does by itself after entering. Click to edit')</OnHint></Scripts></Button>
+<Label Inherit="" Location="596,406,380,16" Name="lbWPt2r" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="592,422,312,20" Name="btWPt2a" Show="true" Text="ENTER TEAM"><Scripts><OnLClick>WPAINEL_TimeEntrar(2)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="908,422,68,20" Name="btWPt2e" Show="true" Text="Edit"><Scripts><OnLClick>WPAINEL_TimeEditar(2)</OnLClick></Scripts></Button>
+<Label Inherit="bg3" Location="574,452,412,116" Name="lbWPd" Show="true" />
+<Button Inherit="PushButton" Location="592,462,110,22" Name="btWPn1" Show="true" Text="+ New team"><Scripts><OnLClick>WPAINEL_TimeNovo()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="706,462,130,22" Name="btWPn2" Show="true" Text="From saved teams"><Scripts><OnLClick>WPAINEL_DaMemoria()</OnLClick><OnHint>self:SetHintText('Makes the teams the bot already remembers')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="846,462,34,22" Name="btWPta" Show="true" Text="&lt;"><Scripts><OnLClick>WPAINEL_PagTimes(-1)</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="882,465,54,18" Name="lbWPtp" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="940,462,34,22" Name="btWPtb" Show="true" Text="&gt;"><Scripts><OnLClick>WPAINEL_PagTimes(1)</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="592,488,384,18" Name="lbWPd1" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="592,509,184,24" Name="btWPx1" Show="true" Text="ENTER ALL TEAMS"><Scripts><OnLClick>WPAINEL_TodosEntrar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="790,509,184,24" Name="btWPx2" Show="true" Text="CANCEL ALL LOGINS"><Scripts><OnLClick>WPAINEL_TodosCancelar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="592,537,184,24" Name="btWPx3" Show="true" Text="RELOAD ALL BOTS"><Scripts><OnLClick>WPAINEL_TodosRecarregar()</OnLClick><OnHint>self:SetHintText('Same as typing -wbotr on each character in the game. Who was running keeps running')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="790,537,184,24" Name="btWPx4" Show="true" Text="FORM ALL TEAMS"><Scripts><OnLClick>WPAINEL_TodosJuntar()</OnLClick><OnHint>self:SetHintText('Puts back together every team whose characters are in the game but not in the same team')</OnHint></Scripts></Button>
+<Label Inherit="" Location="24,584,440,18" Name="lbWPro" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="474,582,130,20" Name="btWPo4" Show="true" Text="Update panel"><Scripts><OnLClick>WPAINEL_Atualizar()</OnLClick><OnHint>self:SetHintText('Loads the new version of this panel without closing the client')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="610,582,130,20" Name="btWPo1" Show="true" Text="Original login"><Scripts><OnLClick>WPAINEL_Original(true)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="746,582,130,20" Name="btWPo2" Show="true" Text="Taskbar by team: ON"><Scripts><OnLClick>WPAINEL_Barra()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="882,582,104,20" Name="btWPo3" Show="true" Text="Settings"><Scripts><OnLClick>WPAINEL_Ajustes()</OnLClick></Scripts></Button>
+<Widget Location="330,150,340,196" Name="wbWPa" Show="false" MouseEvent="true" Pick="true">
+<Label Inherit="bg1" Location="0,0,340,196" Name="wbWPaf" Show="true" />
+<Label BackgroundColor="#F0101010" Inherit="" Location="4,4,332,188" Name="wbWPag" Show="true" MouseEvent="false" Pick="false" />
+<Label AlignCol="CENTER" Inherit="" Location="10,10,320,20" Name="wbWPat" Show="true" MouseEvent="false" Pick="false" Text="ACCOUNT" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label Inherit="" Location="20,44,90,18" Name="lbWPa1" Show="true" MouseEvent="false" Pick="false" Text="Account" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<EditBox AutoScrollV="false" BackgroundColor="#C0000000" EnableInput="true" Inherit="" Location="110,42,206,20" Name="ebWPac" Show="true" MaxChar="60"></EditBox>
+<Label Inherit="" Location="20,72,90,18" Name="lbWPa2" Show="true" MouseEvent="false" Pick="false" Text="Password" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<EditBox AutoScrollV="false" BackgroundColor="#C0000000" EnableInput="true" Inherit="" Location="110,70,206,20" Name="ebWPas" Show="true" MaxChar="31"><Scripts><OnUpdateText>WPAINEL_SenhaMuda(self)</OnUpdateText></Scripts></EditBox>
+<Label AlignCol="CENTER" Inherit="" Location="20,98,300,18" Name="lbWPa3" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="CENTER" Inherit="" Location="20,118,300,16" Name="lbWPa4" Show="true" MouseEvent="false" Pick="false" Text="WARNING: saved passwords are plain text on" TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Label AlignCol="CENTER" Inherit="" Location="20,134,300,16" Name="lbWPa5" Show="true" MouseEvent="false" Pick="false" Text="this PC, NOT safe. Saving is your own risk." TextColor="#FFFF6E64" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="20,160,72,22" Name="btWPa1" Show="true" Text="Save"><Scripts><OnLClick>WPAINEL_ContaSalvar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="96,160,104,22" Name="btWPa2" Show="true" Text="Forget password"><Scripts><OnLClick>WPAINEL_ContaEsquecer()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="204,160,62,22" Name="btWPa3" Show="true" Text="Hide"><Scripts><OnLClick>WPAINEL_ContaTirar()</OnLClick><OnHint>self:SetHintText('Takes the account off the list (its password is deleted)')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="270,160,50,22" Name="btWPa4" Show="true" Text="Close"><Scripts><OnLClick>WPAINEL_Fechar()</OnLClick></Scripts></Button>
+</Widget>
+<Widget Location="330,150,340,166" Name="wbWPb" Show="false" MouseEvent="true" Pick="true">
+<Label Inherit="bg1" Location="0,0,340,166" Name="wbWPbf" Show="true" />
+<Label BackgroundColor="#F0101010" Inherit="" Location="4,4,332,158" Name="wbWPbg" Show="true" MouseEvent="false" Pick="false" />
+<Label AlignCol="CENTER" Inherit="" Location="10,10,320,20" Name="wbWPbt" Show="true" MouseEvent="false" Pick="false" Text="TEAM" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label Inherit="" Location="20,44,90,18" Name="lbWPb1" Show="true" MouseEvent="false" Pick="false" Text="Team name" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<EditBox AutoScrollV="false" BackgroundColor="#C0000000" EnableInput="true" Inherit="" Location="110,42,206,20" Name="ebWPbn" Show="true" MaxChar="20"></EditBox>
+<Button Inherit="PushButton" Location="20,74,96,22" Name="btWPb1" Show="true" Text="Save name"><Scripts><OnLClick>WPAINEL_TimeNome()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="122,74,96,22" Name="btWPb2" Show="true" Text="Move up"><Scripts><OnLClick>WPAINEL_TimeSubir()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="224,74,96,22" Name="btWPb3" Show="true" Text="Duplicate"><Scripts><OnLClick>WPAINEL_TimeCopiar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="20,102,96,22" Name="btWPb4" Show="true" Text="Delete team"><Scripts><OnLClick>WPAINEL_TimeApagar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="224,102,96,22" Name="btWPb5" Show="true" Text="Close"><Scripts><OnLClick>WPAINEL_Fechar()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="20,130,300,22" Name="btWPb6" Show="true" Text=""><Scripts><OnLClick>WPAINEL_TimeAcao()</OnLClick><OnHint>self:SetHintText('Click to change what happens when the team enters')</OnHint></Scripts></Button>
+</Widget>
+<Widget Location="330,150,340,162" Name="wbWPs" Show="false" MouseEvent="true" Pick="true">
+<Label Inherit="bg1" Location="0,0,340,162" Name="wbWPsf" Show="true" />
+<Label BackgroundColor="#F0101010" Inherit="" Location="4,4,332,154" Name="wbWPsg" Show="true" MouseEvent="false" Pick="false" />
+<Label AlignCol="CENTER" Inherit="" Location="10,10,320,20" Name="wbWPst" Show="true" MouseEvent="false" Pick="false" Text="SETTINGS" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<CheckButton Inherit="DefaultChkBtn" Location="20,42,20,20" Name="cbWPs1" Show="true"><Scripts><OnLClick>WPAINEL_Opcao(1, self)</OnLClick></Scripts></CheckButton>
+<Label Inherit="" Location="46,44,280,18" Name="lbWPs1" Show="true" MouseEvent="false" Pick="false" Text="Retry if busy / disconnected" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="20,68,20,20" Name="cbWPs2" Show="true"><Scripts><OnLClick>WPAINEL_Opcao(2, self)</OnLClick></Scripts></CheckButton>
+<Label Inherit="" Location="46,70,280,18" Name="lbWPs2" Show="true" MouseEvent="false" Pick="false" Text="Reopen a character that drops in the game" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<CheckButton Inherit="DefaultChkBtn" Location="20,94,20,20" Name="cbWPs3" Show="true"><Scripts><OnLClick>WPAINEL_Opcao(3, self)</OnLClick></Scripts></CheckButton>
+<Label Inherit="" Location="46,96,280,18" Name="lbWPs3" Show="true" MouseEvent="false" Pick="false" Text="Windows taskbar: one group per team" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="224,126,96,22" Name="btWPs9" Show="true" Text="Close"><Scripts><OnLClick>WPAINEL_Fechar()</OnLClick></Scripts></Button>
+</Widget>
+<Widget Location="330,150,340,364" Name="wbWPl" Show="false" MouseEvent="true" Pick="true">
+<Label Inherit="bg1" Location="0,0,340,364" Name="wbWPlf" Show="true" />
+<Label BackgroundColor="#F0101010" Inherit="" Location="4,4,332,356" Name="wbWPlg" Show="true" MouseEvent="false" Pick="false" />
+<Label AlignCol="CENTER" Inherit="" Location="10,10,320,20" Name="wbWPlt" Show="true" MouseEvent="false" Pick="false" Text="ON START" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="CENTER" Inherit="" Location="20,34,300,18" Name="lbWPl0" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,56,312,22" Name="lbWPl1r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,59,190,18" Name="lbWPl1n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,59,48,18" Name="lbWPl1q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,58,16,18" Name="btWPl1a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(1, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,58,16,18" Name="btWPl1b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(1, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,58,16,18" Name="btWPl1s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(1)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,58,18,18" Name="btWPl1x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(1)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,80,312,22" Name="lbWPl2r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,83,190,18" Name="lbWPl2n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,83,48,18" Name="lbWPl2q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,82,16,18" Name="btWPl2a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(2, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,82,16,18" Name="btWPl2b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(2, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,82,16,18" Name="btWPl2s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(2)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,82,18,18" Name="btWPl2x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(2)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,104,312,22" Name="lbWPl3r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,107,190,18" Name="lbWPl3n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,107,48,18" Name="lbWPl3q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,106,16,18" Name="btWPl3a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(3, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,106,16,18" Name="btWPl3b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(3, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,106,16,18" Name="btWPl3s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(3)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,106,18,18" Name="btWPl3x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(3)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,128,312,22" Name="lbWPl4r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,131,190,18" Name="lbWPl4n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,131,48,18" Name="lbWPl4q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,130,16,18" Name="btWPl4a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(4, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,130,16,18" Name="btWPl4b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(4, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,130,16,18" Name="btWPl4s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(4)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,130,18,18" Name="btWPl4x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(4)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,152,312,22" Name="lbWPl5r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,155,190,18" Name="lbWPl5n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,155,48,18" Name="lbWPl5q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,154,16,18" Name="btWPl5a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(5, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,154,16,18" Name="btWPl5b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(5, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,154,16,18" Name="btWPl5s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(5)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,154,18,18" Name="btWPl5x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(5)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,176,312,22" Name="lbWPl6r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,179,190,18" Name="lbWPl6n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,179,48,18" Name="lbWPl6q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,178,16,18" Name="btWPl6a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(6, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,178,16,18" Name="btWPl6b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(6, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,178,16,18" Name="btWPl6s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(6)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,178,18,18" Name="btWPl6x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(6)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,200,312,22" Name="lbWPl7r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,203,190,18" Name="lbWPl7n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,203,48,18" Name="lbWPl7q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,202,16,18" Name="btWPl7a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(7, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,202,16,18" Name="btWPl7b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(7, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,202,16,18" Name="btWPl7s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(7)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,202,18,18" Name="btWPl7x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(7)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Label BackgroundColor="#6E000000" Inherit="" Location="14,224,312,22" Name="lbWPl8r" Show="true" MouseEvent="false" Pick="false" />
+<Label Inherit="" Location="20,227,190,18" Name="lbWPl8n" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="RIGHT" Inherit="" Location="206,227,48,18" Name="lbWPl8q" Show="false" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="256,226,16,18" Name="btWPl8a" Show="false" Text="-"><Scripts><OnLClick>WPAINEL_ListaN(8, -1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="273,226,16,18" Name="btWPl8b" Show="false" Text="+"><Scripts><OnLClick>WPAINEL_ListaN(8, 1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="290,226,16,18" Name="btWPl8s" Show="false" Text="^"><Scripts><OnLClick>WPAINEL_ListaSobe(8)</OnLClick><OnHint>self:SetHintText('Move up')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="307,226,18,18" Name="btWPl8x" Show="false" Text="x"><Scripts><OnLClick>WPAINEL_ListaTira(8)</OnLClick><OnHint>self:SetHintText('Remove')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="14,254,24,22" Name="btWPlc" Show="true" Text="&lt;"><Scripts><OnLClick>WPAINEL_ListaPasso(-1)</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="40,257,208,18" Name="lbWPla" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="250,254,24,22" Name="btWPld" Show="true" Text="&gt;"><Scripts><OnLClick>WPAINEL_ListaPasso(1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="276,254,50,22" Name="btWPle" Show="true" Text="Add"><Scripts><OnLClick>WPAINEL_ListaMais()</OnLClick></Scripts></Button>
+<Label AlignCol="CENTER" Inherit="" Location="14,282,312,18" Name="lbWPlb" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
+<Button Inherit="PushButton" Location="14,302,60,22" Name="btWPl_0" Show="true" Text="Start now"><Scripts><OnLClick>WPAINEL_ListaCmd('agora', 'starting without waiting')</OnLClick><OnHint>self:SetHintText('Starts without waiting for who is missing')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="77,302,60,22" Name="btWPl_1" Show="true" Text="Continue"><Scripts><OnLClick>WPAINEL_ListaCmd('segue', 'continuing')</OnLClick><OnHint>self:SetHintText('After a pause')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="140,302,60,22" Name="btWPl_2" Show="true" Text="Pause"><Scripts><OnLClick>WPAINEL_ListaCmd('pausa', 'paused')</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="203,302,60,22" Name="btWPl_3" Show="true" Text="Skip"><Scripts><OnLClick>WPAINEL_ListaCmd('pula', 'next task')</OnLClick><OnHint>self:SetHintText('Leaves the current task and goes to the next')</OnHint></Scripts></Button>
+<Button Inherit="PushButton" Location="266,302,60,22" Name="btWPl_4" Show="true" Text="Restart"><Scripts><OnLClick>WPAINEL_ListaCmd('zera', 'starting the list again')</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="14,330,150,22" Name="btWPlf" Show="true" Text="Copy to all teams"><Scripts><OnLClick>WPAINEL_ListaCopia()</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="226,330,100,22" Name="btWPlg" Show="true" Text="Close"><Scripts><OnLClick>WPAINEL_Fechar()</OnLClick></Scripts></Button>
+</Widget>
+<Widget Location="330,150,340,142" Name="wbWPc" Show="false" MouseEvent="true" Pick="true">
+<Label Inherit="bg1" Location="0,0,340,142" Name="wbWPcf" Show="true" />
+<Label BackgroundColor="#F0101010" Inherit="" Location="4,4,332,134" Name="wbWPcg" Show="true" MouseEvent="false" Pick="false" />
+<Label AlignCol="CENTER" Inherit="" Location="10,10,320,20" Name="wbWPct" Show="true" MouseEvent="false" Pick="false" Text="ARE YOU SURE?" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="CENTER" Inherit="" Location="14,44,312,20" Name="lbWPc_1" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="CENTER" Inherit="" Location="14,68,312,18" Name="lbWPc_2" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="34,100,120,26" Name="btWPc_1" Show="true" Text="Yes"><Scripts><OnLClick>WPAINEL_ConfirmarFim(true)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="186,100,120,26" Name="btWPc_2" Show="true" Text="No"><Scripts><OnLClick>WPAINEL_ConfirmarFim(false)</OnLClick></Scripts></Button>
+</Widget>
+<Scripts><OnMouseWheel>WPAINEL_Roda(delta)</OnMouseWheel></Scripts>
+</Form>
+<Form Inherit="NoTitleBarForm" Location="0,0,330,104" Name="frmWPm" Show="false">
+<Label Inherit="bg1" Location="0,0,330,104" Name="lbWPy" Show="true" />
+<Label AlignCol="CENTER" Inherit="" Location="10,14,310,20" Name="lbWPy1" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="14" />
+<Label AlignCol="CENTER" Inherit="" Location="10,38,310,18" Name="lbWPy2" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
+<Button Inherit="PushButton" Location="24,66,136,22" Name="btWPy1" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Mini(1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="170,66,136,22" Name="btWPy2" Show="false" Text=""><Scripts><OnLClick>WPAINEL_Mini(2)</OnLClick></Scripts></Button>
+</Form>
+<!-- fim do painel de times -->
+<Scripts><OnUpdate Timer="200">
 if self.wcGer == nil then
 WCONTA_GER = (WCONTA_GER or 0) + 1; self.wcGer = WCONTA_GER
-WCONTA_DIR = "@DIR@"; pcall(dofile, "@LUA@")
+WCONTA_DIR = "@DIR@"; pcall(dofile, "@LUA@"); pcall(dofile, "@DIR@frm_wbot_painel.lua")
 end
-if self.wcGer ~= WCONTA_GER then for _, n in ipairs({"frmWC", "frmWCm"}) do local f = SAPI.GetChild(self, n); if f then f:Hide() end end; self:Hide(); return end
+if self.wcGer ~= WCONTA_GER then for _, n in ipairs({"frmWC", "frmWCm", "frmWP", "frmWPm"}) do local f = SAPI.GetChild(self, n); if f then f:Hide() end end; self:Hide(); return end
 if WCONTA_Tick then pcall(WCONTA_Tick, self, delta) end
 </OnUpdate></Scripts>
 </Widget>

@@ -245,7 +245,7 @@ WBOT_EQUIP_PARTES = {"EV_EQUIP_PART_AMULET1", "EV_EQUIP_PART_AMULET2", "EV_EQUIP
 	"EV_EQUIP_PART_SHOULDER", "EV_EQUIP_PART_SUBTRUMP1", "EV_EQUIP_PART_SUBTRUMP2", "EV_EQUIP_PART_WEAPON"}
 
 function WBOT_ConhecidosScan()
-	local t = WBOT.conhecidos or {}
+	local t = WBOT.conhecidos or WBOT_TabId()
 	if uiItemGetItemBagCount and uiItemGetItemBagInfoByIndex and uiItemGetItemInfoByCoord then
 		local nb = uiItemGetItemBagCount() or 0
 		for bag = 0, nb - 1 do
@@ -324,7 +324,7 @@ function WBOT_Bloq_OnEvent(self, event, arg)
 	if WBOT.conhecidos == nil then pcall(WBOT_ConhecidosScan) end   -- 1o evento depois de carregar: o que ja tem fica
 	if id == nil or c == nil then pcall(log, "kept (no item at that slot)"); return end
 	-- v1.106: so drop: id ja visto (desequipou/moveu) ou janela de loja/banco/troca aberta = fica
-	WBOT.conhecidos = WBOT.conhecidos or {}
+	WBOT.conhecidos = WBOT.conhecidos or WBOT_TabId()
 	if WBOT.conhecidos[id] then pcall(log, "kept (already had it: moved/unequipped)"); return end
 	-- v2.256: o bot acabou de tirar a arma do corpo (55_destrava); ela pode voltar a bolsa com outro id
 	if WBOT_Agora() < (WBOT.destravaAte or 0) and (c == WBOT.destravaCls or (info and (info.Type == 1 or info.Type == EV_ITEM_TYPE_MAINTRUMP))) then
@@ -461,7 +461,7 @@ function WBOT_LootFechar(id)
 	end
 	WBOT.lootados[id] = true
 	WBOT.nLootados = WBOT.nLootados + 1
-	if WBOT.nLootados > 200 then WBOT.lootados, WBOT.nLootados = {}, 0 end
+	if WBOT.nLootados > 200 then WBOT.lootados, WBOT.nLootados = WBOT_TabId(), 0 end
 	WBOT.loot = nil
 end
 
@@ -514,7 +514,7 @@ end
 -- anota quem esta sendo morto (todo tick)
 function WBOT_CorpoVer(agora)
 	if not WBOT_LootLigado() then WBOT.corpos = nil; return end
-	local C = WBOT.corpos or {}
+	local C = WBOT.corpos or WBOT_TabId()
 	WBOT.corpos = C
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return end
@@ -549,7 +549,8 @@ function WBOT_CorpoPendente(agora)
 	local vivo = cur ~= nil and cur ~= 0 and chp > 0
 	if vivo and (not WBOT.ligado or cur == WBOT.alvoLuta or chp < cmax) then return nil end   -- lutando (ou bot parado: nao mexe no alvo do jogador)
 	local melhor, n = nil, 0
-	for id, e in pairs(C) do
+	for _, ie in ipairs(WBOT_IdLista(C)) do     -- v3.25: pairs direto nos ids = laco sem fim (client travado)
+		local id, e = ie[1], ie[2]
 		if WBOT.lootados[id] or agora - e.t > WBOT_CORPO_VALE or e.c ~= c or math.abs(e.x - x) + math.abs(e.y - y) > WBOT_CORPO_LONGE then
 			C[id] = nil
 		elseif agora >= (e.prox or 0) and (agora - e.t >= WBOT_CORPO_SUMIU or (id == cur and chp <= 0)) then
@@ -663,7 +664,7 @@ function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 			return false
 		end
 		WBOT.ultimoAlvo = nil
-		WBOT.loot = {id = id, desde = agora, prox = agora, feitos = {}, lista = false}
+		WBOT.loot = {id = id, desde = agora, prox = agora, feitos = WBOT_TabId(), lista = false}
 		uiSendTestEvent("WBOTV" .. id)
 		WBOT_Estado("Opening body")
 		return true
@@ -682,7 +683,17 @@ function WBOT_Loot(agora, id, hp)   -- global: o WBOT_Tick (acima) a chama
 		end
 		return true
 	end
-	if not L.best then L.best = true; pcall(WBOT_BestCorpo, L.id, lista) end   -- v2.54 Bestiary
+	if not L.best then
+		L.best = true
+		-- v3.16: o Char6 travou 3 vezes ao abrir um corpo: o log diz o que havia nele antes de mexer
+		local t = {}
+		for _, item in ipairs(lista) do
+			local ok, _, nm = pcall(uiLootBody_GetBodyItemInfo, L.id, item.Id)
+			table.insert(t, (ok and nm and nm ~= "") and string.gsub(tostring(nm), "#c%x%x%x%x%x%x", "") or "gold")
+		end
+		if WBOT_Log then pcall(WBOT_Log, "LOOT body " .. tostring(L.id) .. ": " .. table.concat(t, ", ")) end
+		pcall(WBOT_BestCorpo, L.id, lista)   -- v2.54 Bestiary
+	end
 	if agora < L.prox then return true end
 	for _, item in ipairs(lista) do
 		if not item.IsLoot and not L.feitos[item.Id] then

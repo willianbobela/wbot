@@ -21,7 +21,8 @@ WBOT_GEAR_CADA = 5           -- s entre leituras do proprio equipamento
 WBOT_GEAR_REGRAVA = 60       -- s: regrava a hora mesmo sem mudar nada
 WBOT_GEAR_ESPERA = 20        -- s depois de carregar aceitando "nada vestido" como verdade
 WBOT_GEAR_RELER = 10         -- s entre leituras dos arquivos com a aba aberta
-WBOT_GEAR_LINHAS = 9
+WBOT_GEAR_LINHAS = 15
+WBOT_GEAR_FAZER = 8          -- v2.285: linhas do que arrumar por pagina
 WBOT_GEAR_LISTA = "wbot_gear_lista.txt"
 WBOT_GEAR_POS = {[0] = {3, "Robe"}, {8, "Belt"}, {6, "Cuff"}, {4, "Armguard"}, {7, "Kneepad"}, {1, "Weapon"}, {2, "Assistant 1"},
 	{2, "Assistant 2"}, {5, "Boots"}, {10, "Amulet 1"}, {10, "Amulet 2"}, {9, "Ring 1"}, {9, "Ring 2"}}
@@ -166,7 +167,7 @@ function WBOT_GearTick(agora)
 	if G.arq ~= arq then
 		G.arq, G.feito = arq, nil
 		WBOT_GearRegistrar(arq)
-		local okR, fr = pcall(io.open, WBOT_CFG_DIR .. "wbot_gearraw_" .. string.gsub(eu, "[^%w]", "_") .. ".txt", "w")
+		local okR, fr = pcall(io.open, WBOT_CFG_DIR .. "wbot_gearraw_" .. string.gsub(eu, "[^%w]", "_") .. WBOT_MundoSufixo() .. ".txt", "w")
 		if okR and fr then
 			fr:write(os.date("%Y-%m-%d %H:%M:%S") .. " WBOT v" .. tostring(WBOT_VERSAO) .. "\n" .. table.concat(cru, "\n") .. "\n")
 			fr:close()
@@ -293,6 +294,16 @@ function WBOT_GearValor(cid, cor, plus, niv, nv)
 	return math.floor(math.floor(65 * (n + 5) * x / (1 - x)) * fp)
 end
 
+-- v3.6: ataque da arma como ela esta AGORA (Level = nivel ja encantado). Conferido no print do usuario: branca nivel 10 =
+-- 20-23, azul nivel 1 = 7-8, azul nivel 10 = 26-29
+function WBOT_GearAtaque(it)
+	local d = WBOT_GEAR and WBOT_GEAR.I[it.cid]
+	if d == nil then return 0 end
+	local r, m = (it.niv or 1) + 5, math.max(0, math.min(12, it.plus or 0))
+	return (r + math.floor(r * r / 30)) * WBOT_GEAR_ATQ_COR[math.max(0, math.min(7, it.cor or 0))] * (WBOT_GEAR_ATQ_CLASSE[d[4]] or 1)
+		* WBOT_GEAR_MAIS[m] + WBOT_GEAR_MAIS_ATQ[m] + 3 * m
+end
+
 function WBOT_GearCorOrdem(it)
 	if WBOT_ItemConjunto(it.cid) then return 10 end
 	return it.cor or 0
@@ -329,15 +340,20 @@ function WBOT_GearMelhor(P, parte, it, todos, usados)
 	local best = nil
 	for _, Q in pairs(todos) do
 		if Q.mundo == P.mundo then
-			for _, b in ipairs(Q.bolsa) do
-				local meu = Q.arq == P.arq
-				if WBOT_GearServe(b, P, parte) and not usados[b] and (meu or (b.bound ~= 1 and b.preso ~= 1)) then
+			local meu = Q.arq == P.arq
+			local function ver(b)
+				-- v2.285: a peca que o outro dono ainda vai usar nao e oferecida
+				if WBOT_GearServe(b, P, parte) and not usados[b]
+						and not (parte == 1 and meu and it and WBOT_GearAtaque(b) <= WBOT_GearAtaque(it))   -- v3.6: a mais forte agora
+						and (meu or b.carta or (b.bound ~= 1 and b.preso ~= 1 and not (Q.ficam and Q.ficam[b.oid]))) then
 					local v, c = WBOT_GearValor(b.cid, b.cor, b.plus, b.niv, P.nivel), WBOT_GearCorOrdem(b)
 					if v > mv or (v == mv and (c > mc or (c == mc and best ~= nil and meu and best.dono ~= P.nome))) then
-						best, mv, mc = {it = b, dono = Q.nome, meu = meu, valor = v}, v, c
+						best, mv, mc = {it = b, dono = Q.nome, meu = meu, valor = v, Q = Q, carta = b.carta}, v, c
 					end
 				end
 			end
+			for _, b in ipairs(Q.bolsa) do ver(b) end
+			for _, b in ipairs(Q.correio or {}) do ver(b) end
 		end
 	end
 	if best then usados[best.it] = true end
@@ -389,7 +405,9 @@ end
 function WBOT_GearAtualizar(agora)
 	if not WBOT_GearDados() then return false end
 	local todos = WBOT_GearLerTodos()
-	for _, P in pairs(todos) do WBOT_GearAvaliar(P, todos) end
+	for _, P in pairs(todos) do P.ficam = WBOT_GuardFicam(P) end
+	WBOT_GearCorreio(todos)
+	for _, P in pairs(todos) do WBOT_GearAvaliar(P, todos); P.fazer = WBOT_GearFazer(P) end
 	WBOT.gearLido = agora
 	return true
 end
@@ -402,13 +420,16 @@ function WBOT_GearMundos()
 	return r
 end
 
-function WBOT_GearLista(mundo, todos)
+function WBOT_GearLista(mundo)
 	local r = {}
-	local so = not todos and WBOT_GetCfg("WBotGearProb") == "1"
 	for _, P in pairs(WBOT.gearTodos or {}) do
-		if P.mundo == mundo and (not so or P.ok < P.total) then table.insert(r, P) end
+		if P.mundo == mundo then table.insert(r, P) end
 	end
-	table.sort(r, function(a, b) return string.lower(a.nome) < string.lower(b.nome) end)
+	table.sort(r, function(a, b)                          -- v2.285: quem tem o que arrumar primeiro
+		local na, nb = table.getn(a.fazer or {}) > 0, table.getn(b.fazer or {}) > 0
+		if na ~= nb then return na end
+		return string.lower(a.nome) < string.lower(b.nome)
+	end)
 	return r
 end
 
@@ -443,8 +464,6 @@ function WBOT_GearDesenhar()
 			return
 		end
 	end
-	local cb = WBOT_Filho("cbGrProb")
-	if cb then cb:SetChecked(WBOT_GetCfg("WBotGearProb") == "1") end
 	local mundos = WBOT_GearMundos()
 	local mundo, tem = WBOT.gearMundo or WBOT_BestMundoNome(), false
 	for _, w in ipairs(mundos) do if w == mundo then tem = true end end
@@ -466,7 +485,8 @@ function WBOT_GearDesenhar()
 	WBOT.gearSel = sel and sel.arq
 	for k = 1, WBOT_GEAR_LINHAS do
 		local P = lst[WBOT.gearPag * WBOT_GEAR_LINHAS + k]
-		WBOT_GearMostra("btGr" .. k, P ~= nil, P and ((P == sel and "> " or "") .. P.nome .. " " .. P.nivel .. "  " .. P.ok .. "/" .. P.total) or "")
+		WBOT_GearMostra("btGr" .. k, P ~= nil, P and ((P == sel and "> " or "") .. P.nome .. " " .. P.nivel .. "  "
+			.. (table.getn(P.fazer) == 0 and "ok" or table.getn(P.fazer) .. " to fix")) or "")
 	end
 	WBOT_GearMostra("lbGrPag", true, n .. " chars " .. (WBOT.gearPag + 1) .. "/" .. pags)
 	WBOT_GearMostra("lbGrVazio", sel == nil, "No character yet: each one shows up after it enters with this version.")
@@ -474,34 +494,178 @@ function WBOT_GearDesenhar()
 	WBOT_GuardDesenhar()   -- v2.277
 end
 
-function WBOT_GearDetalhe(P)
-	WBOT_GearMostra("lbGrNome", P ~= nil, P and (P.nome .. " - " .. tostring(P.classe) .. " Lv" .. P.nivel .. "  (" .. P.ok .. "/" .. P.total .. " ok)") or "")
-	WBOT_GearMostra("lbGrHora", P ~= nil, P and (WBOT_GearIdade(P) .. ", " .. tostring(P.livres or "?") .. " free slots") or "")
-	for k = 1, 13 do
-		local l = P and P.linhas[k]
-		WBOT_GearMostra("btGrP" .. k, l ~= nil, l and l.nome or "")
-		WBOT_GearMostra("lbGrI" .. k, l ~= nil, l and (l.it and WBOT_GearDescr(l.it) or "-") or "")
-		local bom = l and (l.st == "ok" or l.st == "nada")
-		local tx = l and (l.txt .. (l.melhor and " [better: click]" or "")) or ""
-		WBOT_GearMostra("lbGrB" .. k, l ~= nil and bom and l.melhor == nil, tx)   -- verde
-		WBOT_GearMostra("lbGrR" .. k, l ~= nil and not (bom and l.melhor == nil), tx)   -- amarelo
+-- ===== v2.285 (usuario: "muita informacao e pouca utilidade"): so o que ha para arrumar, com o botao que resolve =====
+-- cartas do WBOT a caminho (registro dos envios do meu mundo) = pecas "no correio" de quem vai receber
+function WBOT_GearCorreio(todos)
+	for _, P in pairs(todos) do P.correio = {} end
+	local mundo, env = WBOT_BestMundoNome(), WBOT_EntregaEnvios()
+	for i, e in ipairs(env) do
+		local foi = os.time() - e.t > 86400
+		for k = i + 1, table.getn(env) do                  -- o guardador ja mandou adiante
+			local x = env[k]
+			if not foi and not x.usado and x.de == e.para and x.cid == e.cid and x.cor == e.cor then x.usado = true; foi = true end
+		end
+		for _, P in pairs(todos) do
+			if not foi and P.mundo == mundo and P.nome == e.para and not WBOT_EntregaTem(P, e) then
+				local d = WBOT_GEAR.I[e.cid]
+				table.insert(P.correio, {oid = "carta" .. i, cid = e.cid, cor = e.cor, plus = e.plus, niv = e.niv, bound = 0,
+					nome = d and d[6] or tostring(e.cid), carta = true})
+			end
+		end
 	end
-	local l = P and P.linhas[WBOT.gearLinha or 1]
-	WBOT_GearMostra("lbGrD1", l ~= nil, l and (l.nome .. ": " .. l.txt) or "")
-	WBOT_GearMostra("lbGrD2", l ~= nil, l and (l.melhor and ("Better: " .. WBOT_GearMelhorTxt(l)) or "No better one in the bags of this world.") or "")
+end
+
+function WBOT_GearOnline(P)
+	return P ~= nil and ((WBOT.gear and P.arq == WBOT.gear.arq) or os.time() - (P.hora or 0) < 150)
+end
+
+-- {{ordem, titulo, solucao, texto do botao, acao, l}}; sem botao = so informacao
+function WBOT_GearFazer(P)
+	local r = {}
+	for i, l in ipairs(P.linhas) do
+		local b, esp = l.melhor, WBOT_GearEsperado(P, WBOT_GEAR_POS[l.pos][1])
+		if b or (l.st ~= "ok" and l.st ~= "nada") then
+			local f = {l = l, i = i, ordem = 6}
+			local por = ({vazio = "EMPTY", nivel = "too low level", cor = "white", ident = "not identified"})[l.st] or "can be better"
+			f.titulo = l.nome .. ": " .. (l.it and (WBOT_GearDescr(l.it) .. " - " .. por) or por)
+			if b then
+				f.sol = WBOT_GearDescr(b.it) .. (b.carta and (b.meu and ": arrived by mail" or (": in the mail to " .. b.dono))
+					or (b.meu and ": in the bag" or (": spare in the bag of " .. b.dono)))
+				f.ordem = b.carta and 2 or (b.meu and 1 or 3)
+				if WBOT_GearOnline(b.Q) then
+					f.bt = b.meu and (b.carta and "Collect" or "Wear") or "Send"
+				else
+					f.sol, f.ordem = f.sol .. " (offline)", 4
+				end
+			elseif l.st == "ident" then
+				local cor = WBOT_GEAR_CORES[l.it.cor] or "?"
+				if (P.gemas[l.it.cor] or 0) > 0 then f.sol, f.ordem = cor .. " Identify Gem in the bag: use it at the Blacksmith", 4
+				else f.sol, f.ordem, f.bt, f.busca = "Needs a " .. cor .. " Identify Gem", 5, "Where", cor .. " Identify Gem" end
+			elseif esp then
+				local d = WBOT_GEAR.I[esp]
+				f.sol = "Get: " .. d[6] .. " Lv" .. d[2] .. (l.st == "cor" and ", green or better" or "")
+				f.bt, f.busca, f.id = "Where", d[6], esp
+			else
+				f.sol = "Nobody has a spare one"
+			end
+			table.insert(r, f)
+		end
+	end
+	table.sort(r, function(a, b)
+		if a.ordem ~= b.ordem then return a.ordem < b.ordem end
+		return a.i < b.i
+	end)
+	return r
+end
+
+function WBOT_GearDetalhe(P)
+	local lst = P and P.fazer or {}
+	local n = table.getn(lst)
+	local pags = math.max(1, math.ceil(n / WBOT_GEAR_FAZER))
+	if (WBOT.gearFzPag or 0) >= pags then WBOT.gearFzPag = 0 end
+	local ini = (WBOT.gearFzPag or 0) * WBOT_GEAR_FAZER
+	WBOT.gearFz = {}
+	WBOT_GearMostra("lbGrNome", P ~= nil, P and (P.nome .. " - " .. tostring(P.classe) .. " Lv" .. P.nivel .. ": " .. (n == 0 and "all good" or n .. " to fix")) or "")
+	WBOT_GearMostra("lbGrHora", P ~= nil, P and WBOT_GearIdade(P) or "")
+	for k = 1, WBOT_GEAR_FAZER do
+		local f = lst[ini + k]
+		WBOT.gearFz[k] = f
+		WBOT_GearMostra("lbGrT" .. k, f ~= nil, f and f.titulo or "")
+		WBOT_GearMostra("lbGrS" .. k, f ~= nil, f and f.sol or "")
+		WBOT_GearMostra("btGrF" .. k, f ~= nil and f.bt ~= nil, f and f.bt or "")
+	end
+	WBOT_GearMostra("lbGrResto", P ~= nil, P and (table.getn(P.linhas) - n) .. " of " .. table.getn(P.linhas) .. " parts need nothing" or "")
+	WBOT_GearMostra("btGrMais", pags > 1, "More")
+end
+
+function WBOT_GearMaisClique() WBOT.gearFzPag = (WBOT.gearFzPag or 0) + 1; WBOT_GearDesenhar() end
+
+function WBOT_GearSelecionado()
+	for _, P in pairs(WBOT.gearTodos or {}) do if P.arq == WBOT.gearSel then return P end end
+	return nil
+end
+
+-- o botao da linha k
+function WBOT_GearFazerClique(k)
+	local f, P = WBOT.gearFz and WBOT.gearFz[k], WBOT_GearSelecionado()
+	if f == nil or f.bt == nil or P == nil then return end
+	if f.bt == "Where" then WBOT_CycProcurar(f.busca, f.id); return end
+	local b = f.l.melhor
+	if f.bt == "Wear" then
+		WBOT_GearPedir(P, "veste", f.l.pos, b.it.oid)
+		WBOT_GearAvisar(P.nome .. " will wear " .. WBOT_GearDescr(b.it) .. " as soon as it is out of battle")
+	elseif f.bt == "Collect" then
+		WBOT_GearPedir(P, "correio")
+		WBOT_GearAvisar(P.nome .. " is going to the Post Officer to collect it")
+	else
+		local guard, auto = WBOT_GuardLer(P.mundo)
+		if guard == nil then WBOT_GearAvisar("First pick the keeper: click a character, then Set as keeper"); return end
+		if not auto then WBOT_GearAvisar("First turn on \"Pass spare gear to who needs it\""); return end
+		WBOT_GearPedir(b.Q, "correio")
+		WBOT_GearAvisar(b.dono .. " is going to mail it to " .. (b.dono == guard and P.nome or "the keeper, " .. guard))
+	end
+end
+
+function WBOT_GearAvisar(txt)
+	WBOT_GearMostra("lbGrD1", true, txt)
+	pcall(uiClientMsg, "WBOT: " .. txt, true)
+end
+
+-- pedido a outro personagem do PC: ui/wbot_gearped_<mundo>_<nome>.txt = hora TAB acao TAB posicao TAB oid
+function WBOT_GearPedArq(arq) return WBOT_CFG_DIR .. (string.gsub(arq, "^wbot_gear_", "wbot_gearped_")) end
+function WBOT_GearPedir(P, acao, pos, oid)
+	if WBOT.gear and P.arq == WBOT.gear.arq then WBOT_GearReceber(WBOT_Agora(), acao, pos, oid); return end
+	local ok, f = pcall(io.open, WBOT_GearPedArq(P.arq), "w")
+	if ok and f then
+		f:write(string.format("%d\t%s\t%s\t%s\tfim\n", os.time(), acao, tostring(pos or 0), tostring(oid or 0)))
+		f:close()
+	end
+end
+
+WBOT_GEAR_PED_VALE = 60        -- s: pedido mais velho que isso nao vale
+WBOT_GEAR_PED_TENTA = 300      -- s esperando o personagem ficar livre para cumprir
+function WBOT_GearReceber(agora, acao, pos, oid)
+	WBOT_Log("GEAR asked: " .. acao .. " " .. tostring(oid or ""))
+	if acao == "veste" then
+		WBOT.vestPedido = {pos = tonumber(pos) or -1, oid = tostring(oid), ate = agora + WBOT_GEAR_PED_TENTA}
+	elseif acao == "correio" then
+		WBOT.gearIr = agora + WBOT_GEAR_PED_TENTA
+	end
+end
+
+function WBOT_GearPedTick(agora)
+	local G = WBOT.gear
+	if G == nil or G.arq == nil or io == nil or io.open == nil then return end
+	local p = WBOT_GearPedArq(G.arq)
+	local ok, f = pcall(io.open, p, "r")
+	if ok and f then
+		local l = f:read("*l") or ""
+		f:close()
+		local c = WBOT_GearCampos((string.gsub(l, "\r$", "")))
+		if c[5] == "fim" then
+			pcall(os.remove, p)
+			if os.time() - (tonumber(c[1]) or 0) <= WBOT_GEAR_PED_VALE then WBOT_GearReceber(agora, c[2], c[3], c[4]) end
+		end
+	end
+	if WBOT.gearIr then
+		if agora > WBOT.gearIr then
+			WBOT.gearIr = nil
+			WBOT_Log("GEAR gave up the trip to the Post Officer: busy")
+		elseif not WBOT_VestirOcupado(agora) and not WBOT.caveRun and not WBOT.hell then
+			local cena = WBOT_Posicao()
+			if cena and not WBOT_FollowEhCave(cena) and WBOT_GearDados() then
+				WBOT.gearIr = nil
+				WBOT_EntregaAgora()
+			end
+		end
+	end
 end
 
 function WBOT_GearLinhaClique(k)
 	local P = WBOT.gearLst and WBOT.gearLst[(WBOT.gearPag or 0) * WBOT_GEAR_LINHAS + k]
-	if P then WBOT.gearSel = P.arq; WBOT.gearLinha = 1; WBOT_GearDesenhar() end
+	if P then WBOT.gearSel = P.arq; WBOT.gearFzPag = 0; WBOT_GearDesenhar() end
 end
-function WBOT_GearParteClique(k) WBOT.gearLinha = k; WBOT_GearDesenhar() end
 function WBOT_GearPagina(d) WBOT.gearPag = (WBOT.gearPag or 0) + d; WBOT_GearDesenhar() end
-function WBOT_GearProbClique(self)
-	WBOT_SetCfg("WBotGearProb", (self:getChecked() == true) and "1" or "0")
-	WBOT.gearPag = 0
-	WBOT_GearDesenhar()
-end
 function WBOT_GearMundoClique()
 	local m = WBOT_GearMundos()
 	local p = 1
@@ -524,7 +688,7 @@ function WBOT_GearHtml(mundo)
 		s = string.gsub(s, ">", "&gt;")
 		return s
 	end
-	local lst = WBOT_GearLista(mundo, true)
+	local lst = WBOT_GearLista(mundo)
 	local L = {"<!DOCTYPE html><html><head><meta charset=\"iso-8859-1\"><title>WBOT gear " .. h(mundo) .. "</title><style>",
 		"body{font:14px sans-serif;background:#14181d;color:#e6e6e6;margin:24px}table{border-collapse:collapse;margin:6px 0 26px;width:100%}",
 		"td,th{border-bottom:1px solid #2c343d;padding:4px 10px;text-align:left}th{color:#9fb0c0;font-weight:normal}",
@@ -557,7 +721,6 @@ function WBOT_GearSalvarHtml()
 	if not ok or not f then uiClientMsg("WBOT: could not save the report", true); return end
 	f:write(WBOT_GearHtml(WBOT.gearMundo or ""))
 	f:close()
-	WBOT_GearMostra("lbGrD1", true, "Report saved: open ui/" .. arq)
-	WBOT_GearMostra("lbGrD2", true, "(in the game folder, with the browser)")
+	WBOT_GearMostra("lbGrD1", true, "Saved: open ui/" .. arq .. " (game folder)")
 	uiClientMsg("WBOT: report saved in ui/" .. arq, true)
 end

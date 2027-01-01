@@ -53,6 +53,8 @@ import threading
 import time
 
 # ---------------------------------------------------------------------------------------------------------------- tempos
+CANCELA_FECHA = 25      # v3.0: s para sair da fila / tela de personagens depois do Cancel; passou = fecha o client
+TRAVADO_ESPERA = 90     # v2.289: s com a janela sem responder no jogo = client travado: fecha e abre de novo
 CONTA_LOGADA = 4        # s sem aviso de nenhuma tela = entrou no jogo (conta logada naquele client)
 RE_ESPERA = 20          # s ainda no login depois do OK = nao entrou (servidor ocupado, caiu...): tenta de novo
 RE_OCUPADO = (5, 10)    # v2.253: s depois da recusa ("Login server is busy") para tentar de novo: as 5 primeiras / depois
@@ -90,6 +92,7 @@ D_RELOGIN = 0x1DC       # v2.185: botao Re-Login ("WBOTG")
 D_FLAG_LOGIN = 0x1E0    # v2.185: 1 = o OK dessa caixa vai a tela de login (0 = fecha o client, como o jogo)
 D_OKLOGIN = 0x1E8       # v2.232: contador dos OK dessa caixa que foram a tela de login (Re-Login)
 D_SAIDA = 0x1F0         # v2.225: 1 = o jogador saiu por querer (Exit Game + OK / X da janela)
+D_FILA = 0x1F8          # v3.0: numero na fila do servidor ("Queue to Login"; 0 = fora dela)
 D_SAIDA_ON = 0x1F4      # v2.225: 1 = este client avisa a saida (sem isso nao reabre)
 SAIDA_COD = 0x57        # codigo do processo na saida por querer
 REABRIR_PRAZO = 120     # v2.196: o client que fecha ate 2 min depois da queda no jogo e reaberto
@@ -123,6 +126,16 @@ def _gravar(arq, txt, cod="latin-1"):
         return False
 
 
+def chave_mundo(m):
+    """v3.8: o mundo sem "(NEW)" / "[NEW]" (White Horse [NEW] virou White Horse), so letras e numeros. Igual ao
+    WBOT_MundoChave do src/00_base.lua."""
+    return re.sub("[^A-Za-z0-9]", "_", re.sub(r"\s*[\[(]\s*new\s*[\])]", "", m or "", flags=re.I))
+
+
+def sufixo_mundo(m):
+    return "@" + chave_mundo(m) if m else ""
+
+
 # ======================================================================================================== dados da pasta
 class Contas:
     """Arquivos de contas de uma pasta ui/ (a do WBOT, ver wbot_client.pasta_dos_arquivos). Um por pasta."""
@@ -145,6 +158,119 @@ class Contas:
     def gravar_lista(self):
         self._gravar_se_mudou("wbot_contas.txt", "".join(n + "\n" for n in self.nomes_do_jogo()))
         self._gravar_se_mudou("wbot_mundos.txt", "".join(m + "\n" for m in self.mundos_conhecidos()))
+
+    def gravar_painel(self):
+        """v2.290: ui/wbot_painel.txt = "conta TAB mundo TAB personagem TAB arquivo do cartao" de todos os personagens
+        (painel de entrada: o Lua do jogo nao lista pastas)."""
+        linhas = []
+        base = os.path.join(self.pasta, "misc", "account")
+        for conta in self.nomes_do_jogo():
+            try:
+                mundos = sorted(m.name for m in os.scandir(os.path.join(base, conta)) if m.is_dir())
+            except OSError:
+                mundos = []
+            tem = False
+            # v3.8: o mesmo mundo com e sem "[NEW]": uma linha por personagem, com o nome da pasta usada por ultimo
+            def usado(m):
+                try:
+                    return max([os.path.getmtime(e.path) for e in os.scandir(os.path.join(base, conta, m))] or [0])
+                except OSError:
+                    return 0
+            nomes, vistos = {}, set()
+            for m in sorted(mundos, key=usado):
+                nomes[chave_mundo(m)] = m
+            for pasta in sorted(mundos, key=lambda m: (chave_mundo(m), m != nomes[chave_mundo(m)])):
+                mundo = nomes[chave_mundo(pasta)]
+                for x in self.cartoes(conta, pasta):
+                    nome, _, arq = x.partition(">")
+                    if (mundo, nome) in vistos:
+                        continue
+                    vistos.add((mundo, nome))
+                    tem = True
+                    linhas.append("\t".join((conta, mundo, nome, arq) + self.cartao_resumo(arq)) + "\n")
+            if not tem:
+                linhas.append(conta + "\t\t\t\t\t\t\t\n")       # conta que ainda nao entrou com nenhum personagem
+        self._gravar_se_mudou("wbot_painel.txt", "".join(linhas))
+
+    def cartao_resumo(self, arq):
+        """v3.0: (nivel, classe, hora) do cartao, para a lista do painel. Le de novo so quando o arquivo muda."""
+        if not arq:
+            return ("", "", "", "")
+        p = self.arq(arq)
+        try:
+            m = os.path.getmtime(p)
+        except OSError:
+            return ("", "", "", "")
+        G = self.__dict__.setdefault("_resumos", {})
+        if G.get(arq, (None,))[0] != m:
+            d = {"nivel": "", "classe": "", "hora": "", "avisos": ""}
+            for l in _ler_linhas(p)[:12]:
+                c = l.split("\t")
+                if c[0] in d and len(c) > 1:
+                    d[c[0]] = c[1] if c[0] != "avisos" else ",".join(c[1:]).replace("\t", " ")
+            G[arq] = (m, (d["nivel"], d["classe"], d["hora"], d["avisos"]))
+        return G[arq][1]
+
+    def times(self):
+        """v3.0: ui/wbot_times.txt (gravado pelo painel): "T TAB id TAB nome TAB cor TAB lider" e, abaixo, "M TAB conta TAB
+        mundo TAB personagem" de cada membro. Devolve [{"id","nome","lider","m": [(conta, mundo, pers)]}] na ordem."""
+        r = []
+        for l in _ler_linhas(self.arq("wbot_times.txt")):
+            p = l.split("\t")
+            if p[0] == "T" and len(p) >= 5:
+                r.append({"id": p[1], "nome": p[2], "lider": p[4], "m": []})
+            elif p[0] == "M" and len(p) >= 4 and r:
+                r[-1]["m"].append((p[1], p[2], "" if p[3] == "?" else p[3]))      # "?" = conta nova (v3.10)
+        return r
+
+    def ativar_time(self, ident, no_jogo, sozinho=None, so_time=False):
+        """v3.4: ui/wbot_time_ativo.txt = "mundo TAB personagem TAB id TAB chama TAB acao" (69_paineltime.lua): time do painel
+        em que cada personagem entrou. chama = hora do clique; acao = igual, mas quem ja joga nesse time fica com a antiga (o
+        bot dele nao e mexido). sozinho = (mundo, personagem): entrou por "Enter alone", sem time
+        (id "-"). so_time (v3.7, botao "Form team"): so chama de novo para o time; acao "0" = o bot de ninguem e mexido."""
+        L = {}
+        for l in _ler_linhas(self.arq("wbot_time_ativo.txt")):
+            p = l.split("\t")
+            if len(p) >= 5:
+                L[(p[0], p[1])] = p[2:5]
+        agora = str(int(time.time()))
+        if sozinho:
+            L[sozinho] = ["-", agora, "0"]
+        for T in self.times() if ident else ():
+            if T["id"] == ident:
+                for _, mundo, pers in T["m"]:
+                    if not pers:
+                        continue
+                    v = L.get((mundo, pers))
+                    meu = v and v[0] == ident
+                    fica = meu and (pers, chave_mundo(mundo)) in no_jogo and v[2] != "0"
+                    L[(mundo, pers)] = [ident, agora, v[2] if fica or (so_time and meu) else "0" if so_time else agora]
+        _gravar(self.arq("wbot_time_ativo.txt"), "".join("\t".join(k + tuple(v)) + "\n" for k, v in sorted(L.items())))
+
+    def barra_por_time(self):
+        """v2.290/v3.0: opcao "Taskbar by team" do painel (ligada se nunca mexida)."""
+        return "taskbar=0" not in _ler_linhas(self.arq("wbot_contas_cfg.txt"))
+
+    def capitao(self, pers, mundo=None):
+        """v2.290: capitao do time em que o personagem esta agora (wbot_tmem_<nome>.txt, src/66_memtime.lua) ou None."""
+        # v3.8: o arquivo leva o mundo; o de antes (sem ele) diz o mundo dentro
+        limpo = re.sub(r"[^A-Za-z0-9_\-]", "_", pers)
+        for sfx in ([sufixo_mundo(mundo), ""] if mundo else [""]):
+            arq = self.arq("wbot_tmem_%s%s.txt" % (limpo, sfx))
+            try:
+                if time.time() - os.path.getmtime(arq) > 30:
+                    continue
+            except OSError:
+                continue
+            m = re.match(r"\d+ \d [^|]*\|([^|]*)\|(.+)$", (_ler_linhas(arq) or [""])[0])
+            if m and not (mundo and not sfx and m.group(1) and m.group(1) != re.sub("[^A-Za-z0-9]", "_", mundo)):
+                return (m.group(1), m.group(2))
+        return None
+
+    def gravar_no_jogo(self, linhas):
+        """v3.8: ui/wbot_no_jogo.txt = "H hora" + "F ficha personagem mundo" (titulo da janela) de cada client no jogo: login
+        na mao nao diz ao Lua em que mundo entrou (00_base, WBOT_MundoAchar)."""
+        _gravar(self.arq("wbot_no_jogo.txt"), "H\t%d\n" % time.time() + "".join("F\t%s\t%s\t%s\n" % x for x in sorted(linhas)))
 
     def mundos_conhecidos(self):
         """v2.182: mundos das pastas misc/account/<conta>/<mundo> e os guardados (para o "Open in:" da lista)."""
@@ -552,11 +678,22 @@ class Cliente:
         self.papel = None              # v2.205: papel do "+ Open" (hell / coleta), gravado em wbot_papel_<ficha>.txt
         self.papel_grav = None
         self.cong_prox = 0.0
+        self.trav = None               # v2.289: [desde, ultima vista, cpu no comeco] da janela que nao responde
+        self.trav_prox = 0.0
+        # v3.0: painel de times
+        self.painel = None             # Gerente.painel (pedidos p_* do client de controle)
+        self.tem_painel = False
+        self.do_painel = False         # aberto pelo painel: nunca vira o client de controle
+        self.abrir_pers = None         # personagem escolhido no painel
+        self.cancelado = None          # (conta, mundo, personagem) cujo login foi cancelado: fica parado no login
+        self.cancela_t = 0.0           # quando pediu para sair da tela de personagens / da fila
+        self.cancela_ate = 0.0
         self.pers = None               # v2.192: personagem no jogo (o Lua do WBOT manda o nome; wbot_client.py)
         self.jogo_t = None             # v2.197: hora em que entrou no jogo
         self.abrir_reativar = None     # v2.196: client reaberto depois que o antigo fechou: {"pers", "mundo"}
         self.criado = None             # v2.225: hora de criacao do processo
         self.mundo_jogo = None         # v2.225: mundo do titulo da janela
+        self.mem = None                # v3.6: (MB do client, MB livres no PC), a cada 5 s
         self.saida_on = False          # v2.225: este client avisa quando o jogador sai por querer
         self.saiu = False
         self.fim = None                # codigo com que o processo terminou
@@ -632,6 +769,7 @@ class Cliente:
             self.flag_ate = 0.0         # v2.185: chegou ao login
             self.queda_t = 0.0          # de volta ao login: nunca mais Enter por causa da queda (Enter aqui = OK vazio)
             campo = p[2] if len(p) > 2 else ""
+            self.tem_painel = len(p) > 3 and p[3] == "P"       # v3.1: client com o Lua antigo na tela nao pode ser o de controle
             self.campo = campo or None
             if anterior != "login":
                 self.lista = False
@@ -691,10 +829,62 @@ class Cliente:
                     self.amb.fechar_client(self.pid)
                 except Exception as e:
                     self.log("could not close the client:", e)
+            elif cmd.startswith("p_") and self.painel:
+                self.painel(self, cmd, p[1:], agora)
             elif cmd == "parar":
                 if self.tent:
                     self.log("login of", self.tent["conta"], "cancelled (account changed in the field)")
                 self.tent = None
+
+    def cancelar(self, agora, conta=None, mundo=None, pers=None):
+        """v3.0: o jogador cancelou no painel: para de tentar e o client fica parado no login. Quem ja esta no jogo nao e
+        tocado (o Gerente nao chama)."""
+        T = self.tent or {}
+        self.cancelado = (T.get("conta") or conta or self.conta or self.abrir or "", T.get("mundo") or mundo or "",
+                          T.get("pers") or pers or self.abrir_pers or "")
+        self.log("login of", self.cancelado[0], "cancelled in the panel")
+        self.tent, self.abrir, self.abrir_pers, self.abrir_reativar, self.jogo_pend = None, None, None, None, None
+        self.apagar_senha()
+        self.cancela_t = self.cancela_ate = 0.0
+        self.sair_dos_mundos(agora)
+
+    def sair_dos_mundos(self, agora):
+        """Cancelado na lista de mundos, na tela de personagens ou na fila: volta ao login. 25 s sem conseguir = fecha."""
+        if not self.cancelado or self.tela != "mundo" or not self.canal or self.fechado:
+            return
+        if not self.cancela_ate:
+            self.cancela_ate = agora + CANCELA_FECHA
+        if agora >= self.cancela_ate:
+            self.log("could not leave the queue / character screen: closing this client")
+            self.fechado = True
+            self.amb.fechar_client(self.pid)
+        elif agora >= self.cancela_t:
+            self.cancela_t = agora + 10
+            self.canal.responder("cancelar")
+
+    def situacao(self, agora):
+        """v3.0: (codigo, texto) para o painel. Codigos: jogo, fila, entrando, caiu, cancelado, parado."""
+        T = self.tent
+        if self.tela == "jogo" and not T:
+            cap = self.contas.capitao(self.pers, self.mundo_jogo) if self.contas and self.pers else None      # v3.4: ja esta em time?
+            return "jogo", "in game" if not cap else "leader" if cap[-1] == self.pers else "with " + cap[-1]
+        if self.cancelado and self.tela in ("login", "mundo"):
+            return "cancelado", "cancelled" if self.tela == "login" else "cancelling..."
+        if T and T["fase"] == "voltar":
+            return "caiu", "dropped: coming back"
+        if self.tela == "mundo":
+            if self.na_fila:
+                b = self.m_ler(D_FILA, 4)
+                n = int.from_bytes(b, "little") if b else 0
+                return "fila", "queue %d" % n if 0 < n < 1000000 else "in queue"
+            if T:
+                return "entrando", "choosing the world" if self.lista else "entering the game"
+            return "parado", "character screen"
+        if T:
+            if T.get("fora"):
+                return "entrando", "server offline: waiting"
+            return "entrando", "logging in" if T["n"] <= 1 else "logging in, try %d" % T["n"]
+        return "parado", "at the login screen"
 
     def pedir_senha(self, conta, ok, agora):
         s = self.contas.senha(conta) if self.contas else None
@@ -718,6 +908,7 @@ class Cliente:
         if not conta:
             return
         self.conta = conta
+        self.cancelado = None           # v3.0: o jogador (ou o painel) entrou de novo por aqui
         T = self.tent
         if T and T["conta"].lower() == conta.lower():
             T["t"], T["fase"] = agora, "login"          # mesma tentativa (ex.: OK depois do clique)
@@ -759,6 +950,9 @@ class Cliente:
         if self.abrir and not T:                      # client aberto pelo "+ Open"
             self.tent = T = {"conta": self.abrir, "t": 0.0, "n": 0, "motivo": "+ Open", "fase": "abrir",
                              "mundo": self.abrir_mundo, "prox": 0.0}
+            if self.abrir_pers:                       # v3.0: personagem do painel de times
+                T["pers"], T["painel"], T["motivo"] = self.abrir_pers, True, "team panel"
+                self.abrir_pers = None
             if self.abrir_reativar is not None:       # v2.196: mesmo personagem e o bot volta como estava
                 T["reativar"], T["pers"], T["motivo"] = True, self.abrir_reativar.get("pers"), "reopened"
             self.abrir = None
@@ -786,6 +980,10 @@ class Cliente:
     def no_mundo(self, agora):
         T = self.tent
         if not T:
+            self.sair_dos_mundos(agora)
+            return
+        if T["fase"] == "jogar" and self.na_fila and T.get("painel"):
+            T["prox"] = agora + JOGAR_ESPERA      # v3.0: na fila: a caixa da fila entra sozinha com o personagem
             return
         if T["fase"] == "jogar":
             # v2.182: a lista de mundos sumiu (OK no mundo): escolhe o personagem e aperta Enter Game
@@ -799,8 +997,10 @@ class Cliente:
                     return
                 T["jogar_n"] += 1
                 T["prox"] = agora + JOGAR_REPETE
-                pers = T.get("pers") or (self.contas.personagem(T["conta"], T["mundo"]) if self.contas else None)
-                self.canal.responder(*(["jogar", pers or ""] + (["R"] if T.get("reativar") else [])))
+                pers = T.get("pers")
+                if not pers or pers == "?":       # v3.10: "?" = conta nova do painel: o que ja entrou nela ou o 1o da tela
+                    pers = self.contas.personagem(T["conta"], T["mundo"]) if self.contas else None
+                self.canal.responder(*(["jogar", pers or ""] + (["R"] if T.get("reativar") else ["P"] if T.get("painel") else [])))
                 self.log("entering the game with", pers or "(the selected character)", "for", T["conta"],
                          "(try %d)" % T["jogar_n"])
             return
@@ -927,17 +1127,51 @@ class Cliente:
             return
         self.cong_prox = agora + 3
         nome = "".join(ch if ch.isascii() and ch.isalnum() else "_%02x" % ord(ch) for ch in self.pers)
-        arq = os.path.join(self.ui, "wbot_congelado_%s.txt" % nome)
-        try:
-            idade = time.time() - os.path.getmtime(arq)
-            os.remove(arq)
-        except OSError:
+        idade = None
+        for sfx in ([sufixo_mundo(self.mundo_jogo), ""] if self.mundo_jogo else [""]):
+            arq = os.path.join(self.ui, "wbot_congelado_%s%s.txt" % (nome, sfx))
+            try:
+                idade = time.time() - os.path.getmtime(arq)
+                os.remove(arq)
+                break
+            except OSError:
+                continue
+        if idade is None:
             return
-        if idade > 60 or self.saiu or self.amb.saiu_de_proposito(self.pid):
+        if idade > 60:
+            return
+        self.reabrir_travado(agora, "the server does not answer")
+
+    def travado(self, agora):
+        """v2.289 (Char40 29/12: travou as 17:32:02 na Rattan Cave e ficou aberto ate 20:03): processo vivo com a janela
+        sem responder. Antes o WBOT.bat so via client que fecha. Carregar mapa tambem trava por alguns segundos."""
+        if self.tela != "jogo" or not self.pers or self.tent or agora < self.trav_prox:
+            return
+        self.trav_prox = agora + 3
+        if not self.amb.pendurado(self.pid):
+            if self.trav and agora - self.trav[0] >= 30:
+                self.log(self.pers, "is answering again after %d s" % (agora - self.trav[0]))
+            self.trav = None
+            return
+        if self.trav is None or agora - self.trav[1] > 15:       # o PC dormiu / o ajudante parou: conta de novo
+            self.trav = [agora, agora, self.amb.cpu_seg(self.pid)]
+            return
+        self.trav[1] = agora
+        dur = agora - self.trav[0]
+        if dur < TRAVADO_ESPERA:
+            return
+        fim, uso = self.amb.cpu_seg(self.pid), "?"
+        if fim is not None and self.trav[2] is not None:
+            uso = "%d%%" % round(100 * (fim - self.trav[2]) / dur)
+        self.trav, self.trav_prox = None, agora + 600
+        self.reabrir_travado(agora, "window not responding for %d s, processor %s" % (dur, uso))
+
+    def reabrir_travado(self, agora, motivo):
+        if self.saiu or self.amb.saiu_de_proposito(self.pid):
             return
         conta = self.conta_certa()
         if not conta or not self.contas or not self.contas.senha(conta):
-            self.log(self.pers, "is frozen (the server does not answer):", "account unknown" if not conta
+            self.log(self.pers, "is frozen (" + motivo + "):", "account unknown" if not conta
                      else "no saved password for " + conta, "- not reopening")
             return
         self.tent = {"conta": conta, "t": agora, "n": 1, "motivo": "frozen", "fase": "voltar",
@@ -945,11 +1179,11 @@ class Cliente:
                      "pers": self.pers, "no_jogo": (agora - self.jogo_t) if self.jogo_t else None}
         nao = self.nao_reabre(self, agora, True) if self.nao_reabre else "?"
         if nao:
-            self.log(self.pers, "is frozen (the server does not answer): not reopening,", nao)
+            self.log(self.pers, "is frozen (" + motivo + "): not reopening,", nao)
             self.tent = None
             return
         self.tela = "jogo"
-        self.log(self.pers, "is frozen (the server does not answer): closing the client to open it again")
+        self.log(self.pers, "is frozen (" + motivo + "): closing the client to open it again")
         if not self.amb.fechar_client(self.pid):
             self.log("the frozen client could not be closed")
             self.tent = None
@@ -971,7 +1205,12 @@ class Cliente:
             self.saiu = True
         if agora >= self.prox_mundo:
             self.prox_mundo = agora + 5
-            self.saida_on = (self.m_ler(D_SAIDA_ON, 4) or b"")[:1] == b"\1"
+            b = self.m_ler(D_SAIDA_ON, 4)
+            if b is not None:                  # v3.6: client morrendo nao deixa ler; fica o que ja se sabia
+                self.saida_on = b[:1] == b"\1"
+            m = getattr(self.amb, "memoria", lambda pid: None)(self.pid)
+            if m:
+                self.mem = m
             if self.tela in (None, "jogo"):
                 self.mundo_jogo = self.amb.titulo_mundo(self.pid) or self.mundo_jogo
                 if self.mundo_jogo and self.tela is None and self.pers:
@@ -1012,6 +1251,7 @@ class Cliente:
     def passo(self, agora):
         self.vigia(agora)
         self.congelado(agora)
+        self.travado(agora)
         # v2.185: queda dentro do jogo / Re-Login
         qj, rl = self.m_ler(D_QJOGO, 4), self.m_ler(D_RELOGIN, 4)
         if qj and rl:
@@ -1080,7 +1320,7 @@ class Cliente:
             self.tela = "jogo"
             self.jogo_t = agora                       # v2.197: quanto tempo ficou no jogo antes de cair
             self.mundo_jogo, self.prox_mundo = None, 0.0
-            if self.tent and self.tent.get("pers"):
+            if self.tent and self.tent.get("pers") and self.tent["pers"] != "?":
                 self.pers = self.tent["pers"]
             if self.tent:
                 self.log("login of", self.tent["conta"], "done (in the game)")
@@ -1119,6 +1359,13 @@ class Gerente:
         self.reabrir_n = {}        # conta -> [horas das reaberturas] (no maximo REABRIR_MAX em REABRIR_JANELA)
         self.servidores = {}       # v2.272: (host, porta) -> Servidor
         self.quedas = []           # v2.272: [(t, conta)] das quedas no jogo (queda geral)
+        self.quer_pers = {}        # v3.0: conta -> personagem pedido no painel (client ainda abrindo)
+        self.ctl_antes = {}            # ficha do client de controle antes de o WBOT.bat reabrir
+        self.controle = {}         # ui -> pid do client de controle (o painel de times)
+        self.caidos = {}           # (ui, conta) -> personagem que caiu e nao foi reaberto
+        self.sem = {}              # (ui, conta) -> (texto, ate): nao deu para abrir
+        self.prox_est, self.est_seq = 0.0, 0
+        self.barra_prox, self.barra_num, self.barra_time = 0.0, {}, {}     # v2.290
         self.reabrir_curtas = {}   # v2.197: conta -> quedas seguidas pouco depois de entrar no jogo
 
     def contas_de(self, pasta):
@@ -1155,11 +1402,12 @@ class Gerente:
             if c is not None:                 # patch refeito: guarda o que ja sabia do login
                 for k in ("ficha", "canal", "tela", "t_aviso", "campo", "conta", "tent", "q_n", "abrir", "abrir_mundo",
                           "ult_mundo", "papel", "fechado", "pers", "jogo_t", "abrir_reativar", "criado",
-                          "mundo_jogo", "saiu", "caixa"):
+                          "mundo_jogo", "saiu", "caixa", "do_painel", "abrir_pers", "cancelado"):
                     setattr(novo, k, getattr(c, k))
                 novo.q_n = None
             novo.contas = self.contas_de(pasta) if pasta else None
             novo.nao_reabre = self.motivo_nao
+            novo.painel = self.painel          # v3.0
             novo.anota_queda = self.anotar_queda
             novo.servidor = self.servidor_de(pasta)
             if c is None:
@@ -1175,6 +1423,9 @@ class Gerente:
             if n:
                 novo.abrir, novo.abrir_mundo, novo.papel = n["conta"], n.get("mundo"), n.get("papel")
                 novo.abrir_reativar = n.get("reativar")
+                novo.abrir_pers, novo.do_painel = n.get("pers"), True      # v3.0
+                if n.get("cancelado"):         # cancelado enquanto o client abria
+                    novo.cancelar(agora=0.0, conta=n["conta"], mundo=n.get("mundo"), pers=n.get("pers"))
             self.cli[pid] = c = novo
         c.h = h
         return c
@@ -1216,7 +1467,13 @@ class Gerente:
         no_jogo = c.tela == "jogo" and not (T and not queda)
         if not C or c.fechado or not (queda or no_jogo):
             return
+        if not c.saiu and c.fim != SAIDA_COD and not c.papel:       # v3.0: aparece como "dropped" no painel de times
+            k = (T["conta"] if queda else c.conta) or ""
+            if k:
+                self.caidos[(C.ui, k.lower())] = c.pers or ""
         cod = "code %s" % ("?" if c.fim is None else hex(c.fim))
+        if c.mem:
+            cod += ", memory: client %d MB, PC %d MB free" % c.mem
         quem = c.pers or c.conta or "?"
         if c.saiu or c.fim == SAIDA_COD:
             c.log(quem, "left the game (Exit Game): not reopening")
@@ -1285,6 +1542,7 @@ class Gerente:
             for ct in self.contas.values():
                 ct.gravar_lista()
                 ct.esquecer_ocultas()
+                ct.gravar_painel()
         if agora >= self.prox_on:
             self.prox_on = agora + 1
             por_ui = {ui: set() for ui in self.contas}
@@ -1299,15 +1557,258 @@ class Gerente:
                 if c.contas and c.criado and c.conta:
                     mem[c.contas.ui].append("\t".join([str(pid), str(c.criado), c.conta,
                                                        c.mundo_jogo or c.ult_mundo.get(c.conta.lower()) or "", c.pers or ""]))
+            if agora >= self.__dict__.get("prox_nojogo", 0):
+                self.prox_nojogo = agora + 3
+                for ct in self.contas.values():
+                    ct.gravar_no_jogo([(c.ficha or "", c.pers, c.mundo_jogo) for c in self.cli.values()
+                                       if c.contas is ct and c.tela == "jogo" and c.pers and c.mundo_jogo])
             for ui, ls in mem.items():
                 self.contas[ui].memoria_gravar(ls)
             for ui, nomes in por_ui.items():
                 self.contas[ui].gravar_logadas(nomes)
         self.passo_abrir(agora)
+        if agora >= self.prox_est:
+            self.prox_est = agora + 1
+            try:
+                self.gravar_estado(agora)
+            except Exception as e:
+                self.amb.log("team panel:", repr(e))
+        try:
+            self.barra(agora)
+        except Exception as e:
+            self.amb.log("taskbar:", repr(e))
+            self.barra_prox = agora + 60
         try:
             self.setas(agora)
         except Exception:
             pass
+
+    # --- v3.0: painel de times (fila/frm_wbot_painel.lua no client de controle)
+    def time_de(self, c):
+        """(id, numero, personagem) do time do painel deste client ou None. v3.3: vale desde a abertura, na fila e na
+        escolha do mundo; sem saber o personagem ainda (client de antes do WBOT.bat), basta a conta."""
+        if c.pid == self.controle.get(c.contas.ui):
+            return None
+        T0, can = c.tent or {}, c.cancelado or ("", "", "")
+        jogo = c.tela == "jogo"
+        conta = (T0.get("conta") or can[0] or c.abrir or c.conta or "").lower()
+        quem = (T0.get("pers") or can[2] or c.abrir_pers or "").strip("?") or (c.pers if jogo else "") or ""
+        if not conta and not quem:
+            return None
+        so_conta = None
+        onde = chave_mundo(T0.get("mundo") or can[1] or c.abrir_mundo or (c.mundo_jogo if jogo else "") or "")
+        for i, T in enumerate(c.contas.times()):
+            for m, mundo, pers in T["m"]:
+                if conta and m.lower() != conta:
+                    continue
+                if onde and mundo and chave_mundo(mundo) != onde:      # v3.8: mesmo nome noutro mundo
+                    continue
+                if conta and not pers and so_conta is None:      # v3.10: conta nova
+                    so_conta = (T["id"], i + 1, quem)
+                if quem and pers == quem:
+                    return T["id"], i + 1, pers
+                if not quem and so_conta is None:
+                    so_conta = (T["id"], i + 1, pers)
+        return so_conta
+
+    def painel(self, c, cmd, args, agora):
+        """Pedidos do client de controle (e das caixinhas dos outros)."""
+        ct = c.contas
+        if not ct:
+            return
+        if cmd == "p_entrar":
+            jogando = {(k.pers, chave_mundo(k.mundo_jogo or k.mundo_de(k.conta) if k.conta else "")) for k in self.cli.values() if k.contas is ct and k.tela == "jogo" and k.pers and not k.tent}
+            for x in args:
+                if x.startswith("T>"):                      # v3.4: time do painel desses personagens
+                    ct.ativar_time(x[2:], jogando)
+            for x in args:
+                p = (x.split(">") + ["", ""])[:3]
+                if x.startswith("S>"):
+                    ct.ativar_time(None, jogando, (p[1], p[2]))
+                elif p[0] and not x.startswith("T>"):
+                    self.painel_entrar(ct, p[0], p[1], p[2] or "?", agora)
+        elif cmd == "p_juntar":                              # v3.7: "Form team" / "FORM ALL TEAMS"
+            for x in args:
+                ct.ativar_time(x, (), so_time=True)
+            self.amb.log("team panel: forming the team again:", " ".join(T["nome"] for T in ct.times() if T["id"] in args))
+        elif cmd == "p_denovo" and c.cancelado:
+            self.por_tentativa(c, c.cancelado)
+        elif cmd == "p_cancelar":
+            self.painel_cancelar(ct, {x.lower() for x in args} if "*" not in args else None, agora)
+        elif cmd == "p_fechar":
+            self.painel_fechar(ct, {x.lower() for x in args}, agora)
+        elif cmd == "p_controle":
+            c.cancelado, c.do_painel = None, False
+            self.controle[ct.ui] = c.pid
+        self.prox_est = 0.0
+
+    def por_tentativa(self, c, quem):
+        """Usa um client que esta parado no login."""
+        c.abrir, c.abrir_mundo, c.abrir_pers = quem[0], quem[1] or None, quem[2] or None
+        c.cancelado, c.do_painel = None, True
+        c.log("team panel: entering", quem[0], "->", (quem[2] or "").strip("?") or "(last character)", "in this client")
+
+    def painel_entrar(self, ct, conta, mundo, pers, agora):
+        k = conta.lower()
+        k2 = (ct.ui, k)
+        self.sem.pop(k2, None)
+        if any(c.contas is ct and c.tela == "jogo" and not c.tent and (c.conta or "").lower() == k for c in self.cli.values()):
+            self.amb.log("team panel:", conta, "is already in the game")
+            return
+        if any((c.tent or {}).get("conta", "").lower() == k or (c.abrir or "").lower() == k for c in self.cli.values()
+               if c.contas is ct) or any(x[0].lower() == k for x in self.abrir_fila) \
+                or any(a["conta"].lower() == k and not a.get("cancelado") for a in self.abertos.values()):
+            return
+        if not ct.senha(conta):
+            self.sem[k2] = ("no saved password", agora + 60)
+            self.amb.log("team panel:", conta, ": no saved password")
+            return
+        self.caidos.pop(k2, None)
+        parados = [c for c in self.cli.values() if c.contas is ct and c.cancelado and c.tela == "login" and not c.tent]
+        parados.sort(key=lambda c: c.cancelado[0].lower() != k)      # o da mesma conta primeiro
+        if parados:
+            self.por_tentativa(parados[0], (conta, mundo, pers))
+            return
+        self.quer_pers[k] = pers or None
+        self.abrir_fila.append((conta, ct, mundo or None, None))
+
+    def painel_cancelar(self, ct, contas, agora):
+        """contas = None: todas as que ainda nao entraram."""
+        def e(x):
+            return contas is None or (x or "").lower() in contas
+        for x in [x for x in self.abrir_fila if x[1] is ct and e(x[0])]:
+            self.abrir_fila.remove(x)
+            self.quer_pers.pop(x[0].lower(), None)
+            self.reabrir.pop(x[0].lower(), None)
+            self.amb.log("team panel:", x[0], "cancelled before opening")
+        for a in self.abertos.values():
+            if a.get("ui") == ct.ui and e(a["conta"]):
+                a["cancelado"] = True
+        for c in list(self.cli.values()):
+            if c.contas is not ct or c.fechado or c.cancelado:
+                continue
+            conta = (c.tent or {}).get("conta") or c.abrir or (c.conta if c.tela == "mundo" else None)
+            if not conta or not e(conta):
+                continue
+            if c.tela == "jogo" and c.tent and c.tent["fase"] == "voltar":
+                c.tent = None                    # caiu no jogo e ia voltar: nao volta mais
+                self.caidos[(ct.ui, conta.lower())] = c.pers or ""
+                c.log("login of", conta, "cancelled in the panel (after the drop)")
+            elif c.tela != "jogo":
+                c.cancelar(agora, conta)
+        for k2 in [k2 for k2 in self.caidos if k2[0] == ct.ui and contas is None]:
+            del self.caidos[k2]
+
+    def painel_fechar(self, ct, contas, agora):
+        """Fecha o client das contas (no jogo ou nao) e nada reabre: quem mandou fechar foi o jogador."""
+        self.painel_cancelar(ct, contas, agora)
+        for a in self.abertos.values():
+            if a.get("ui") == ct.ui and a["conta"].lower() in contas:
+                a["cancelado"] = True
+        for c in list(self.cli.values()):
+            if c.contas is not ct or c.fechado:
+                continue
+            conta = c.conta_certa() if c.tela == "jogo" else (c.cancelado or ("",))[0] or c.conta
+            if (conta or "").lower() in contas:
+                c.log("closed in the team panel:", conta)
+                c.fechado, c.tent = True, None
+                self.caidos.pop((ct.ui, conta.lower()), None)
+                if not self.amb.fechar_client(c.pid):
+                    c.log("could not close the client")
+
+    def escolher_controle(self, ct, agora):
+        """O client de controle: parado no login, sem login em andamento e que o painel nao abriu. Fica o mesmo enquanto
+        puder; se ele fecha ou entra no jogo, o proximo assume."""
+        def serve(c):
+            return (c.contas is ct and c.tem_painel and c.tela == "login" and not c.tent and not c.cancelado and not c.abrir and not c.do_painel
+                    and not c.fechado and agora - c.t_aviso < CONTA_LOGADA)
+        atual = self.cli.get(self.controle.get(ct.ui))
+        if not (atual and serve(atual)):
+            if ct.ui not in self.ctl_antes:      # v3.1: WBOT.bat reaberto: o painel fica no client em que estava
+                l = next((x.split("\t") for x in _ler_linhas(os.path.join(ct.ui, "wbot_estado.txt"), "utf-8") if x.startswith("H\t")), [])
+                self.ctl_antes[ct.ui] = l[2] if len(l) > 2 else ""
+            bons = [c for c in self.cli.values() if serve(c)]
+            atual = next((c for c in bons if c.ficha == self.ctl_antes[ct.ui]), bons[0] if bons else None)
+            self.controle[ct.ui] = atual.pid if atual else None
+        return atual
+
+    def gravar_estado(self, agora):
+        """ui/wbot_estado.txt a cada 1 s: "H seq ficha_do_controle servidor_ok abrindo na_fila", "E conta personagem codigo
+        texto" de cada conta em uso e "C ficha conta personagem codigo texto" de cada client na tela de login."""
+        self.est_seq += 1
+        for ct in self.contas.values():
+            ctl = self.escolher_controle(ct, agora)
+            E, C = {}, []
+            for conta, x, mundo, _ in self.abrir_fila:
+                if x is ct:
+                    E[conta.lower()] = (conta, (self.quer_pers.get(conta.lower()) or "").strip("?") or (self.reabrir.get(conta.lower()) or {}).get("pers") or "",
+                                        "abrindo", "waiting to open", mundo or "")
+            for a in self.abertos.values():
+                if a.get("ui") == ct.ui:
+                    E[a["conta"].lower()] = (a["conta"], (a.get("pers") or "").strip("?"), "abrindo", "opening", "")
+            nfila = 0
+            for c in self.cli.values():
+                if c.contas is not ct or c.fechado:
+                    continue
+                cod, txt = c.situacao(agora)
+                T = c.tent or {}
+                conta = T.get("conta") or (c.cancelado or ("",))[0] or c.abrir or (c.conta if c.tela in ("jogo", "mundo") else "") or ""
+                pers = (T.get("pers") or (c.cancelado or ("", "", ""))[2] or c.abrir_pers or "").strip("?") or (c.pers if c.tela == "jogo" else "") or ""
+                nfila += cod == "fila"
+                if conta and cod != "parado":
+                    onde = (c.mundo_jogo if c.tela == "jogo" and not T else None) or T.get("mundo") or (c.cancelado or ("", ""))[1] or c.abrir_mundo or ""
+                    E[conta.lower()] = (conta, pers, cod, txt, onde)
+                if c.ficha and c.tela == "login":
+                    C.append("\t".join(("C", c.ficha, conta, pers, cod, txt)))
+            for k2 in [k2 for k2 in self.caidos if k2[0] == ct.ui and E.get(k2[1], ("",) * 3)[2] == "jogo"]:
+                del self.caidos[k2]
+            for (ui, k), pers in self.caidos.items():
+                if ui == ct.ui and k not in E:
+                    E[k] = (k, pers, "caiu", "dropped")
+            for k2 in [k2 for k2, v in self.sem.items() if v[1] < agora]:
+                del self.sem[k2]
+            for (ui, k), v in self.sem.items():
+                if ui == ct.ui and k not in E:
+                    E[k] = (k, "", "erro", v[0])
+            S = self.servidor_de(ct.pasta)
+            h = "\t".join(("H", str(self.est_seq), ctl.ficha if ctl and ctl.ficha else "", "0" if S and S.fora else "1",
+                           str(sum(1 for v in E.values() if v[2] in ("abrindo", "entrando"))), str(nfila)))
+            _gravar(ct.arq("wbot_estado.txt"), "\n".join([h] + ["\t".join(("E",) + v) for v in E.values()] + C) + "\n")
+
+    def barra(self, agora):
+        """v2.290: um grupo por time na barra do Windows (wbot_barra.py). O time e o do jogo (o capitao); os numeros vao
+        por ordem de chegada e ficam presos ao capitao enquanto alguem dele estiver no jogo."""
+        if agora < self.barra_prox:
+            return
+        self.barra_prox = agora + 3
+        quem, nomes = {}, {}
+        for pid, c in self.cli.items():
+            if c.contas and c.contas.barra_por_time():
+                T = self.time_de(c)
+                k = ("painel", T[0]) if T else (c.contas.capitao(c.pers, c.mundo_jogo) if c.tela == "jogo" and c.pers else None)
+                if T:
+                    nomes[pid] = T[2]
+                if k:
+                    quem[pid] = (c.contas.ui,) + k
+        # trocou o capitao no mesmo time: o time guarda o numero
+        novo = {k: self.time_de(self.cli[p])[1] for p, k in quem.items() if k[1] == "painel"}    # time do painel: numero dele
+        for k in sorted(set(quem.values()) - set(novo)):
+            antes = [self.barra_time[p][1] for p, q in quem.items() if q == k and p in self.barra_time]
+            n = self.barra_num.get(k) or (max(set(antes), key=antes.count) if antes else None)
+            novo[k] = None if n in novo.values() else n
+        for k in novo:
+            if novo[k] is None:
+                novo[k] = next(i for i in range(1, 100) if i not in novo.values())
+        self.barra_num = novo
+        for pid, c in self.cli.items():
+            if pid in quem:
+                if self.amb.barra_por(pid, c.contas.ui, novo[quem[pid]], nomes.get(pid) or c.pers):
+                    self.barra_time[pid] = (quem[pid], novo[quem[pid]])
+            elif c.contas and (c.tela == "jogo" or pid in self.barra_time):
+                self.amb.barra_tirar(pid)
+                self.barra_time.pop(pid, None)
+        for pid in [p for p in self.barra_time if p not in self.cli]:
+            del self.barra_time[pid]
 
     # --- "+ Open": abre um client novo por conta marcada e entra com a senha salva
     def passo_abrir(self, agora):
@@ -1343,7 +1844,8 @@ class Gerente:
             else:
                 pid = self.amb.abrir_client(ct.pasta, linha)
                 if pid:
-                    self.abertos[pid] = {"conta": conta, "t": agora, "mundo": mundo, "papel": papel, "reativar": volta}
+                    self.abertos[pid] = {"conta": conta, "t": agora, "mundo": mundo, "papel": papel, "reativar": volta,
+                                         "pers": self.quer_pers.pop(conta.lower(), None), "ui": ct.ui}
                     self.amb.log(pid, "opened a new client for", conta, "->",
                                  mundo or ct.mundo(conta) or "(world unknown)", "(chosen)" if mundo else "")
         for pid in list(self.abertos):
@@ -1354,6 +1856,9 @@ class Gerente:
                 self.cli[pid].abrir, self.cli[pid].abrir_mundo = a["conta"], a.get("mundo")
                 self.cli[pid].papel = a.get("papel")
                 self.cli[pid].abrir_reativar = a.get("reativar")
+                self.cli[pid].abrir_pers, self.cli[pid].do_painel = a.get("pers"), True
+                if a.get("cancelado"):           # v3.0: cancelado enquanto o client abria
+                    self.cli[pid].cancelar(agora, a["conta"], a.get("mundo"), a.get("pers"))
 
     # --- setas para cima/baixo na lista de mundos (o Lua do client so le SHIFT/CTRL/ALT): lidas aqui so com a janela
     # desse client na frente e a lista na tela; grava ui/wbot_k_<ficha>.txt = "subidas descidas" (contagem total)

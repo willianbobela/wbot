@@ -130,6 +130,84 @@ function WBOT_DistAndando(c, x1, y1, x2, y2)
 	return math.max(reta, d), true
 end
 
+-- ===== v3.17 (usuario: "muitos erros em world2, as quests, pra pegar potion, manda em rotas erradas") =====
+-- Nos mapas 17 (world2) e 56 (world4) quests, lojas e NPCs da bolsa medem o caminho ANDANDO (no mapa 1 continuam como
+-- estavam). O world2 tem pedacos que nao se ligam a pe (o continente de Moon Dragon e as ilhas).
+function WBOT_TerrVale(c)
+	return c ~= 1 and WBOT_TERRENO ~= nil and WBOT_TERRENO[c] ~= nil
+end
+
+-- numero do pedaco de chao ligado em (x,y); nil = nao sei
+function WBOT_TerrPedaco(c, x, y)
+	local G = WBOT_TerrCena(c)
+	if G == nil then return nil end
+	if G.P == nil then
+		local P, V, k = {}, G.V, 0
+		for n = 1, table.getn(G.X) do
+			if P[n] == nil then
+				k = k + 1
+				P[n] = k
+				local pilha, m = {n}, 1
+				while m > 0 do
+					local a = pilha[m]
+					m = m - 1
+					for _, b in ipairs(V[a]) do
+						if P[b] == nil then
+							P[b] = k
+							m = m + 1
+							pilha[m] = b
+						end
+					end
+				end
+			end
+		end
+		G.P, G.lugar = P, {}
+	end
+	local chave = math.floor(x) .. ":" .. math.floor(y)
+	local r = G.lugar[chave]
+	if r == nil then
+		local no = WBOT_TerrNo(G, x, y)
+		r = no and G.P[no] or 0
+		G.nLugar = (G.nLugar or 0) + 1
+		if G.nLugar > 3000 then G.lugar, G.nLugar = {}, 1 end
+		G.lugar[chave] = r
+	end
+	return r > 0 and r or nil
+end
+
+-- da para chegar em (tx,ty) do mapa tc, andando ou por estacao do meu nivel? Sem dados = sim
+function WBOT_Alcanca(c, x, y, tc, tx, ty)
+	if tc == nil or tx == nil or ty == nil or not WBOT_TerrVale(tc) then return true end
+	local p = WBOT_TerrPedaco(tc, tx, ty)
+	if p == nil then return true end
+	local eu = 0
+	if c == tc then
+		eu = WBOT_TerrPedaco(c, x, y)
+		if eu == nil or eu == p then return true end
+	end
+	local lv = WBOT_MeuNivel()
+	local G = WBOT.terr[tc]
+	if G.chega == nil or G.chegaLv ~= lv then G.chega, G.chegaLv = {}, lv end
+	local T = G.chega[eu]
+	if T == nil then     -- pedacos aonde se chega saindo do meu (0 = venho de outro mapa), estacao por estacao
+		T = {[eu] = true}
+		G.chega[eu] = T
+		local mudou = true
+		while mudou do
+			mudou = false
+			for _, l in ipairs(WBOT_LINHAS or {}) do
+				local a, b = WBOT_ESTACOES[l[1]], WBOT_ESTACOES[l[2]]
+				if a and b and b[1] == tc and lv >= l[3] and lv <= l[4] then
+					local pb = WBOT_TerrPedaco(tc, b[2], b[3])
+					local pa = a[1] == tc and WBOT_TerrPedaco(tc, a[2], a[3])
+					if pb and not T[pb] and (a[1] ~= tc or (pa and T[pa])) then T[pb], mudou = true, true end
+				end
+			end
+		end
+	end
+	return T[p] == true
+end
+
 -- entre duas estacoes de teleporte do mesmo mapa (tabela pronta)
 function WBOT_DistEstacoes(a, b)
 	local ea, eb = WBOT_ESTACOES[a], WBOT_ESTACOES[b]

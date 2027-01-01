@@ -388,6 +388,24 @@ function WBOT_CycLimpar()
 	WBOT_CycDesenhar()
 end
 
+-- v2.285: aberta por outra aba (Gear, "Where") ja no item procurado
+function WBOT_CycProcurar(nome, id)
+	WBOT_Pagina("cyc")
+	WBOT.cycCatSel = nil
+	WBOT_CycLimpar()
+	local eb = WBOT_Filho("ebCyBusca")
+	if eb then pcall(function() eb:SetText(nome) end) end
+	WBOT.cycBusca, WBOT.cycPag = nome, 0
+	for i, x in ipairs(WBOT_CycLista()) do
+		if x == id or (id == nil and WBOT_CYC.I[x][6] == nome) then
+			WBOT.cycSel, WBOT.cycPag = x, math.floor((i - 1) / WBOT_CYC_LINHAS)
+			WBOT.cycQIni, WBOT.cycMIni, WBOT.cycNota = 0, 0, nil
+			break
+		end
+	end
+	WBOT_CycDesenhar()
+end
+
 function WBOT_CycParte()
 	WBOT.cycParte = math.mod(WBOT.cycParte or 1, table.getn(WBOT_CYC_PARTES)) + 1
 	WBOT.cycPag = 0

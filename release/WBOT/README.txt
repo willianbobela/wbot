@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v2.281, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v3.26, work in progress)
 ===========================================================================
 
 Requirements
@@ -53,6 +53,202 @@ Changes in v2.191
 
 Changes in v2.190
 - Follow ("Take leader's quests"): followers now take a quest only after the followed character accepts it (before, opening the quest window was enough).
+
+Changes in v3.26:
+- Snake Cave guild quest / chosen bosses: the team now always kills the mobs standing on the way back from the entrance (two Jungle Boas in the corridor, and the ghosts before the Ghost Wind Tao), so who dies can run back.
+
+Changes in v3.25:
+- Fixed a freeze of the client ("not responding", closed by WBOT.bat after 90 s), mostly while fighting or opening bodies.
+
+Changes in v3.24:
+- Quest tab: one Start button for each kind of quest: my quests (the checked ones), dailies, new quests (route) and reputation / repeatable. Each one does only its own quests. Only the running one shows Stop; clicking another one switches.
+- Start reputation: does the repeatable quests over and over, and goes back to the NPC if it lost them.
+- If there is nothing to do, the bot says why in the chat instead of just hunting.
+- Team: the leader no longer waits for members on quests the leader did not check (it stayed hunting around for 5 minutes).
+
+Changes in v3.23:
+- Teams panel: a character saved in more than one team always goes to the team you opened (window title, taskbar and in-game team).
+- "TEAM 17" is always number 17, even after another team is deleted.
+- On the other teams' cards the character shows "in TEAM 17" while it plays there.
+- ENTER ALL TEAMS: each character enters only once, in the last team you opened with it.
+
+Changes in v3.22
+- Caves without a Fay: a team member on Hold (or stuck) inside the cave asking for potions no longer makes the leader
+  enter and leave the cave again and again.
+
+Changes in v3.21
+- Teams panel: the account names are hidden ("Account 1", "Account 2"...) every time the game opens. "Show accounts" shows them.
+
+Changes in v3.20
+- "Leader" in the teams panel also works when the current leader entered with "Enter alone" (his bot ignored the click).
+
+Changes in v3.19
+- Teams panel: "Leader" button on every character of a team: click it and he becomes the leader in the game. The panel says if it worked.
+
+Changes in v3.18
+- Team leader: click the icon of a character in the teams panel and he becomes the leader in the game too (followers follow him). Changing the leader by hand in the game is no longer undone by the bot. New "Leader" button in the menu next to the team portraits.
+- Teams panel: the "Cancel login" and "Close team" buttons were removed from the team cards.
+- Follow: on the way to a cave, followers no longer stop (or teleport back) to take a quest the leader already had, like the one of White Eagle in Sky Village.
+- WBOT.bat no longer gets stuck when a frozen client is still being closed by Windows (the panel said "WBOT.bat is closed").
+- Open the new WBOT.bat, press Update panel and reload all bots.
+
+Changes in v3.17
+- World 2: the bot now knows the real ground of the map. It measures the walking distance and no longer picks quests, shops or NPCs on the islands when it cannot get there (the island flights are not used by the bot yet).
+- A teleport planned before Stop, or before you changed map by yourself, is no longer followed: this was sending characters away from Moon Dragon Village.
+- "Fighting" potions: the message now says where they are sold (Torn Land / Wuhua, level 85+).
+- Bag full: if a trip frees fewer than 4 slots, the next one is only after 15 minutes, with a warning.
+
+Changes in v3.16
+- A frozen client that takes minutes to close is now opened again (it was left closed without a message).
+- WBOT.bat writes in ui/wbot_ajudante.txt when this PC loses the internet and when it comes back, and saves where a frozen client was stuck (ui/wbot_travou_*.txt).
+- Open the new WBOT.bat.
+
+Changes in v3.15
+
+
+Changes in v3.14
+- No Fay in the team: after 2 deaths (or 3 minutes without filling HP) the team only leaves the cave to buy potions when someone has less than half of "Quantity per potion". Otherwise it keeps going and everybody refills after the cave.
+- All team members need this version: reload the bots.
+
+Changes in v3.13
+- Cave entry when the server is full ("Scenario just reached maximum amount limit"): the bot asks much faster, using only the way that really opens the NPC dialog, and the status says there is no place yet.
+- Followers standing at the cave door now ask to enter together with the leader. When one gets in, the others join the same cave.
+- Team without Fay: while followers buy potions, the leader goes ahead to the cave and waits inside before starting.
+- Reload the bot on all team members.
+
+Changes in v3.12
+
+
+Changes in v3.11
+- After a disconnect (or a bot reload), a character that was following goes back to following. It no longer starts the cave mode that was checked in the Caves tab.
+- Cave run: 3 deaths in a row alone, without moving on, and the bot gives up the cave (follows the team leader, goes to the hunt point, or stops) and tells you in the chat.
+- Buying potions: the way back is now counted too, so the shop on the map where you hunt comes first (World 2 included).
+- Reload all bots to get this version.
+
+Changes in v3.10
+- Weapon change is now an option (Gear tab, "Change the weapon too"), OFF by default. When on, only for a weapon of the same kind.
+- Enhance: your own items go first, up to the maximum level for your character. The bag is used only after all of them are at the maximum.
+- Auto sell: new Weapon row. Only weapons that were never enhanced are sold (Lv 1, +0, no gem).
+- Teams panel: a new account shows an empty character line, so you can enter with it or put it in a team.
+- Teams panel: the X (take out of the team) is always there, even for characters logging in or in the game.
+- Open the new WBOT.bat and reload all bots.
+
+Changes in v3.9
+- Opening WBOT.bat now closes the old WBOT.bat window by itself (also old windows left at "Press any key").
+
+Changes in v3.8
+- Worlds are now separated: characters with the same name on different worlds no longer share settings and files. Each world starts with a copy of the settings you had.
+- Teams panel: "World" button. The list, the teams, ENTER ALL TEAMS and FORM ALL TEAMS follow the selected world. A team cannot mix worlds.
+- The world is also found when you log in by hand.
+- On start list: new tasks Warehouse, Send spares to keeper and Enhance.
+- Team card warns "no tank" (no Monk in the team).
+- Two new options after entering: bot back as it was, or everybody idle.
+- Open the new WBOT.bat and reload the bot on ALL characters: old versions cannot see the new team files.
+
+Changes in v3.7
+- Teams panel: characters of the same team now form the team by themselves after login, no matter how they logged in (reconnection, manual login), not only with ENTER TEAM.
+- New button "Form team" on the team card: shown when the characters are in the game but not in the same team. The leader invites everybody again and the bot of each one is not changed.
+- New button "FORM ALL TEAMS".
+- "Enter alone" keeps the character out of the panel team.
+- Open the new WBOT.bat and reload the bot on characters already in the game.
+
+Changes in v3.6
+- Teams panel: "Reload bot" (same as -wbotr) for a team, for one character or for everybody in the game. Who was running keeps running.
+- Teams panel: "Update panel" loads a new version of the panel without closing the client (open the new WBOT.bat first).
+- "Close team", "Delete team" and "Copy to all teams" now ask in a separate window (Yes / No).
+- A client that crashes (memory error) is opened again; before, WBOT.bat could think that you had left on purpose. The log now also shows the memory in use at that moment.
+- Weapons: the bot now wears the strongest weapon at this moment (enhanced level, + and color), at any level when it is already bound.
+
+Changes in v3.5
+- Teams panel: "On start" list. Click it on the team card and choose what the team does by itself after entering: guild quests, caves (with number of runs), quest route, sort items, buy potions, hunt.
+- On entering, each character checks the mail, stores items in the warehouse, sends spares to the keeper and sells the rest.
+- If somebody is missing, the others hunt at the leader's hunt point ("Set here") and start the list when he arrives. "Start now" does not wait.
+- Stop on the leader pauses the list. Continue, Pause, Skip and Restart in the panel. -wbotr and a connection drop continue at the same task; a new server day starts again.
+- Only WBOT.bat is left in the folder: the 3 .py files moved to wbot_app (WBOT.bat runs them by itself).
+
+Changes in v3.4
+- Teams panel: the team now forms by itself in the game. The leader you chose invites the others, pick mode goes to Free and the members follow him (the leader stands still).
+- Works for characters that never teamed before. If somebody else is the captain, the leadership goes to the leader chosen in the panel.
+- WBOT opens by itself on characters that enter as a team.
+- Team > Edit: choose "members follow the leader" or "only form the team".
+- With everybody already in the game, the team button puts them together.
+- The panel shows warnings: bag full, no HP potion, gear score, and guild quests done.
+
+Changes in v3.3
+
+
+Changes in v3.1
+- Fixed: the teams panel was placed off the screen and the login screen looked empty.
+- The game login is only hidden when the panel is really on the screen.
+- Clients opened with an older WBOT version are never chosen as the control client.
+
+Changes in v3.0
+- New login panel (official client): teams instead of the Accounts list. One client stays at the login screen as the control panel and opens the others.
+- Characters of all accounts with class, level, search and filters; turning 3D character with items before entering.
+- Teams of up to 5: ENTER TEAM / Complete team, live status of each character (opening, logging in, queue number, in game, dropped), Cancel login, Close team, ENTER ALL TEAMS, CANCEL ALL LOGINS.
+- "From saved teams" makes the teams the bot already remembers. Click the class icon to choose the leader.
+- Password is shown as * while typing (still saved as plain text on this PC).
+- Windows taskbar: one group per team, with a coloured number (can be turned off).
+- "Original login" shows the game login again. Without WBOT.bat the original login is used.
+- Close the old WBOT.bat and open the new one before opening the clients.
+
+Changes in v2.290
+- Login screen: "New panel (test)" button at the end of the Accounts list. Shows the saved character in 3D, turning, before the queue.
+- "Hide original login" moves the game's login box off the screen; saved accounts still log in.
+- "Taskbar by team": one group per team in the Windows taskbar, with a colored number icon and the character name.
+- Close and open the new WBOT.bat before the login screen.
+
+Changes in v2.289
+- Team invites are now accepted automatically on a client that was just opened. Before, the invite box stayed open and blocked the next invites (Team memory, reconnect, Hell Print).
+- A frozen client (window not responding for 90 seconds) is now closed and opened again by WBOT.bat, with the same rules as a connection drop.
+- The leader gets a chat warning when a member does not accept the invite.
+- Close and open the new WBOT.bat, then -wbotr on every character.
+
+Changes in v2.288
+- The team now notices when it has no Fay (offline, left the team, in another map).
+- No Fay: healing potions are bought before entering a cave and after finishing it, when below half of "Quantity per potion".
+- Fay lost inside the cave: after 2 deaths, or 3 minutes without filling HP, the team leaves, everyone buys potions and goes back in.
+- Cave mode without a Fay: everyone revives alone instead of waiting.
+- New box in Loot > Potions: "No Fay in team: stock up for caves" (on by default). Needs a healing potion on the hotkeys.
+- Run WBOT.bat again and use -wbotr on all characters.
+
+Changes in v2.287
+- Snake Cave: the team now fights back when a mob shoots from far away (Elite Vampire Ghost at the Ghost Wind Tao altar, Elite Captain of Snake Head). They were standing still, taking damage without attacking.
+- The "do not attack through walls" rule is now used only in the Snake Cave spiral, where the path is narrow.
+- Snake Cave: the leader no longer gets stuck in the hall before the Ghost Wind Tao looking for a target.
+- Ghost Wind Tao: the bot does not pull idle mobs from the corridor before talking to him.
+- All team members need this version (-wbotr).
+
+Changes in v2.286
+- 2023 official client: WBOT.bat no longer crashes (KeyError 'cam_site') when it is opened again with the game already running.
+- A problem in one client no longer closes WBOT.bat for the others.
+- If the window says "no access (error 5)", the game is running as administrator: open WBOT.bat with "Run as administrator".
+- Only WBOT.bat changed: close it and open the new one.
+
+Changes in v2.285
+- Gear tab redone: it now shows only what needs fixing on the selected character, one line per piece, with a button that solves it.
+- Wear: puts on the better piece that is already in the bag (also works for your other open characters, bot running or not).
+- Send: the character that has a spare piece goes to the mail now. The keeper passes it on.
+- Collect: the piece already arrived by mail, go and get it.
+- Where: nobody has one; opens the Cyclopedia on that item to show where it comes from.
+- A piece its owner will still use is no longer offered to another character.
+- Characters with something to fix come first in the list.
+- Run WBOT.bat again and type -wbotr on all characters.
+
+Changes in v2.284
+- Caves: after -wbotr, Reset or Stop/Start inside a cave, the route goes on from where it was. It no longer walks back to bosses that are already dead.
+- The memory is cleared when you leave the cave. The first -wbotr into this version still starts the route from the beginning.
+
+Changes in v2.283
+- New: Team memory (Team tab, on by default). After login, once the character has been online for 30 seconds without a team, the saved leader invites it back and sets the loot to Free.
+- If the character (or the leader) is already in another team, nothing happens: it stays there.
+- If you leave the team by hand, nobody invites you again until your next login.
+- "Forget" clears the saved team of that character. Only characters with WBOT loaded from the same folder.
+- All characters need this version. Run WBOT.bat again.
+
+Changes in v2.282
+- Reset cave: only the leader needs the "Reset cave" box. Characters following the leader (Follow on, bot running) now leave the team and join again by themselves.
+- All team members need this version.
 
 Changes in v2.281
 - Bamboo Valley: new mode "All quests (best route)" (Caves tab). Takes every Bamboo Valley quest at the Wounded Panda and the White Cloud Master, does all of them in one single run by the shortest way, leaves by the Myth Stele next to the Evil Chieftain and delivers everything. Includes the two quests outside the cave (the letter and the Green Bamboo Snakes).
@@ -533,7 +729,7 @@ Changes in v2.174
 - Run the new WBOT.bat.
 
 Changes in v2.173
-- Fixed again: after a drop at the world list some clients still re-logged with the account from config.ini (account1 instead of account3/account8). The account the bot typed in a client now stays until someone types another account in that client.
+- Fixed again: after a drop at the world list some clients still re-logged with the account from config.ini (the wrong account). The account the bot typed in a client now stays until someone types another account in that client.
 
 Changes in v2.172
 - Fixed: after a drop at the world list, clients re-logged with the wrong account (the one shown in the Account field when the login screen opens), so the password was wrong. Each client now re-logs with the account it actually used.
@@ -2264,7 +2460,8 @@ Files
 -----
   WBOT.bat           double-click to apply the patch (runs wbot_client.py --wait with the portable Python)
   python\            portable Python 3.14 (official embeddable package, PSF license in python\LICENSE.txt)
-  wbot_client.py     in-memory patch (TAB, window loader for the official client, open body for looting)
+  wbot_app\          the 3 program files WBOT.bat runs by itself (nothing to open there)
+  wbot_app\wbot_client.py  in-memory patch (TAB, window loader for the official client, open body for looting)
   ui/frm_wbot.xml    window
   ui/frm_wbot.lua    bot logic
 
@@ -2272,7 +2469,7 @@ Install - official client
 -------------------------
 1. Put the zip in the game folder and use "Extract Here" (no extra folder is created; it also works from any
    other folder, accents and spaces included).
-2. Start the game, then double-click WBOT.bat (or run "python wbot_client.py --wait" in that folder).
+2. Start the game, then double-click WBOT.bat (it runs everything it needs by itself).
    It also works if you run it before the game: it waits for client.exe.
 3. In game, type -wbot in chat. The window and the Lua are loaded straight from the extracted folder
    (the client.exe on disk is never changed).

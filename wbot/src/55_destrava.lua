@@ -51,7 +51,7 @@ function WBOT_PecaNaBolsa(P)
 end
 
 function WBOT_PecaNova(nome, id, cls, troca, agora)
-	local P = {nome = nome, oid = id, cls = cls, troca = troca, t = agora, antes = {}}
+	local P = {nome = nome, oid = id, cls = cls, troca = troca, t = agora, antes = WBOT_TabId()}
 	for _, it in ipairs((WBOT_BolsaItens())) do
 		if it.cid == cls then P.antes[it.oid] = true end
 	end
@@ -75,7 +75,7 @@ function WBOT_PecaGuarda(agora)
 		local v = WBOT_GetCfg("WBotPeca") or ""
 		local _, _, nome, cls, tr = string.find(v, "^(%w+):(%d+)(.*)$")
 		if nome == nil then return false end
-		P = {nome = nome, oid = 0, cls = tonumber(cls), troca = tr == ":T", t = agora, antes = {}, saiu = true, relida = true}
+		P = {nome = nome, oid = 0, cls = tonumber(cls), troca = tr == ":T", t = agora, antes = WBOT_TabId(), saiu = true, relida = true}
 		WBOT.peca = P
 	end
 	local id, cls, parte = WBOT_PecaSlot(P.nome)
@@ -111,11 +111,11 @@ end
 
 -- bolsa cheia: troca direto com uma peca vinculada da bolsa; true = pediu; false = nenhuma serve
 function WBOT_DestravaTroca(agora, D)
-	D.trocas = D.trocas or {}
+	D.trocas = D.trocas or WBOT_TabId()
 	if uiItemUpdate_GetItemBindType == nil or EV_ITEM_BINDTYPE_BINDED == nil then return false end
 	for _, it in ipairs((WBOT_BolsaItens())) do
 		local info = not D.trocas[it.oid] and uiItemGetItemClassInfoByTableIndex(it.cid)
-		local nome = info and WBOT_DESTRAVA_TIPOS[info.Type]
+		local nome = info and info.Type ~= 1 and WBOT_DESTRAVA_TIPOS[info.Type]   -- v3.10: nunca outra arma no lugar da dele
 		if nome then
 			D.trocas[it.oid] = true
 			local id, cls, parte = WBOT_PecaSlot(nome)
@@ -212,7 +212,7 @@ function WBOT_Destravar(agora)
 			if WBOT_Log then pcall(WBOT_Log, "WALK stuck: bag full and nothing to swap, cannot refresh the position") end
 			pcall(uiClientMsg, "WBOT: the character is stuck and the bag is full. Free one slot so the bot can fix it.", true)
 		end
-		D.trocas = agora - (D.trocasT or agora) > 60 and {} or D.trocas
+		D.trocas = agora - (D.trocasT or agora) > 60 and WBOT_TabId() or D.trocas
 		D.trocasT = D.trocasT or agora
 		return false
 	end
@@ -245,7 +245,7 @@ function WBOT_DestravaReabrir(agora, D)
 	local me = WBOT_CfgNome()
 	if me == nil or io == nil or os == nil or WBOT_CFG_DIR == nil or agora < (WBOT.congProx or 0) then return end
 	WBOT.congProx = agora + 600
-	local limpo = string.gsub(tostring(me), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(tostring(me))
 	local ok, f = pcall(io.open, WBOT_CFG_DIR .. "wbot_congelado_" .. limpo .. ".txt", "w")
 	if ok and f then
 		f:write(tostring(os.time()) .. "\n")
@@ -324,5 +324,83 @@ function WBOT_Reagrupar(agora, R, cc, cx, cy)
 	WBOT.fbAvisoAte = nil
 	WBOT_Estado(string.format("Died: waiting the team, %s %s", longe.nome, longe.d < 9999 and "(" .. math.floor(longe.d) .. ")" or "(other map)"))
 	WBOT_DescSentar(agora)
+	return true
+end
+
+-- ===== v3.11 (Char40, 30/12: 58 mortes em 1h13, sozinho, na entrada da Rattan Cave) =====
+-- Cave run: WBOT_CAVE_SO_MORTES mortes seguidas sem avancar e sem ninguem do time na mesma cave = desiste da cave.
+-- Avancar = outro ponto da rota, outra volta ou o contador da quest mudou. Com alguem junto nao conta (cura, tank).
+-- Depois: lista "On start" = proxima tarefa; time do painel = segue o lider; Follow ligado = segue; "Hunt point after
+-- cave" = ponto de caca; senao para. O modo Quest tem o limite dele (WBOT_QMorreu).
+WBOT_CAVE_SO_MORTES = 3
+WBOT_CAVE_SO_JANELA = 900      -- s entre uma morte e a outra
+
+-- alguem do time na mesma cave (com o WBOT: o arquivo diz; sem ele: o mapa do time)
+function WBOT_CaveComAlguem(agora, cena)
+	for _, m in ipairs(WBOT_ReconMembros()) do
+		if m.online then
+			local idl, pos = WBOT_FollowLerLuta(agora, m.nome)
+			if idl ~= nil then
+				if pos and pos[1] == cena then return true end
+			elseif not WBOT_MembroFora(agora, m.nome) then return true end
+		end
+	end
+	return false
+end
+
+-- 1 vez por morte
+function WBOT_CaveMorreuSo(agora)
+	local run = WBOT.caveRun
+	local c = WBOT_Posicao()
+	if run == nil or c == nil or c ~= run.cena then WBOT.caveSo = nil return end
+	if WBOT_CaveComAlguem(agora, c) then WBOT.caveSo = nil return end
+	local R = WBOT.qRota
+	local ponto = R and R.cena == c and (R.ate or R.i) or 0
+	local soma = 0
+	local ok, _, cont = pcall(WBOT_KillLer, agora, WBOT_CfgNome() or "")
+	if ok and type(cont) == "table" then for _, v in pairs(cont) do soma = soma + (v[1] or 0) end end
+	local S = WBOT.caveSo
+	if S == nil or agora - S.t > WBOT_CAVE_SO_JANELA or ponto > S.ponto or soma > S.soma or (run.voltas or 0) ~= S.voltas then
+		S = {n = 0, ponto = ponto, soma = soma, voltas = run.voltas or 0}
+	end
+	S.n, S.t = S.n + 1, agora
+	WBOT.caveSo = S
+	if WBOT_Log then pcall(WBOT_Log, string.format("CAVE died alone (%d of %d, point %d)", S.n, WBOT_CAVE_SO_MORTES, ponto)) end
+	if S.n >= WBOT_CAVE_SO_MORTES then WBOT.caveDesiste = true end
+end
+
+-- no 1o tick depois de reviver; true = cuidou deste tick
+function WBOT_CaveDesistir(agora)
+	WBOT.caveDesiste, WBOT.caveSo = nil, nil
+	local run = WBOT.caveRun
+	if run == nil then return false end
+	local txt = run.nome .. ": died " .. WBOT_CAVE_SO_MORTES .. " times alone without moving on, giving up"
+	local function diz(oque)
+		uiClientMsg("WBOT: " .. txt .. ". " .. oque, true)
+		if WBOT_Log then pcall(WBOT_Log, "CAVE " .. txt .. ": " .. oque) end
+	end
+	WBOT.qMorto, WBOT.qReviveu, WBOT.qDescReviver, WBOT.corre = false, nil, nil, nil
+	if WBOT.rot and WBOT.rot.ligou then
+		diz("Next task of the list.")
+		WBOT_Desligar(txt)
+		return true
+	end
+	local eu = WBOT_CfgNome()
+	local P = WBOT_PTLer(agora)
+	local L = P and P.lider ~= eu and WBOT_ReconAcha(WBOT_ReconMembros(), P.lider)
+	if L and L.online then
+		diz("Following " .. P.lider .. ".")
+		WBOT_PTSegue(agora, P.lider)
+		if WBOT.caveRun == nil then return true end
+	end
+	if WBOT_FollowLigado() then
+		diz("Following again.")
+		WBOT_Desligar(txt)
+		WBOT_RELIGAR = {segue = true}
+		return true
+	end
+	if WBOT_HuntDepois(txt) then return true end
+	diz("Stopped.")
+	WBOT_Desligar(txt)
 	return true
 end

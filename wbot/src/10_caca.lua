@@ -86,6 +86,7 @@ function WBOT_Desligar(motivo)
 	pcall(WBOT_ReconParou)   -- v2.225: parado = nao religa depois de uma queda
 	WBOT.vem, WBOT.segura = nil, nil   -- v2.234: ordens do menu do time
 	WBOT.ataca, WBOT.recua, WBOT.ordemVolta, WBOT.montaJob = nil, nil, nil, nil   -- v2.235
+	WBOT.desligouPor = motivo   -- v3.5: nil = o botao Stop
 	if WBOT.ligado then WBOT.modoAntes = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay} end
 	WBOT.ligado = false
 	WBOT.fila = {}
@@ -101,13 +102,9 @@ function WBOT_Desligar(motivo)
 	WBOT.huntIr, WBOT.huntSemAte = nil, nil     -- v2.229
 	WBOT.hell = nil       -- v2.205: aba Hell Print (comeca do zero no proximo Start)
 	if WBOT_CRDesenhar then pcall(WBOT_CRDesenhar) end
-	local f = WBOT_Form()
-	local pq = f and SAPI.GetChild(f, "wbQuest")
-	local bq = pq and SAPI.GetChild(pq, "btQLigar")
-	if bq then bq:SetText("Start quests") end
-	local bp = pq and SAPI.GetChild(pq, "btRotaPlay")   -- v1.113
-	if bp then bp:SetText("Play") end
+	if WBOT_QBotoes then pcall(WBOT_QBotoes) end
 	WBOT_Estado(motivo or "Stopped")
+	WBOT.recarregou = nil   -- v2.284
 end
 
 function WBOT_LigarDesligar()
@@ -130,7 +127,7 @@ function WBOT_LigarDesligar()
 	end
 	WBOT_Salvar()
 	WBOT_Bloq_Carregar()
-	WBOT.conhecidos = {}
+	WBOT.conhecidos = WBOT_TabId()
 	pcall(WBOT_ConhecidosScan)   -- v1.106
 	WBOT.conhecidosProx = WBOT_Agora() + WBOT_CONHECIDOS_INTERVALO
 	WBOT.ini = {c, x, y}
@@ -140,10 +137,12 @@ function WBOT_LigarDesligar()
 	WBOT.skillIdx, WBOT.esperando = 0, nil
 	WBOT.descansando, WBOT.descHp, WBOT.proxDescHp, WBOT.proxDescMp = false, nil, 0, 0
 	WBOT.semDescansoAte = 0
-	WBOT.loot, WBOT.lootados, WBOT.nLootados = nil, {}, 0
+	WBOT.loot, WBOT.lootados, WBOT.nLootados = nil, WBOT_TabId(), 0
 	WBOT.descansoInicial = true   -- no Start: confere HP/MP antes de atacar
 	WBOT.qMorto, WBOT.qReviveu, WBOT.qDescReviver, WBOT.iniCaca = false, nil, nil, nil
 	WBOT.anda, WBOT.voltaLuta = nil, false
+	-- v3.17: viagem planejada antes do Stop, dada de outro lugar, nao vale no Start seguinte (v2.226 era so na cave)
+	if WBOT.follow then WBOT.follow.qDest, WBOT.follow.tele, WBOT.follow.plano, WBOT.follow.qVi = nil, nil, nil, nil end
 	WBOT.alvoLuta, WBOT.voltaAposMorte = nil, false
 	WBOT.pot, WBOT.potLivre = {}, 0
 	WBOT.soFay = false
@@ -152,9 +151,10 @@ function WBOT_LigarDesligar()
 	WBOT.huntIr = nil
 	-- v2.229: "Hunt point after cave": ligou de novo sozinho (-wbotr / queda) com a cave ja feita = volta ao ponto
 	local feita = WBOT.religando and WBOT.caveRun and WBOT_GetCfg("WBotCaveFeita") == "1" and WBOT_GetCfg("WBotCavePonto") == "1" and WBOT_QPontoLer()
-	if feita then WBOT.caveRun = nil
+	-- v3.11: ligou de novo sozinho e antes nao estava fazendo cave (seguindo, cacando): o modo marcado na aba nao comeca
+	if feita or (WBOT.religando and WBOT.religaSemCave) then WBOT.caveRun = nil
 	elseif WBOT_GetCfg("WBotCaveFeita") == "1" then WBOT_SetCfg("WBotCaveFeita", "0") end
-	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, {}, false
+	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, WBOT_TabId(), false
 	WBOT.fayIdx, WBOT.fayEspera = 0, nil
 	local bt = WBOT_Filho("btLigar")
 	if bt then bt:SetText("Stop") end
@@ -430,6 +430,7 @@ end
 function WBOT_Atacar(agora)
 	if WBOT.descSit then WBOT_DescLevantar(agora) end   -- v2.239
 	WBOT.ultLuta = agora                    -- v1.84: para WBOT_EmBatalha
+	WBOT.ultAtacar = agora                  -- v2.287
 	if agora < WBOT.proxSkill then return end
 	if WBOT.esperando then
 		local r = WBOT_Recarga(WBOT_Botao(WBOT.esperando[1]))

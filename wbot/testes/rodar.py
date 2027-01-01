@@ -17,6 +17,15 @@ sys.path.insert(0, AQUI)
 import cenarios  # noqa: E402
 
 
+def leve():
+    """prioridade baixa: 9 processos de teste faziam o WBOT.bat do usuario parar 6 s (29/12)"""
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x4000)      # abaixo do normal
+
+
 def um(i):
     """roda o cenario i; devolve (ok, texto)"""
     f = cenarios.TODOS[i]
@@ -37,7 +46,7 @@ def main(filtro=None):
         return 1
     n = min(int(os.environ.get("WBOT_TESTES_PROC", "4")), len(quais))
     falhas = 0
-    pool = multiprocessing.Pool(n, maxtasksperchild=5) if n > 1 else None
+    pool = multiprocessing.Pool(n, initializer=leve, maxtasksperchild=5) if n > 1 else None
     try:
         for ok, txt in (pool.imap(um, quais, 1) if pool else map(um, quais)):
             print(txt, flush=True)

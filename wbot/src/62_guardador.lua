@@ -47,6 +47,8 @@ end
 function WBOT_GuardDesenhar()
 	local k, a = WBOT_GuardLer(WBOT.gearMundo or "")
 	WBOT_GearMostra("lbGrKeeper", true, "Keeper: " .. (k or "none"))
+	local S = WBOT_GearSelecionado()
+	WBOT_GearMostra("btGrGuard", S ~= nil, S and (S.nome == k and "No keeper" or "Set " .. S.nome .. " as keeper") or "")
 	local cb = WBOT_Filho("cbGrAuto")
 	if cb then cb:SetChecked(a) end
 	WBOT_BOLSA_BOTOES.btGrSobras = WBOT_EntregaSouGuard() and "Collect and deliver" or "Send unused to keeper"
@@ -65,12 +67,12 @@ function WBOT_GuardFicam(P)
 		local usados = {}
 		for _, pos in ipairs(WBOT_GEAR_ORDEM) do
 			local parte, it = WBOT_GEAR_POS[pos][1], P.veste[pos]
-			local mv = it and WBOT_VestirValor(it, Q, parte) or -1
+			local mv = it and WBOT_VestirFuturo(it, Q, parte) or -1
 			local mc = it and WBOT_GearCorOrdem(it) or -1
 			local best = nil
 			for _, b in ipairs(P.bolsa) do
 				if not usados[b.oid] and WBOT_GearServe(b, Q, parte) then
-					local v, c = WBOT_VestirValor(b, Q, parte), WBOT_GearCorOrdem(b)
+					local v, c = WBOT_VestirFuturo(b, Q, parte), WBOT_GearCorOrdem(b)
 					if v > mv or (v == mv and c > mc) then best, mv, mc = b, v, c end
 				end
 			end
@@ -128,7 +130,7 @@ function WBOT_GuardIr(dest, tudo, n)
 	local agora = WBOT_Agora()
 	if WBOT_BolsaNpc("mail") == nil then WBOT_GuardAviso("no Post Officer known on this map"); return end
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = "correio", gear = {dest = dest, tudo = tudo, nomes = {}, tirei = {}}}
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = WBOT_TabId(), so = "correio", gear = {dest = dest, tudo = tudo, nomes = {}, tirei = {}}}
 	WBOT_Log("GEAR sending " .. (tudo and "ALL gear" or (n .. " unused item(s)")) .. " to the keeper " .. dest)
 end
 

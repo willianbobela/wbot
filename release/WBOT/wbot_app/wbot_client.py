@@ -44,6 +44,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # v2.180: o Python portatil nao poe a pasta do script
+import wbot_barra                                                 # noqa: E402  (barra do Windows por time)
 import wbot_login                                                 # noqa: E402  (login automatico)
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -68,6 +69,7 @@ NIMBUS = {
     "convite": 0x8BD570, "convite_orig": bytes.fromhex("6aff68a082fd00"),
     "capitao_evt": 0x123F4B8,   # v2.225: c2s_team_elevate_captain {'I'} (menu do retrato 0x8BDAD0)
     "attrib_evt": 0x123F668, "envia2": 0xA94E90,   # v2.66: c2s_team_set_attrib (2 inteiros), envio 0x8BDA00
+    "time_get": 0x76B790,
     "time_rede": 0x133FA50,   # v2.62: canal do sistema de time (getter 0x76B790; [obj de time+0x2fc])
     # v2.214: o client Nimbus nao tem uiUserHelpFindNpcObjectIdListByTableId / uiUserHelpInteractiveByClassId (so o
     # oficial): "WBOTT" as registra no Lua do jogo (montar_npc). Cena [cena_obj] com a lista de objetos em +0x160 (a mesma
@@ -147,6 +149,7 @@ OFICIAL_6403 = {
     # call PostQuitMessage (8 bytes). Marcados para o WBOT.bat nunca reabrir quem saiu por querer
     "saida": (0x7493BA, 0x74D475),
     "attrib_evt": 0x1064810, "envia2": 0xB82020,   # v2.66: c2s_team_set_attrib (2 inteiros), envio 0x87C480
+    "time_get": 0x763720,
     "time_rede": 0x113C350,   # v2.62: canal do sistema de time (getter 0x763720; [obj de time+0x2fc])
     "chat": 0x93AA40, "chat_orig": bytes.fromhex("6aff6884ade100"),   # push -1; push 0xe1ad84
     "doc_ctor": 0xB839F0, "doc_parse": 0xB83620, "doc_dtor": 0xB84160, "cp": 0x12C52F4,
@@ -542,6 +545,17 @@ def montar_tab(a, p, diag=None, xml_addr=None):
             a.b += b"\xE9" + bytes(4)   # jmp c_carrega_i (montar_chat)
             a.fix.append((len(a.b) - 4, "c_carrega_i", 4))
             a.label("t_naor")
+        if p.get("login"):
+            # v3.6 "WBOTH": carrega a tela de times de novo (botao "Update panel"); a rotina fica no bloco do login
+            a("80f948")              # cmp cl,'H'
+            a.j8(0x75, "t_naoh")
+            a("8b0d", diag + 0x1CC)  # mov ecx,[diag+0x1cc]
+            a("85c9")
+            a.j8(0x74, "t_h_fim")
+            a("ffe1")                # jmp ecx
+            a.label("t_h_fim")
+            a("33c0c3")
+            a.label("t_naoh")
         if p.get("revive"):
             # v2.156 "WBOTU": aceita o reviver da Fay (o mesmo que o "Yes" da caixa); sem pedido o servidor ignora
             a("80f955")              # cmp cl,'U'
@@ -700,25 +714,46 @@ def montar_tab(a, p, diag=None, xml_addr=None):
 def montar_convite(a, p, diag):
     """v2.49: tratador do s2c_team_by_invite (thiscall: [esp+4] = ponteiro do id de 64 bits, [esp+8] = nome; ret 8). Com o
     aceite armado para ESSE id (WBOTY) manda c2s_team_agree_invite {'I', ponteiro} e nao abre a caixa; senao, original."""
+    def longe(op):                   # je/jne de 32 bits: o "original" ficou a mais de 127 bytes
+        a.b += bytes([0x0F, op]) + bytes(4)
+        a.fix.append((len(a.b) - 4, "v_orig", 4))
     ini = a.here()
     a("8b442404")                    # mov eax,[esp+4]
     a("85c0")                        # test eax,eax
-    a.j8(0x74, "v_orig")
+    longe(0x84)
     a("833d", diag + 0xE8); a("00")  # v2.205: cmp dword [diag+e8],0  (WBOTYA = qualquer convite, uma vez)
     a.j8(0x75, "v_aceita")
     a("8b15", diag + 0xE0)           # mov edx,[diag+e0]
     a("0b15", diag + 0xE4)           # or edx,[diag+e4]
-    a.j8(0x74, "v_orig")
+    longe(0x84)
     a("8b10")                        # mov edx,[eax]
     a("3b15", diag + 0xE0)           # cmp edx,[diag+e0]
-    a.j8(0x75, "v_orig")
+    longe(0x85)
     a("8b5004")                      # mov edx,[eax+4]
     a("3b15", diag + 0xE4)           # cmp edx,[diag+e4]
-    a.j8(0x75, "v_orig")
+    longe(0x85)
     a.label("v_aceita")
     if p.get("time_rede"):
         a("833d", p["time_rede"]); a("00")   # cmp dword ptr [time_rede],0
-        a.j8(0x74, "v_orig")
+        if p.get("time_cria"):
+            # v2.289 (29/12: Char40 e Char26 convidando por horas): [time_rede] so e preenchido no primeiro
+            # s2c_update_team, isto e, depois de o client ja ter estado num time. Client recem-aberto = 0 = o convite
+            # caia na caixa do jogo, e o convite sem resposta barrava os seguintes. Cria do mesmo jeito que o jogo.
+            nome, f_sis, f_acha = p["time_cria"]
+            a.j8(0x75, "v_tem")
+            a("51")                  # push ecx (o "original" precisa dele)
+            a("68", nome)            # push "team"
+            a.call(f_sis)
+            a("8bc8")                # mov ecx,eax
+            a.call(f_acha)           # ret 4
+            a("59")                  # pop ecx
+            a("a3", p["time_rede"])
+            a("85c0")                # test eax,eax
+            longe(0x84)
+            a.label("v_tem")
+            a("8b442404")            # mov eax,[esp+4]
+        else:
+            longe(0x84)
     a("33d2")                        # xor edx,edx
     a("8915", diag + 0xE0)           # desarma
     a("8915", diag + 0xE4)
@@ -749,6 +784,8 @@ def montar_fila(a, p, diag, xml1, xml2):
     """v2.77: tratador do numero da fila (thiscall, [esp+4] = numero ou 0). Antes do original, se a janelinha nao esta
     viva, carrega o xml1 dentro da caixa da fila (que e modal) e o xml2 na camada. Depois segue o original."""
     ini = a.here()
+    a("8b442404")                    # v3.0: mov eax,[esp+4]
+    a("a3", diag + 0x1F8)            # numero na fila para o painel de times (0 = fora dela)
     a("837c240400")                  # cmp dword ptr [esp+4],0
     a.j8(0x74, "f_orig")
     a("a1", 0x7FFE0320)
@@ -879,6 +916,7 @@ def xml_contas(pasta):
         return None
     lua = caminho_curto(lua).replace(os.sep, "/")
     d = lua[:lua.rindex("/") + 1]
+    x = re.sub(rb"<!--.*?-->", b"", x, flags=re.S)
     return x.replace(b"@DIR@", d.encode()).replace(b"@LUA@", lua.encode()).strip() + b"\0"
 
 
@@ -901,6 +939,17 @@ def montar_login(a, p, diag, xml):
     a.label("l_orig")
     a(p["login_orig"].hex())
     a.jmp(p["login"] + len(p["login_orig"]))
+    # v3.6: de novo no mesmo layLogin (chamada pelo "WBOTH"); a copia velha se esconde sozinha (wcGer do xml)
+    a.novo = a.here()
+    a("60")
+    a("a1", diag + 0x100)            # mov eax,[diag+0x100]
+    a("85c0")
+    a.j8(0x74, "l_nada")
+    a("50")
+    a("68", xml)
+    a.b += b"\xE8" + bytes(4); a.fix.append((len(a.b) - 4, "l_carrega", 4))
+    a.label("l_nada")
+    a("6133c0c3")                    # popad; xor eax,eax; ret
     emitir_carrega(a, p, "l_")
     return ini
 
@@ -1081,7 +1130,8 @@ def por_login(h, p, diag):
     ini = montar_login(a, p, diag, cave + 0x400)
     cod = a.bytes()
     ok = (len(cod) <= 0x400 and escrever(h, cave, cod) and escrever(h, cave + 0x400, x)
-          and escrever(h, p["login"], desvio(p["login"], ini, len(p["login_orig"]))))
+          and escrever(h, p["login"], desvio(p["login"], ini, len(p["login_orig"])))
+          and escrever(h, diag + 0x1CC, struct.pack("<I", a.novo)))
     if ok and not por_senha(h, p, diag):
         print("login: this client does not have the expected login code: saved passwords cannot be delivered",
               flush=True)
@@ -1686,6 +1736,69 @@ def abrir_client(pasta, linha):
         return None
 
 
+_JAN_VISTA = {}      # pid -> janela do jogo vista por ultimo (travada, o Windows poe uma copia no lugar)
+
+
+def pendurado(pid):
+    """v2.289: a janela do jogo parou de responder ao Windows? (client travado ou com a caixa de erro aberta)"""
+    j = janela_do_pid(pid)
+    if j:
+        _JAN_VISTA[pid] = j[0]
+    w = _JAN_VISTA.get(pid)
+    return bool(w and u32.IsHungAppWindow(W.HWND(w)))
+
+
+_BARRA = {}          # v2.290: pasta ui -> wbot_barra.Barra
+
+
+def barra_por(pid, ui, n, nome):
+    j = janela_do_pid(pid)
+    if not j or u32.IsHungAppWindow(W.HWND(j[0])):
+        return False
+    return _BARRA.setdefault(ui, wbot_barra.Barra(ui)).por(j[0], n, nome)
+
+
+def barra_tirar(pid):
+    j = janela_do_pid(pid)
+    if j and not u32.IsHungAppWindow(W.HWND(j[0])):
+        for b in list(_BARRA.values()) or [wbot_barra.Barra("")]:
+            b.tirar(j[0])
+
+
+def memoria(pid):
+    """v3.6: (MB que o client usa, MB que o Windows ainda pode dar), para o registro de quando um client fecha com erro."""
+    class Pmc(ctypes.Structure):
+        _fields_ = [("cb", W.DWORD), ("falhas", W.DWORD)] + [(n, ctypes.c_size_t) for n in "abcdefgh"]
+
+    class Mem(ctypes.Structure):
+        _fields_ = [("n", W.DWORD), ("carga", W.DWORD)] + [(n, ctypes.c_ulonglong) for n in ("tf", "lf", "tp", "lp", "tv", "lv", "le")]
+    h = k32.OpenProcess(0x1000, False, int(pid))
+    if not h:
+        return None
+    try:
+        p, m = Pmc(), Mem()
+        p.cb, m.n = ctypes.sizeof(p), ctypes.sizeof(m)
+        if not (k32.K32GetProcessMemoryInfo(W.HANDLE(h), ctypes.byref(p), p.cb) and k32.GlobalMemoryStatusEx(ctypes.byref(m))):
+            return None
+        return p.g >> 20, m.lp >> 20
+    finally:
+        k32.CloseHandle(h)
+
+
+def cpu_seg(pid):
+    """segundos de processador ja usados pelo client (client travado: parado = erro/espera; subindo = laco sem fim)."""
+    h = k32.OpenProcess(0x1000, False, int(pid))
+    if not h:
+        return None
+    try:
+        t = [W.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(W.HANDLE(h), *[ctypes.byref(x) for x in t]):
+            return None
+        return sum((x.dwHighDateTime << 32 | x.dwLowDateTime) for x in t[2:]) / 1e7
+    finally:
+        k32.CloseHandle(h)
+
+
 def fechar_client(pid):
     """v2.205: app do Hell Print terminou e pediu (canal "fechar"): fecha o client dela (saiu do time antes)."""
     h = k32.OpenProcess(0x0001, False, int(pid))      # PROCESS_TERMINATE
@@ -1734,6 +1847,18 @@ def revive_de(h):
     return achou
 
 
+def time_cria_de(b, p):
+    """v2.289: (nome, funcao do gestor, funcao que acha/cria) tirados do proprio tratador do s2c_update_team:
+    mov eax,[canal]; test; jne; push nome; call gestor; mov ecx,eax; call acha; mov [canal],eax. None = outro codigo."""
+    canal = struct.pack("<I", p["time_rede"])
+    if not b or len(b) < 31 or b[:10] != b"\xa1" + canal + b"\x85\xc0\x75\x16\x68" or b[14:15] != b"\xe8" \
+            or b[19:22] != b"\x8b\xc8\xe8" or b[26:31] != b"\xa3" + canal:
+        return None
+    g = p["time_get"]
+    return (struct.unpack_from("<I", b, 10)[0], g + 19 + struct.unpack_from("<i", b, 15)[0],
+            g + 26 + struct.unpack_from("<i", b, 22)[0])
+
+
 def com_time(h, p):
     """Perfil com o time (sair/aceitar) so se o tratador do convite e o esperado (ou ja desviado por nos)."""
     if "revive" not in p:
@@ -1745,6 +1870,8 @@ def com_time(h, p):
         return p
     b = ler(h, p["convite"], 7)
     ev = ler(h, p["envia0"], 12)
+    if p.get("time_get"):
+        p = dict(p, time_cria=time_cria_de(ler(h, p["time_get"], 36), p))
     if b is not None and (b == p["convite_orig"] or b[0] == 0xE9) and ev == bytes.fromhex("8b4424088b5424046a005052"):
         return p
     return {k: v for k, v in p.items() if k not in ("sair_evt", "convite")}
@@ -1874,6 +2001,8 @@ def pasta_do_client(h):
 
 
 AQUI = os.path.dirname(os.path.abspath(sys.argv[0] if __name__ == "__main__" else __file__))
+if os.path.basename(AQUI).lower() == "wbot_app":     # v3.5: os .py ficam nesta pasta; a do WBOT (ui/, WBOT.bat) e a de cima
+    AQUI = os.path.dirname(AQUI)
 
 
 def _lua_mtime(pasta):
@@ -1994,6 +2123,8 @@ def chat_livre(h, p):
 CAM_GIRO = bytes.fromhex("83794c00db44240c")
 def camera_de(h, p):
     """Endereco do ponteiro global do CCamera (0 = nao achou)."""
+    if "cam" in p and "cam_site" not in p:
+        return p["cam"]               # v2.286: ja procurada por quem chamou (client de 2023: KeyError no 2o WBOT.bat)
     if "cam" in p:
         site = ler(h, p["cam_site"], 10)
         if site == bytes.fromhex("50518b0d") + struct.pack("<I", p["cam"]) + bytes.fromhex("5756"):
@@ -2016,6 +2147,16 @@ def qual_client(h):
 
 
 def aplicar(pid):
+    """v2.286: um client com problema nao fecha mais o WBOT.bat para os outros."""
+    try:
+        return _aplicar(pid)
+    except Exception as e:
+        import traceback
+        onde = traceback.extract_tb(e.__traceback__)[-1]
+        return f"error: {e!r} in {onde.name} line {onde.lineno} (send this line to the WBOT author)"
+
+
+def _aplicar(pid):
     h = k32.OpenProcess(0x0438, False, pid)
     if not h:
         erro = ctypes.get_last_error()
@@ -2095,7 +2236,7 @@ def aplicar(pid):
 # v2.63: marca da versao do patch (diag+0x1C0). Um ajudante antigo ainda aberto (um --esperar por abertura de client)
 # aplicava o patch velho num client novo e o WBOT.bat novo via "already patched" e nao trocava (Nimbus sem o sair do
 # time da v2.62). Agora: patch sem esta marca = refeito; e o ajudante novo fecha os ajudantes antigos.
-PATCH_VER = b"WBOTP2225"
+PATCH_VER = b"WBOTP3600"
 
 
 def marca_do_client(h, p):
@@ -2239,6 +2380,7 @@ u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 u32.GetClientRect.argtypes = [W.HWND, ctypes.POINTER(W.RECT)]
 u32.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.POINTER(W.DWORD)]
 u32.IsWindowVisible.argtypes = [W.HWND]
+u32.IsHungAppWindow.argtypes = [W.HWND]
 _ENUM = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
 
@@ -2546,6 +2688,9 @@ def ajudante_clique(ja_feitos=()):
                     val = sit_ler(vistos[pid][0], st["info"])
                     if val is not None:
                         sit_gravar(st["pastas"], st["nome"], sit_seq, val)
+                        cj = login.cli.get(pid)            # v3.8: e com o mundo no nome
+                        if cj is not None and cj.mundo_jogo:
+                            sit_gravar(st["pastas"], st["nome"], sit_seq, val, wbot_login.sufixo_mundo(cj.mundo_jogo))
         time.sleep(0.1)
 
 
@@ -2645,9 +2790,9 @@ def sit_pastas(h):
     return [q for q in ps if os.path.isdir(q)]
 
 
-def sit_gravar(pastas, nome, seq, valor):
+def sit_gravar(pastas, nome, seq, valor, sfx=""):
     for q in pastas:
-        arq = os.path.join(q, "wbot_sit_%s.txt" % sit_limpo(nome))
+        arq = os.path.join(q, "wbot_sit_%s%s.txt" % (sit_limpo(nome), sfx))
         try:
             with open(arq + ".tmp", "w") as f:
                 f.write("%d %d\n" % (seq, valor))
@@ -2665,27 +2810,54 @@ def _estado(d):
     return [d[0], d[1], v[2], v[10], False]
 
 
+TROCADO = 77     # v3.9: codigo de saida do ajudante fechado por um mais novo (o WBOT.bat dele nao fica no "pause")
+
+
+def ajudantes_velhos(procs, eu, meu_pai):
+    """v3.9: o que o WBOT.bat novo fecha: [(pid, codigo de saida)], a janela (cmd.exe /c ...WBOT.bat) antes do ajudante dela.
+    procs = [(pid, pai, nome, idade em s, linha de comando)]. Janela aberta pelo jogador que so digitou WBOT.bat nela (sem
+    "/c") nunca e fechada: o ajudante sai com TROCADO e o .bat termina sozinho."""
+    por = {p[0]: p for p in procs}
+
+    def janela(p):
+        cl = p[4].lower()
+        return p[2].lower() == "cmd.exe" and "wbot.bat" in cl and re.search(r"\s/c\s", cl) and p[0] != meu_pai
+    r, com_filho = [], set()
+    for pid, pai, nome, _, cl in procs:
+        cl = cl.lower()
+        if nome.lower() in ("python.exe", "pythonw.exe") and pid != eu and "wbot_client.py" in cl and ("--esperar" in cl or "--wait" in cl):
+            com_filho.add(pai)
+            if pai in por and janela(por[pai]):
+                r.append((pai, 0))
+            r.append((pid, TROCADO))
+        elif pid == eu:
+            com_filho.add(pai)
+    # janelas que ja tinham ficado paradas no "Press any key" (o ajudante delas foi fechado por uma versao anterior)
+    r += [(p[0], 0) for p in procs if janela(p) and p[0] not in com_filho and p[3] > 10]
+    return r
+
+
 def fechar_ajudantes_antigos():
-    """v2.63: so um ajudante: os outros wbot_client.py --esperar/--wait abertos (codigo antigo na memoria) sao fechados."""
+    """v2.63: so um ajudante: os outros wbot_client.py --esperar/--wait abertos (codigo antigo na memoria) sao fechados.
+    v3.9 (pedido do usuario): e a janela do WBOT.bat antigo tambem."""
     try:
-        cmd = ("Get-CimInstance Win32_Process -Filter \"name='python.exe' or name='pythonw.exe'\" | "
-               "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+        cmd = ("$a = Get-Date; Get-CimInstance Win32_Process -Filter \"name='python.exe' or name='pythonw.exe' or name='cmd.exe'\" | "
+               "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name)`t$([int]($a - $_.CreationDate).TotalSeconds)`t$($_.CommandLine)\" }")
         out = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True,
                              errors="replace", timeout=30).stdout
     except Exception:
         return
-    eu = os.getpid()
+    procs = []
     for linha in out.splitlines():
-        pid, _, cl = linha.partition("	")
-        if not pid.strip().isdigit() or int(pid) == eu:
-            continue
-        cl = cl.lower()
-        if "wbot_client.py" in cl and ("--esperar" in cl or "--wait" in cl):
-            h = k32.OpenProcess(0x0001, False, int(pid))   # PROCESS_TERMINATE
-            if h:
-                k32.TerminateProcess(h, 0)
-                k32.CloseHandle(h)
-                print(pid, "old WBOT helper closed", flush=True)
+        c = linha.split("\t", 4)
+        if len(c) == 5 and c[0].isdigit() and c[1].isdigit():
+            procs.append((int(c[0]), int(c[1]), c[2], int(c[3]) if c[3].lstrip("-").isdigit() else 0, c[4]))
+    for pid, cod in ajudantes_velhos(procs, os.getpid(), os.getppid()):
+        h = k32.OpenProcess(0x0001, False, pid)   # PROCESS_TERMINATE
+        if h:
+            k32.TerminateProcess(h, cod)
+            k32.CloseHandle(h)
+            print(pid, "old WBOT window closed" if cod == 0 else "old WBOT helper closed", flush=True)
 
 
 def main():

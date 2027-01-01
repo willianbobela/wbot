@@ -162,7 +162,7 @@ function WBOT_SyncLigado()
 end
 
 function WBOT_SyncArq(nome)
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(nome)
 	return WBOT_CFG_DIR .. "wbot_sync_" .. limpo .. ".txt"
 end
 
@@ -257,7 +257,7 @@ function WBOT_TimeQuestLigado()
 end
 
 function WBOT_QDesArq(nome)
-	local limpo = string.gsub(tostring(nome), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(tostring(nome))
 	return WBOT_CFG_DIR .. "wbot_qdes_" .. limpo .. ".txt"
 end
 
@@ -296,7 +296,7 @@ end
 WBOT_QTEM_ESPERA = 120
 
 function WBOT_QTemArq(nome)
-	local limpo = string.gsub(tostring(nome), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(tostring(nome))
 	return WBOT_CFG_DIR .. "wbot_qtem_" .. limpo .. ".txt"
 end
 
@@ -362,6 +362,12 @@ function WBOT_QTemGravar(agora, me, sempre)
 	end
 	-- v2.131: linha 5 = "membro:quest" que o lider esta esperando pegar
 	local pede = ""
+	-- v3.24: o lider so anuncia como prontas as que esta fazendo (o membro ia sozinho fazer uma que o lider desmarcou)
+	if papel == "lider" and WBOT.ligado and WBOT.modoQuest then
+		local p2 = {}
+		for _, q in ipairs(pronta) do if WBOT_QConta(q) then table.insert(p2, q) end end
+		pronta = p2
+	end
 	local P = WBOT.qTemPede
 	if P and agora < P[3] then pede = string.gsub(tostring(P[1]), "[,:]", "_") .. ":" .. P[2] end
 	local ok, f = pcall(io.open, WBOT_QTemArq(me), "w")
@@ -396,12 +402,13 @@ WBOT_QFEITA_VALE = 900   -- v2.93: s em que a quest que entreguei ainda e confer
 function WBOT_QFimFalta(agora, membros)
 	local prontas = {}
 	for _, v in ipairs(WBOT_QLista()) do
-		if uiTaskCanFinishTask(v[1]) == true and not WBOT_TimeDesligadas(agora)[v[1]] then table.insert(prontas, v[1]) end
+		-- v3.24 (Char34: 300 s "waiting Char38 to finish quest 85", que ele nem tinha marcado): so as quests que estou fazendo
+		if uiTaskCanFinishTask(v[1]) == true and WBOT_QConta(v[1]) and not WBOT_TimeDesligadas(agora)[v[1]] then table.insert(prontas, v[1]) end
 	end
 	-- v2.93 (log: o lider entregou a 36 e foi embora com a fada ainda por entregar): tambem as que ja entreguei
 	local feitas = {}
 	for q, quando in pairs(WBOT.qEntregueAgora or {}) do
-		if agora - quando <= WBOT_QFEITA_VALE and not WBOT_TimeDesligadas(agora)[q] then feitas[q] = true; table.insert(prontas, q) end
+		if agora - quando <= WBOT_QFEITA_VALE and WBOT_QConta(q) and not WBOT_TimeDesligadas(agora)[q] then feitas[q] = true; table.insert(prontas, q) end
 	end
 	if table.getn(prontas) == 0 then return nil end
 	WBOT.qFimEsp = WBOT.qFimEsp or {}
@@ -466,7 +473,7 @@ end
 function WBOT_QTemFalta(agora, membros)
 	local minhas = {}
 	for _, v in ipairs(WBOT_QLista()) do
-		if not WBOT_TimeDesligadas(agora)[v[1]] then table.insert(minhas, v[1]) end
+		if WBOT_QConta(v[1]) and not WBOT_TimeDesligadas(agora)[v[1]] then table.insert(minhas, v[1]) end
 	end
 	if table.getn(minhas) == 0 then return nil end
 	WBOT.qTemEsp = WBOT.qTemEsp or {}
@@ -1025,7 +1032,7 @@ function WBOT_SyncQuest(agora)
 					if not lutando then WBOT_IrFim() end
 					WBOT.ini = {c, x, y}
 				end
-				if not lutando then WBOT_Estado(string.format("Team: waiting %s to finish quest %d%s", quem2, q2, lg and " (at the quest place)" or "")) end
+				if not lutando then WBOT_Estado(string.format("Team: waiting %s to finish %s%s", quem2, WBOT_QNomeDoId(q2), lg and " (at the quest place)" or "")) end
 				local k = quem2 .. ":fim:" .. q2
 				if WBOT.qTemLog ~= k then
 					WBOT.qTemLog = k
@@ -1082,7 +1089,7 @@ function WBOT_SyncQuest(agora)
 				WBOT.qTemPede = {quem, q, agora + 3}   -- v2.131: linha 5 do qtem (quem segue vai buscar a quest)
 				WBOT_IrFim()
 				WBOT.ini = {c, x, y}
-				WBOT_Estado(string.format("Team: waiting %s to take quest %d", quem, q))
+				WBOT_Estado(string.format("Team: waiting %s to take %s", quem, WBOT_QNomeDoId(q)))
 				local k = quem .. ":" .. q
 				if WBOT.qTemLog ~= k then
 					WBOT.qTemLog = k
@@ -1472,7 +1479,7 @@ function WBOT_ForaLer()
 		local l = f:read("*l")
 		while l do
 			local _, _, s, h, nome = string.find(l, "^([%+%-]) (%d+) (.+)$")
-			if nome and os.time() - tonumber(h) < WBOT_FORA_VALE then t[nome] = {s, h} end
+			if nome and os.time() - tonumber(h) < WBOT_FORA_VALE then t[nome] = {s, h} end      -- nome@mundo (v3.8)
 			l = f:read("*l")
 		end
 		f:close()
@@ -1484,7 +1491,7 @@ end
 function WBOT_ForaGravar(nome, sinal)
 	WBOT.foraCache = nil
 	local t = WBOT_ForaLer()
-	t[nome] = {sinal, tostring(os.time())}
+	t[nome .. WBOT_MundoSufixo()] = {sinal, tostring(os.time())}
 	local ok, f = pcall(io.open, WBOT_CFG_DIR .. "wbot_fora.txt", "w")
 	if ok and f then
 		for n, v in pairs(t) do f:write(v[1] .. " " .. v[2] .. " " .. n .. "\n") end
@@ -1497,7 +1504,7 @@ end
 function WBOT_MembroFora(agora, nome)
 	if nome == nil or nome == "" then return false end
 	nome = tostring(nome)
-	local m = WBOT_ForaLer()[nome]
+	local m = WBOT_ForaLer()[nome .. WBOT_MundoSufixo()]
 	if m then
 		if m[1] == "-" then return true, "manual" end
 		return false

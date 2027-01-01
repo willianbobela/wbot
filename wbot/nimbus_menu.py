@@ -28,6 +28,7 @@ ALVOS = [
 
 def widget(nome_xml, lua):
     x = open(os.path.join(AQUI, "fila", nome_xml), encoding="utf-8").read().strip()
+    x = re.sub(r"<!-- painel de times \(painel_xml.py\) -->.*?<!-- fim do painel de times -->\n?", "", x, flags=re.S)    # v3.0: so no oficial
     x = x.replace("@DIR@", "ui/").replace("@LUA@", "ui/" + lua)
     # marca o client como Nimbus antes de carregar o Lua da lista Accounts (asteriscos pelo Lua, ver WCONTA_Entregar)
     x = x.replace('WCONTA_DIR = "ui/";', 'WCONTA_NIMBUS = true; WCONTA_DIR = "ui/";')

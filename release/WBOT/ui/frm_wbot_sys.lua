@@ -5,6 +5,7 @@
 -- vai a tela de login (em vez de fechar o client) e o WBOT.bat entra de novo com a senha salva e para na selecao de
 -- personagem. Globais WSYS_* (sem o resto do WBOT).
 WSYS = WSYS or {t = 0, prox = 0}
+WSYS_ENTRADAS = (WSYS_ENTRADAS or 0) + 1      -- v2.283: o jogo carrega este arquivo a cada entrada no mundo (memoria de time)
 -- funcao original do jogo, guardada uma vez (um dofile de novo nao guarda o embrulho antigo como original)
 if WSYS_MSG_REAL == nil and type(uiClientMsg) == "function" then WSYS_MSG_REAL = uiClientMsg end
 
@@ -39,6 +40,7 @@ function WSYS_Tick(self, delta)
 	end
 	if WSYS_MSG_REAL and uiClientMsg ~= WSYS_Msg then uiClientMsg = WSYS_Msg end
 	pcall(WSYS_Hell)
+	pcall(WSYS_Recarga)
 	pcall(WSYS_Chegou)
 	WSYS.self = self
 	local ok, e = pcall(WSYS_Cartao)
@@ -84,6 +86,7 @@ function WSYS_Cartao()
 	if okL and lay and lay:getVisible() then WSYS.cardDesde = nil; return end
 	local ok, eu = pcall(uiGetMyInfo, "Role")
 	if not ok or type(eu) ~= "string" or eu == "" then WSYS.cardDesde = nil; return end
+	pcall(WSYS_Mundo, eu)
 	WSYS.cardDesde = WSYS.cardDesde or WSYS.t
 	if WSYS.t - WSYS.cardDesde < 9 then return end          -- deixa o personagem carregar
 	local E = WSYS.card
@@ -110,6 +113,7 @@ function WSYS_Cartao()
 			return tostring(w or "")
 		end
 		E.WBOT_EncantandoEu = function() return false end
+		E.WBOT_PainelAvisos = function() return "" end
 		E.WBOT_BestCaveAqui = function() return nil end
 		E.WBOT_BestAreaAqui = function() return "?" end
 		E.WBOT_Posicao = function()
@@ -130,15 +134,63 @@ end
 -- v2.233: entrou no mundo pelo WBOT.bat (volta da queda) ou pelo Auto enter: 3 s com o nome do personagem conhecido =
 -- liga o bot como estava / da o Start marcado (WLOGIN_Chegou, frm_wbot_fila.lua)
 function WSYS_Chegou()
-	if WLOGIN_Chegou == nil or (WLOGIN_REATIVAR == nil and WLOGIN_ALVO == nil) then WSYS.desde = nil; return end
+	-- v3.7: login na mao tambem passa por aqui, uma vez por entrada (time do painel)
+	if WLOGIN_Chegou == nil or (WLOGIN_REATIVAR == nil and WLOGIN_ALVO == nil and WSYS.chegou == WSYS_ENTRADAS) then WSYS.desde = nil; return end
 	local ok, lay = pcall(uiGetglobal, "laySelectChar")
 	if ok and lay and WLOGIN_Visivel(lay) then WSYS.desde = nil; return end      -- ainda na tela de personagens
 	local ok2, eu = pcall(uiGetMyInfo, "Role")
 	if not ok2 or type(eu) ~= "string" or eu == "" then WSYS.desde = nil; return end
 	WSYS.desde = WSYS.desde or WSYS.t
 	if WSYS.t - WSYS.desde < 3 then return end
-	WSYS.desde = nil
+	WSYS.desde, WSYS.chegou = nil, WSYS_ENTRADAS
 	WLOGIN_Chegou(eu)
+end
+
+-- v3.6: "Reload bot" do painel com o WBOT fechado neste client: carrega (com ele aberto quem atende e o WBOT_RecargaPedida)
+function WSYS_RecargaLer(arq)
+	local ok, f = pcall(io.open, arq, "r")
+	if not ok or f == nil then return false end
+	local l = f:read("*l") or ""
+	f:close()
+	local _, _, t, d = string.find(l, "^(%d+)\t(%d+)")
+	if t == nil then return false end
+	local passou = os.time() - tonumber(t)
+	if passou >= 0 and passou < tonumber(d) then return false end      -- um client por vez
+	if not (os.remove and os.remove(arq)) then
+		f = io.open(arq, "w")
+		if f then f:close() end
+	end
+	return passou >= 0 and passou < 60
+end
+
+-- v3.8: login na mao: o mundo vem do titulo da janela (wbot_no_jogo.txt, WBOT.bat), como o WBOT_MundoAchar do 00_base
+function WSYS_Mundo(eu)
+	if (WLOGIN_MUNDO_ATUAL ~= nil and WLOGIN_MUNDO_ATUAL ~= "") or WSYS.t < (WSYS.mundoProx or 0) or not (os and os.time) then return end
+	WSYS.mundoProx = WSYS.t + 2
+	local ok, f = pcall(io.open, (WCONTA_DIR or "ui/") .. "wbot_no_jogo.txt", "r")
+	if not ok or f == nil then return end
+	local vale, ficha, nome, n = false, nil, nil, 0
+	for l in f:lines() do
+		local _, _, t = string.find(l, "^H\t(%d+)")
+		if t then vale = math.abs(os.time() - tonumber(t)) < 30 end
+		local _, _, a, b, c = string.find(l, "^F\t([^\t]*)\t([^\t]*)\t([^\t\r]+)")
+		if a and b == eu then
+			if a ~= "" and WCONTA and a == WCONTA.ficha then ficha = c end
+			nome, n = c, n + 1
+		end
+	end
+	f:close()
+	if vale then WLOGIN_MUNDO_ATUAL = ficha or (n == 1 and nome) or nil end
+end
+
+function WSYS_Recarga()
+	if WBOT_Tick ~= nil or io == nil or io.open == nil then return end
+	local ok, eu = pcall(uiGetMyInfo, "Role")
+	if not ok or type(eu) ~= "string" or eu == "" then return end
+	WSYS_Mundo(eu)
+	local w = WLOGIN_MUNDO_ATUAL
+	local sfx = (w and w ~= "" and WLOGIN_MundoChave) and ("@" .. WLOGIN_MundoChave(w)) or ""
+	if WSYS_RecargaLer((WCONTA_DIR or "ui/") .. "wbot_recarga_" .. eu .. sfx .. ".txt") then pcall(uiSendTestEvent, "WBOTR") end
 end
 
 -- v2.205 (aba Hell Print): client aberto pelo "+ Open" do Damage (papel hell/coleta em ui/wbot_papel_<ficha>.txt,

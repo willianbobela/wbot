@@ -134,8 +134,8 @@ function WBOT_FayLigarDesligar()
 	WBOT.soFay = true
 	WBOT.ini = nil
 	WBOT.voltando = false
-	WBOT.loot, WBOT.lootados, WBOT.nLootados = nil, {}, 0
-	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, {}, false
+	WBOT.loot, WBOT.lootados, WBOT.nLootados = nil, WBOT_TabId(), 0
+	WBOT.fayCura, WBOT.fayProx, WBOT.fayBuffou, WBOT.fayTrocou = nil, 0, WBOT_TabId(), false
 	WBOT.fayIdx, WBOT.fayEspera = 0, nil
 	local bt = WBOT_Filho("btLigar")
 	if bt then bt:SetText("Stop") end
@@ -355,7 +355,7 @@ end
 function WBOT_FayBuffar(time, agora)
 	local bk = WBOT_Num("ebFBuff", nil)
 	if not bk or not WBOT_FayBuffLigado() then return false end
-	WBOT.fayBuffou = WBOT.fayBuffou or {}
+	WBOT.fayBuffou = WBOT.fayBuffou or WBOT_TabId()
 	for _, m in ipairs(time) do
 		if m.hp > 0 and agora >= (WBOT.fayBuffou[m.id] or 0) and not WBOT_FayTemBuff(m) then
 			if WBOT_FayLancar(bk, m, time) then
@@ -380,7 +380,7 @@ function WBOT_Fay(agora)
 	local ini, ate = WBOT_Num("ebFIni", 70), WBOT_Num("ebFAte", 95)
 	if WBOT_CuraPedida(agora) then ini, ate = math.max(ini, 95), math.max(ate, 98) end   -- v2.242: o tank espera antes do boss
 	local emerg = WBOT_Num("ebFEmerg", 30)
-	WBOT.fayDesiste = WBOT.fayDesiste or {}
+	WBOT.fayDesiste = WBOT.fayDesiste or WBOT_TabId()
 	-- v2.122: alguem precisa de cura (abaixo de "Heal at") = a Fay vai ate ele, mesmo com o seguido longe
 	local precisa = false
 	for _, m in ipairs(time) do
@@ -566,8 +566,8 @@ end
 function WBOT_FayReviver(agora, time, ini)
 	local tecla = WBOT_Num("ebFRev", nil)
 	if not tecla then return false end
-	WBOT.fayRevDesiste = WBOT.fayRevDesiste or {}
-	WBOT.fayRevVezes = WBOT.fayRevVezes or {}
+	WBOT.fayRevDesiste = WBOT.fayRevDesiste or WBOT_TabId()
+	WBOT.fayRevVezes = WBOT.fayRevVezes or WBOT_TabId()
 	local function acha(id)
 		for _, m in ipairs(time) do
 			if m.id == id then return m end

@@ -3,7 +3,7 @@
 -- Pedido do usuario: o personagem que cai entra de novo sozinho (WBOT.bat, wbot_login.py: tenta sem parar, com fila e
 -- servidor ocupado) e o bot volta como estava; se quem caiu era o lider do time, quem ficou lider devolve a lideranca.
 -- 1) WBotVivo = "<os.time>;<mundo>;<modo>" no cfg do personagem, a cada 10 s com o bot ligado (modo: q = modo Quest,
---    r = pela rota). O Stop apaga. Depois da queda o WLOGIN_Mundo (fila/frm_wbot_fila.lua) le e liga de novo.
+--    r = pela rota, x = fora do cave run: v3.11). O Stop apaga. Depois da queda o WLOGIN_Mundo (fila/frm_wbot_fila.lua) le e liga de novo.
 -- 2) Lider que caiu: o jogo passa o capitao a outro membro e o que caiu fica no time offline. Quem virou capitao (com o
 --    WBOT carregado, ligado ou nao) guarda o nome (WBotLiderVolta) e, quando ele volta online, manda "WBOTZ<id>"
 --    (c2s_team_elevate_captain, wbot_client.py) ate ele ser o capitao de novo. Se o jogo tirou o que caiu do time,
@@ -33,7 +33,8 @@ function WBOT_ReconGravar(agora)
 	if agora < (WBOT.reconProx or 0) then return end
 	WBOT.reconProx = agora + WBOT_RECON_VIVO
 	if not (os and os.time) then return end
-	local modo = (WBOT.modoQuest and "q" or "n") .. (WBOT.qPorRota and "r" or "")
+	-- v3.11 (Char40, 30/12): seguia o lider com um modo de cave marcado na aba; caiu e voltou fazendo a cave sozinho
+	local modo = (WBOT.modoQuest and "q" or "n") .. (({rota = "r", moon = "m", rep = "p"})[WBOT_QModo()] or "") .. (WBOT.caveRun == nil and "x" or "")
 	WBOT_SetCfg("WBotVivo", tostring(os.time()) .. ";" .. WBOT_ReconMundo() .. ";" .. modo)
 end
 
@@ -130,7 +131,7 @@ function WBOT_ReconLider(agora)
 end
 
 function WBOT_ReconArqVolta(nome)
-	return WBOT_CFG_DIR .. "wbot_volta_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+	return WBOT_CFG_DIR .. "wbot_volta_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. WBOT_MundoSufixo() .. ".txt"
 end
 
 function WBOT_ReconAvisar(quem, eu, agoraS)
@@ -163,7 +164,7 @@ function WBOT_ReconAceite(agora)
 		pcall(uiSendTestEvent, "WBOTY")    -- desarma
 		return
 	end
-	if agora < A.prox then return end
+	if agora < A.prox or agora < (WBOT.tmemArmaAte or 0) then return end   -- v2.283: a memoria de time esta aceitando um convite
 	A.prox = agora + WBOT_RECON_ACEITE
 	local quem = WBOT_ReconQuemConvida()
 	for _, p in ipairs(A.ids) do
@@ -187,7 +188,10 @@ function WBOT_ReconVoltou(agora)
 		if id then table.insert(l, {id = id, nome = nome}) end
 	end
 	if table.getn(l) == 0 or table.getn(WBOT_ReconMembros()) > 0 then return end
-	WBOT.reconAceite = {ids = l, i = 0, prox = agora + 1, ate = agora + WBOT_RECON_ACEITE_VALE}
+	-- v2.283 (pedido do usuario): com a memoria de time ligada, 30 s online antes de aceitar
+	local espera = 1
+	if (WBOT_TMemLigada() or WBOT_PTLer(agora)) and WBOT_TMEM.desde then espera = math.max(1, WBOT_TMEM_ESPERA - (agora - WBOT_TMEM.desde)) end
+	WBOT.reconAceite = {ids = l, i = 0, prox = agora + espera, ate = agora + WBOT_RECON_ACEITE_VALE}
 	WBOT_Log("RECON back without a team: accepting the invite of my old team (" .. table.getn(l) .. " members)")
 end
 

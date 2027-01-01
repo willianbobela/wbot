@@ -13,9 +13,13 @@ WBOT_KILL = {["2G"] = {cena = 2, nome = "Snake Cave", quests = {476, 456}, pega 
 	alvos = {{146, "Elite Jungle King Boa", 6}, {147, "Elite Servant of Snake Head", 6}, {148, "Elite Snake Captor", 6},
 		{149, "Elite Snake Head", 6}, {154, "Elite Golden Horn Boa", 6}, {155, "Elite Captain of Snake Head", 6},
 		{156, "Dicephalous Snake", 1}, {158, "Avatar of Snake Demon", 1}},
+	-- v3.26 (log da Char37 01/01: morreu no Ghost Wind Tao e, voltando da entrada, ficou presa em 363,-132, 341,-126, 130,64 e
+	-- 65,99): mobs no caminho de volta que o lider nao encontra (ele vem pelo norte). limpa = tipos que morrem sempre, na
+	-- ida, mesmo fora da lista da quest
+	limpaNome = {[144] = "Elite Jungle Boa", [150] = "Elite Ghost Fire", [151] = "Elite Vampire Ghost"},
 	pontos = {
-		{370, -123, m = {146}}, {418, -74, m = {146}}, {npc = 176, m = {156}},
-		{324, -74, m = {146}}, {316, -55, m = {146}}, {318, -105, m = {146}},
+		{370, -123, m = {146}}, {366, -121, limpa = {144}}, {418, -74, m = {146}}, {npc = 176, m = {156}},
+		{324, -74, m = {146}}, {316, -55, m = {146}}, {318, -105, m = {146}}, {326, -126, limpa = {144}},
 		{329, -148, m = {146}, res = true}, {300, -43, m = {146}, res = true}, {319, -184, m = {146}, res = true},
 		{380, -207, m = {146}, res = true},
 		-- espiral, na ordem do caminho ate o Avatar
@@ -26,7 +30,8 @@ WBOT_KILL = {["2G"] = {cena = 2, nome = "Snake Cave", quests = {476, 456}, pega 
 		-- o Avatar abre a porta 173 e o Ghost Wind Tao a 179 (a ultima sala)
 		{195, -24, ver = 158},
 		{npc = 158, m = {158, 154, 155}}, {npc = 180, apos = true}, {depois = 180, apos = true},
-		{200, -78, m = {147}}, {204, -45, m = {148}}, {npc = 157, m = {154, 155}},
+		{200, -78, m = {147}}, {204, -45, m = {148}},
+		{137, 57, limpa = {150, 151}}, {65, 109, limpa = {151}}, {npc = 157, m = {154, 155}},
 		{22, 185, m = {154, 155}}, {16, 202, m = {154}}, {34, 221, m = {154}}, {69, 221, m = {154, 155}},
 		{98, 221, m = {154}}, {112, 212, m = {155}}, {112, 190, m = {155}}, {74, 182, m = {154}, res = true},
 		{npc = 159, fim = true},
@@ -135,6 +140,8 @@ function WBOT_CaveRotaKill(chave, rota, acao)
 		if q then
 			q.k, q.m, q.res, q.apos, q.fim, q.npc, q.ver = true, t.m, t.res, t.apos, t.fim, t.npc, t.ver
 			q.fala = t.fala                                   -- v2.281: pessoa com quem falar
+			q.limpa = t.limpa                                 -- v3.26
+			if t.limpa then q.nome = K.limpaNome[t.limpa[1]] end
 			if t.ver then q.nome = "the sealed gate" end
 			if t.m then
 				for _, a in ipairs(K.alvos) do if a[1] == t.m[1] then q.nome = a[2] end end
@@ -207,12 +214,13 @@ function WBOT_KillMeus(K)
 end
 
 function WBOT_KillArq(nome)
-	return WBOT_CFG_DIR .. "wbot_kill_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+	return WBOT_CFG_DIR .. "wbot_kill_" .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. WBOT_MundoSufixo() .. ".txt"
 end
 
 -- todo WBOT carregado dentro da cave grava (bot ligado, seguindo ou parado): "seq quest tipo:n/m,..."
 function WBOT_KillGravar(agora, me, cc)
 	WBOT_KillMem(cc, me)
+	WBOT_RotaMemVer(cc, me)   -- v2.284
 	local K = cc and WBOT_KillDaCena(cc)
 	if K == nil or me == nil or agora < (WBOT.killGravaProx or 0) then return end
 	WBOT.killGravaProx = agora + 1
@@ -366,6 +374,7 @@ function WBOT_KillPrecisa(agora, R, rota, i, cy)
 	-- v2.223 (log do Char30: 10 s em "Boss: looking for Soul of Snake Demon" com ele ja morto): a saida 178 nasce quando ele morre
 	if p.fim then return cy ~= nil and cy > 166 and table.getn(WBOT_RotaObjs(178)) == 0 end
 	local F = WBOT_KillFalta(agora, rota.kill)
+	if p.limpa then return i >= (R.iniI or 1) and next(F.falta) ~= nil end   -- v3.26: so na ida
 	if p.res and not F.lido then return false end
 	for _, t in ipairs(p.m or {}) do if F.falta[t] then return true end end
 	return false
@@ -443,7 +452,7 @@ function WBOT_KillPerto(agora, R, rota, de, ate, cy)
 	local dist
 	for k = de, ate do
 		local p = rota[k]
-		if p.k and not p.apos and not p.ver and WBOT_KillPrecisa(agora, R, rota, k, cy) then
+		if p.k and not p.apos and not p.ver and not p.limpa and WBOT_KillPrecisa(agora, R, rota, k, cy) then
 			dist = dist or (x and WBOT_KillDist(rota.kill.cena, x, y))
 			local d = dist and dist(p[1], p[2])
 			if d and d <= WBOT_KILL_ANTES_TP then return k end
@@ -460,7 +469,7 @@ function WBOT_KillInicio(agora, R, rota, M, cy)
 	local function lista()
 		local L = {}
 		for i, p in ipairs(rota) do
-			if p.k and not p.apos and not p.fim and not p.ver and WBOT_KillPrecisa(agora, R, rota, i, cy) then
+			if p.k and not p.apos and not p.fim and not p.ver and not p.limpa and WBOT_KillPrecisa(agora, R, rota, i, cy) then
 				table.insert(L, i)
 				if p.npc and K.portas and K.portas[p.npc] then break end   -- o resto fica depois da porta
 			end
@@ -504,6 +513,16 @@ function WBOT_KillInicio(agora, R, rota, M, cy)
 	if R.transp then ini = WBOT_KillPerto(agora, R, rota, 1, R.transp - 1, cy) or R.transp end
 	if R.ver and ini and rota[ini].npc and rota[ini - 1] and rota[ini - 1].ver then ini = ini - 1 end
 	if ini == nil then return end
+	-- v3.26: os mobs do caminho de volta entram so se ficam no caminho daqui ate o primeiro ponto
+	local di = dist and ini == L[1] and dist(rota[ini][1], rota[ini][2])
+	local dp
+	for k = 1, di and ini - 1 or 0 do
+		if rota[k].limpa and WBOT_KillPrecisa(agora, R, rota, k, cy) then
+			dp = dp or WBOT_KillDist(K.cena, rota[ini][1], rota[ini][2])
+			local a, b = dist(rota[k][1], rota[k][2]), dp and dp(rota[k][1], rota[k][2])
+			if a and b and a + b <= di + WBOT_KILL_LONGE then ini = k break end
+		end
+	end
 	R.i, R.iniI = ini, ini
 	WBOT_Log(string.format("CAVE quest: starting at point %d/%d (%s) from %d,%d", ini, n, tostring(rota[ini].nome or rota[ini].npc), x, y))
 end
@@ -540,6 +559,10 @@ end
 -- o mob com este nome ainda serve para alguem?
 function WBOT_KillNomeQuer(agora, K, nome)
 	if nome == nil then return false end
+	local lp = WBOT.killLimpa   -- v3.26: no ponto de limpeza os mobs dele tambem servem
+	if lp and agora < lp[2] then
+		for _, t in ipairs(lp[1]) do if string.find(tostring(nome), K.limpaNome[t], 1, true) then return true end end
+	end
 	local F = WBOT_KillFalta(agora, K)
 	for _, a in ipairs(K.alvos) do
 		if F.falta[a[1]] and string.find(tostring(nome), a[2], 1, true) then return true end
@@ -553,8 +576,8 @@ function WBOT_KillAlvo(agora, K, p)
 	WBOT.killAlvoProx = agora + 0.4
 	local F = WBOT_KillFalta(agora, K)
 	local melhor, md, longe
-	for _, t in ipairs(p.m or {}) do
-		if F.falta[t] then
+	for _, t in ipairs(p.limpa or p.m or {}) do
+		if p.limpa or F.falta[t] then
 			for _, oid in ipairs(WBOT_RotaObjs(t)) do
 				if ((WBOT.ignorados and WBOT.ignorados[oid]) or 0) <= agora and not (WBOT.rotaLonge and WBOT.rotaLonge[oid]) then
 					pcall(WBOT_AlvoSet, oid)
@@ -582,8 +605,8 @@ end
 WBOT_KILL_COLADO = 110      -- distancia do jogo (~5): corpo a corpo
 function WBOT_DiretaLarga(agora, R, rota, id, nome, hp, cx, cy, atacado, noPonto)
 	if R.foraPonto ~= R.i then      -- outro ponto: dali o mob pode ser alcancavel
-		for oid in pairs(R.fora or {}) do WBOT.ignorados[oid] = nil end
-		R.fora, R.foraPonto, R.preso = {}, R.i, nil
+		for _, ov in ipairs(WBOT_IdLista(R.fora)) do WBOT.ignorados[ov[1]] = nil end
+		R.fora, R.foraPonto, R.preso = WBOT_TabId(), R.i, nil
 	end
 	if R.fora[id] and (WBOT.ignorados[id] or 0) > agora then return true end
 	local d = WBOT_AlvoDist()
@@ -595,6 +618,7 @@ function WBOT_DiretaLarga(agora, R, rota, id, nome, hp, cx, cy, atacado, noPonto
 		R.preso = cx and {id = id, hp = hp, x = cx, y = cy, t = agora} or nil
 		return false
 	end
+	if agora - (WBOT.ultAtacar or -9) > 1 then P.t = agora; return false end   -- v2.287: parado sem estar atacando nao e prova
 	if d == nil or d <= WBOT_KILL_PRESO_D or agora - P.t < WBOT_KILL_PRESO then return false end
 	-- v2.244 (log do Char30 16:16:21: "cannot reach Green Robe Master (game distance 79)" lutando com ele: 1 min parado apanhando):
 	-- corpo a corpo e apanhando = alcanco sim, ele so esquivou / bloqueou
@@ -610,6 +634,7 @@ end
 -- no ponto de caca: true = parado aqui; false = a caca ataca; nil = grupo limpo, pode seguir
 function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
 	local K = rota.kill
+	if p.limpa then WBOT.killLimpa = {p.limpa, agora + 2} end
 	if WBOT_FollowLootPendente() then R.alvo = agora; return false end
 	if p.fala then return WBOT_BvPonto(agora, R, rota, p) end   -- v2.281
 	if lider and R.killEsperou ~= R.i then
@@ -627,6 +652,7 @@ function WBOT_KillPonto(agora, R, rota, cena, p, membros, lider)
 	if agora - math.max(R.chegou or agora, R.alvo or 0) < WBOT_KILL_VAZIO then
 		local v
 		for _, t in ipairs(p.m or {}) do v = v or F.falta[t] end
+		if p.limpa then WBOT_Estado("Cave: clearing the way back (" .. tostring(p.nome) .. ")"); return true end
 		WBOT_Estado((K.passos and "Quests: " or "Guild quest: ") .. tostring(p.nome) .. (v and (" " .. v[1] .. "/" .. v[2] .. " " .. v[3]) or ""))
 		return true
 	end

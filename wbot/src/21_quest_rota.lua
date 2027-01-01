@@ -10,6 +10,8 @@ WBOT_QPROX_FALAS = 8         -- vezes que abre o dialogo do NPC
 WBOT_QPROX_ACEITAR = 15      -- s esperando uma quest entrar na lista depois do clique
 
 function WBOT_QProxLigado()
+	local m = WBOT_QModo()
+	if m == "moon" or m == "rep" then return false end   -- v3.24: so as daquele tipo
 	return WBOT_GetCfg("WBotQProx") == "1"
 end
 
@@ -84,7 +86,7 @@ function WBOT_QObjTipos(id)
 	local rel = WBOT_QRELAC and WBOT_QRELAC[id]
 	if rel == 2 then por("escolta") elseif rel == 3 then por("captura") elseif rel == 5 then por("sneak") end
 	if (WBOT_QDUELO and WBOT_QDUELO[id]) then por("duelo") elseif rel == 4 then por("semdados") end
-	if WBOT_QCOLETA and WBOT_QCOLETA[id] then por("chao") end
+	if WBOT_QCOLETA and WBOT_QCOLETA[id] and not WBOT_MoonEh(id) then por("chao") end   -- v3.15: a 1436 cai de monstro
 	if WBOT_QFALAR and WBOT_QFALAR[id] then por("fala") end
 	for _, lst in pairs(WBOT_CAVE_FALAR or {}) do
 		for _, e in ipairs(lst) do if e[1] == id then por("fala") end end
@@ -162,6 +164,77 @@ function WBOT_QNpcIgnorado(tipo, nome)
 	return nil
 end
 
+-- ===== v3.12 (pedido do usuario, print da Flower Faerie de Moon Dragon Village): NPC de quests de amizade. As quests dele
+-- so sao pegas em time e com alguem do time na lista de amigos; fora disso e como se o NPC nao existisse. Tipo
+-- desmarcado (2536/2537 = scenario, 2571 = elite) continua fora. 2568/2569 pedem a relacao Close Friend ja feita
+-- (task.dat RelationMemberCnt(1)>=1 / RelationMinIntimateByType(1)>=10). 2944-2946 (diarias) cobram 5, 10 e 15 de ouro:
+-- o bot nunca pega sozinho. Quest ja aceita e marcada no painel continua sendo feita.
+WBOT_Q_NPCS_AMIGO = {[8408] = "Flower Faerie"}
+-- sem XP e repetiveis (sobem a relacao): fora da regra do "sem XP", mas o bot pega cada uma so uma vez por carga
+WBOT_Q_AMIGO_BOSS = {[2536] = 1, [2537] = 1, [2571] = 1}
+WBOT_Q_RELACAO = {[2568] = 1, [2569] = 1}
+WBOT_Q_PAGA = {[2944] = 1, [2945] = 1, [2946] = 1}
+
+-- nomes dos amigos e de quem tem relacao comigo (janela Friends: frm_friends_ex.lua oficial)
+function WBOT_QAmigos()
+	local ami, rel = {}, {}
+	if uiConnectionGetConnectionList and uiConnectionGetConnectionInfoByEvId then
+		local ok, l = pcall(uiConnectionGetConnectionList, EV_CONNECTION_FRIEND)
+		if ok and type(l) == "table" then
+			for _, id in pairs(l) do
+				local okI, nome = pcall(uiConnectionGetConnectionInfoByEvId, id)
+				if okI and nome ~= nil then ami[tostring(nome)] = true end
+			end
+		end
+	end
+	if uiRelationGetMyInfo then
+		local ok, l = pcall(uiRelationGetMyInfo)
+		if ok and type(l) == "table" then
+			for _, v in pairs(l) do
+				if type(v) == "table" and v.Name and v.Relation and v.Relation ~= 0 then
+					ami[tostring(v.Name)], rel[tostring(v.Name)] = true, true
+				end
+			end
+		end
+	end
+	return ami, rel
+end
+
+-- alguem online do meu time e amigo? 2o valor: tem relacao (Close Friend ou mais)
+function WBOT_QTimeAmigo()
+	local agora = WBOT_Agora()
+	local C = WBOT.qAmigo
+	if C == nil or agora >= C.prox or agora < C.prox - 5 then
+		C = {prox = agora + 5, ami = false, rel = false}
+		local M = WBOT_ReconMembros()
+		if table.getn(M) > 0 then
+			local ami, rel = WBOT_QAmigos()
+			for _, m in ipairs(M) do
+				if m.online and ami[m.nome] then C.ami = true end
+				if m.online and rel[m.nome] then C.rel = true end
+			end
+		end
+		WBOT.qAmigo = C
+	end
+	return C.ami, C.rel
+end
+
+-- motivo para nao PEGAR a quest agora, ou nil
+function WBOT_QSoAmigo(id)
+	if id == nil then return nil end
+	local bl = WBOT_QBloqQuest(id)
+	if bl then return bl .. ": blocked by you" end
+	if WBOT_Q_PAGA[id] then return "costs gold every day" end
+	local r = WBOT_QROTA and WBOT_QROTA[id]
+	local d = WBOT_QDADOR and WBOT_QDADOR[id]
+	local npc = (r and (WBOT_Q_NPCS_AMIGO[r[7]] or WBOT_Q_NPCS_AMIGO[r[8]])) or (d and WBOT_Q_NPCS_AMIGO[d[1]])
+	if not npc then return nil end
+	local ami, rel = WBOT_QTimeAmigo()
+	if not ami then return npc .. ": only in a team with a friend" end
+	if WBOT_Q_RELACAO[id] and not rel then return npc .. ": needs a Close Friend in the team" end
+	return nil
+end
+
 function WBOT_QPontoIgnorado(c, x, y)
 	if c == nil or x == nil or y == nil or WBOT_ZONAS == nil then return nil end
 	for _, id in ipairs(WBOT_Q_ZONAS_IGNORAR) do
@@ -228,6 +301,7 @@ end
 
 function WBOT_QProxTipoOk(id, texto, noNpc)
 	if WBOT_QZonaIgnorada(id) then return false end   -- v2.79
+	if WBOT_QSoAmigo(id) then return false end   -- v3.12
 	if WBOT_QNivelOk(id) == false then return false end   -- v1.158
 	if WBOT_QObjBloqueado(id) then return false end   -- v2.134: tipo de objetivo desmarcado (antes v2.19: item no chao sempre fora)
 	-- v2.125 (print do usuario: pegou o Mysterious Altar (scenario) com Scenario desmarcado): a cadeia so passa por cima
@@ -239,6 +313,7 @@ function WBOT_QProxTipoOk(id, texto, noNpc)
 	end
 	-- v1.187: quest de troca (item que nao se consegue no caminho, ex. 50 Illustration para o Mount Admin) ou sem XP:
 	-- nem a rota nem o "Take next quests" pegam
+	if WBOT_Q_AMIGO_BOSS[id] then return not (WBOT.qAmigoVez or {})[id] and WBOT_QTipoMarcado(id, texto) end   -- v3.12
 	if WBOT_QFORA and WBOT_QFORA[id] then return false end
 	return WBOT_QTipoMarcado(id, texto)
 end
@@ -261,7 +336,7 @@ end
 
 function WBOT_QProxComecar(npc)
 	if not WBOT_QProxLigado() or npc == nil then return end
-	if WBOT_QNpcIgnorado(npc[5], npc[4]) then return end   -- v2.100
+	if WBOT_QNpcIgnorado(npc[5], npc[4]) or WBOT_QBloqTem(npc[5], npc[4]) then return end   -- v2.100, v3.12
 	if WBOT_SouMembroTime() then return end   -- v2.88
 	if (WBOT.followQAte or 0) > WBOT_Agora() then return end   -- v2.94
 	local agora = WBOT_Agora()
@@ -272,6 +347,7 @@ end
 function WBOT_QProxMotivo(id)
 	local z, b = WBOT_QZonaIgnorada(id), WBOT_QObjBloqueado(id)
 	if z then return "ignored: " .. tostring(z) end
+	if WBOT_QSoAmigo(id) then return WBOT_QSoAmigo(id) end
 	if WBOT_QNivelOk(id) == false then return "level too high" end
 	if b then return tostring(b) end
 	if WBOT_QFORA and WBOT_QFORA[id] then return "no XP / trade" end
@@ -292,6 +368,7 @@ function WBOT_QProxDialogo(texto)
 			if tx == nil then _, _, tx = string.find(texto, 'text="([^"]*)"[^>]-hlink="String:task:TryAccept%?id=' .. id .. '"') end
 			if WBOT_QProxTipoOk(id, tx, true) then
 				px.tentou[id] = true
+				if WBOT_Q_AMIGO_BOSS[id] then WBOT.qAmigoVez = WBOT.qAmigoVez or {}; WBOT.qAmigoVez[id] = true end   -- v3.12
 				px.id, px.idAte = id, WBOT_Agora() + WBOT_QPROX_ACEITAR
 				WBOT.qNomes = WBOT.qNomes or {}
 				WBOT.qNomes[id] = tx
@@ -360,7 +437,7 @@ function WBOT_QProximas(agora)
 			if px.alvo then
 				WBOT.qProx = nil; WBOT.rotaAtual = nil
 				-- v2.80: pega tambem as quests muito perto antes de ir fazer (v2.88: nao no membro do time)
-				if not px.sync and not WBOT_SouMembroTime(agora) then WBOT_RotaQMais(agora, px) end
+				if not px.sync and not px.moon and not WBOT_SouMembroTime(agora) then WBOT_RotaQMais(agora, px) end
 				return true
 			end
 			px.id = nil
@@ -377,7 +454,8 @@ function WBOT_QProximas(agora)
 		return true
 	end
 	if px.falas >= WBOT_QPROX_FALAS then
-		if px.alvo then WBOT_RotaQPular(px.alvo, "NPC did not offer it") end   -- v1.112
+		if px.moon then WBOT_MoonFalhou("the board did not open")   -- v3.15
+		elseif px.alvo then WBOT_RotaQPular(px.alvo, "NPC did not offer it") end   -- v1.112
 		WBOT.qProx = nil
 		return false
 	end
@@ -395,8 +473,8 @@ function WBOT_QProximas(agora)
 	else
 		px.chegouSem = px.chegouSem or agora
 		if agora - px.chegouSem >= WBOT_NPC_AUS_ESPERA then
-			WBOT_NpcAusenteMarcar(px.npc[5], px.npc[4])
-			if px.alvo then WBOT_RotaQPular(px.alvo, "NPC " .. tostring(px.npc[4]) .. " is not here") end
+			if px.moon then WBOT_MoonFalhou("board not found") else WBOT_NpcAusenteMarcar(px.npc[5], px.npc[4]) end
+			if px.alvo and not px.moon then WBOT_RotaQPular(px.alvo, "NPC " .. tostring(px.npc[4]) .. " is not here") end
 			WBOT.qProx = nil
 			return false
 		end
@@ -470,13 +548,9 @@ function WBOT_NpcPresente(tipo, nome)
 	return false
 end
 
--- v1.128: "Prefer current map" (marcada se nunca mexida): so vai a outro mapa quando nao ha quest neste
-function WBOT_RotaLocal()
-	return WBOT_GetCfg("WBotQRotaLocal") ~= "0"
-end
-
+-- v3.24: a rota e o botao "Start route" (antes uma caixa que tambem valia no Start quests)
 function WBOT_RotaQLigado()
-	return WBOT_GetCfg("WBotQRota") == "1"
+	return WBOT_QModo() == "rota"
 end
 
 function WBOT_RotaQPular(id, motivo)
@@ -622,6 +696,15 @@ end
 -- nao pergunta de novo por WBOT_ROTA_PERGUNTA_PULAR s.
 WBOT_ROTA_PERGUNTA = 300
 WBOT_ROTA_PERGUNTA_PULAR = 3600
+-- v3.17: quem da, quem recebe e os alvos ficam em lugar aonde da para ir (o bot ainda nao pega o voo das ilhas)?
+function WBOT_RotaQChega(c, x, y, a, e, al)
+	if not WBOT_Alcanca(c, x, y, a[2], a[3], a[4]) or not WBOT_Alcanca(c, x, y, e[2], e[3], e[4]) then return false end
+	for i = 1, table.getn(al or {}), 4 do
+		if not WBOT_Alcanca(c, x, y, al[i], al[i + 1], al[i + 2]) then return false end
+	end
+	return true
+end
+
 function WBOT_RotaQEscolher(agora, perto, soZona)
 	if WBOT_QROTA == nil or WBOT_QROTA_NPC == nil then return nil end
 	local lv = tonumber((uiGetMyInfo("Exp")))
@@ -650,6 +733,7 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 			if a and perto and not WBOT_RotaQPerto(id, q, a, perto) then a = nil end   -- v2.80
 			-- v2.108: mapa sem caminho daqui (visto ao tentar ir)
 			if a and e and (WBOT_MapaSemCaminho(c, a[2], agora) or WBOT_MapaSemCaminho(c, e[2], agora)) then a = nil end
+			if a and e and not WBOT_RotaQChega(c, x, y, a, e, q[9]) then a = nil end   -- v3.17: ilhas do world2
 			if a and e and (uiTaskIsFinished(id) ~= true or (WBOT_QRepetivel(id) and pg ~= nil)) then
 				local ok = true
 				for _, pre in ipairs(q[6]) do
@@ -692,7 +776,7 @@ function WBOT_RotaQEscolher(agora, perto, soZona)
 		local md = nil
 		for id, pg in pairs(podem) do
 			if not aceitas[id] and not des[id] and (WBOT.rotaPular[id] or 0) <= agora and WBOT_QProxTipoOk(id) and pg[1] and pg[2]
-					and not WBOT_MapaSemCaminho(c, pg[1], agora)
+					and not WBOT_MapaSemCaminho(c, pg[1], agora) and WBOT_Alcanca(c, x, y, pg[1], pg[2], pg[3])
 					and not WBOT_NpcAusente(pg[5]) and WBOT_QNivelOk(id) == true then   -- v1.128; v1.158: nivel conhecido
 				local dd = WBOT_RotaDist(c, x, y, pg[1], pg[2], pg[3])
 				if md == nil or dd < md then
@@ -776,7 +860,7 @@ end
 -- zona ignorada, item no chao, nivel alto e tipo desmarcado na QUEST ROUTE.
 function WBOT_QMesmoNpcOk(id, tx)
 	if WBOT_QUNICA == nil or WBOT_QUNICA[id] == nil then return false end
-	if WBOT_QZonaIgnorada(id) or WBOT_QObjBloqueado(id) then return false end
+	if WBOT_QZonaIgnorada(id) or WBOT_QObjBloqueado(id) or WBOT_QSoAmigo(id) then return false end
 	if WBOT_QNivelOk(id) == false then return false end
 	if WBOT_QCadeia(id) then return true end   -- v2.89
 	return WBOT_QTipoMarcado(id, tx)
@@ -807,14 +891,15 @@ end
 
 -- dialogo do NPC da rota: so a quest escolhida
 function WBOT_RotaQDialogo(px, texto)
-	if not px.sync and not WBOT_SouMembroTime() and WBOT_RotaQMesmoNpc(px, texto) then return true end   -- v2.84 (v2.88: nao no membro)
+	if px.moon then WBOT_MoonDialogo(px, texto) end   -- v3.15
+	if not px.sync and not px.moon and not WBOT_SouMembroTime() and WBOT_RotaQMesmoNpc(px, texto) then return true end   -- v2.84 (v2.88: nao no membro)
 	local id = px.alvo
 	local _, _, la = string.find(texto, 'hlink="String:(task:TryAccept%?id=' .. id .. '[^%d][^"]*)"')
 	if la == nil then _, _, la = string.find(texto, 'hlink="String:(task:TryAccept%?id=' .. id .. ')"') end
 	if la == nil then
 		px.semAlvo = (px.semAlvo or 0) + 1
 		if px.semAlvo >= 2 then
-			WBOT_RotaQPular(id, "not offered")
+			if px.moon then WBOT_MoonNaoTem() else WBOT_RotaQPular(id, "not offered") end
 			if px.follow and WBOT_FollowRecusa then WBOT_FollowRecusa(id) end   -- v2.140
 			-- v2.93: com quest pronta por entregar (pode ser o pre-requisito) tenta de novo logo
 			if px.sync and WBOT.syncPular then
@@ -843,25 +928,182 @@ end
 -- v2.5: a secao QUEST ROUTE e uma coluna fixa da pagina Quest (o minimizar da v1.129 saiu)
 
 function WBOT_RotaPlay()
-	if WBOT.ligado then
-		-- v1.129: so o botao que ligou para (ligado pelo "Start quests" ou pelo Start da janela: Play nao faz nada)
-		if not WBOT.qPorRota then
-			WBOT_Estado("Running: use the Stop button that started it")
-			return
-		end
-		WBOT_Desligar("Stopped")
-		return
-	end
-	WBOT_SetCfg("WBotQRota", "1")
-	local cb = WBOT_QFilho("cbQRota")
-	if cb then cb:SetChecked(true) end
 	local algum = false
 	for _, k in ipairs({"WBotQPxS", "WBotQPxE", "WBotQPxM", "WBotQPxO"}) do
 		if WBOT_GetCfg(k) == "1" then algum = true end
 	end
 	if not algum then
-		WBOT_Estado("Check at least one quest type")
+		WBOT_QRecusa("New quests: check at least one type (Common, Elite...)", "lbQRota")
 		return
 	end
 	WBOT_QLigarDesligar(true)
+end
+
+-- ===== v3.12 (pedido do usuario): NPCs bloqueados pelo jogador (aba Quest, "BLOCKED NPCS") =====
+-- Quest que um NPC bloqueado da ou recebe nunca e PEGA pelo bot (rota, "Next quests", mesmo NPC, time, Follow, repetir).
+-- "Block target" = o NPC selecionado; "Block route" = para onde o bot vai agora: indo pegar quest = bloqueia o NPC; fazendo
+-- ou entregando uma quest = desmarca essa quest. Quest ja aceita e marcada continua sendo feita. WBotQBloq = "tipo~nome;..."
+function WBOT_QBloqLer()
+	local v = WBOT_GetCfg("WBotQBloq") or ""
+	local C = WBOT.qBloq
+	if C and C.v == v then return C.l end
+	local l = {}
+	for t, n in WBOT_Itera(v, "(%d+)~([^;]*)") do table.insert(l, {tonumber(t), n}) end
+	WBOT.qBloq = {v = v, l = l}
+	return l
+end
+
+function WBOT_QBloqGravar(l)
+	local p = {}
+	for _, b in ipairs(l) do table.insert(p, b[1] .. "~" .. b[2]) end
+	WBOT_SetCfg("WBotQBloq", table.concat(p, ";"))
+	WBOT.qBloq = nil
+	WBOT_QBloqDesenhar()
+end
+
+-- nome do bloqueio que vale para esse NPC, ou nil (com o tipo dos dois lados vale o tipo: ha NPCs com o mesmo nome)
+function WBOT_QBloqTem(tipo, nome)
+	for _, b in ipairs(WBOT_QBloqLer()) do
+		if b[1] ~= 0 and tipo and tipo ~= 0 then
+			if b[1] == tipo then return b[2] end
+		elseif nome and WBOT_QNomeBase(nome) == WBOT_QNomeBase(b[2]) then return b[2] end
+	end
+	return nil
+end
+
+function WBOT_QBloqQuest(id)
+	if id == nil or table.getn(WBOT_QBloqLer()) == 0 then return nil end
+	local r, d, q = WBOT_QROTA and WBOT_QROTA[id], WBOT_QDADOR and WBOT_QDADOR[id], WBOT_QDADOS and WBOT_QDADOS[id]
+	if r then
+		for _, tp in ipairs({r[7], r[8]}) do
+			local n = WBOT_QROTA_NPC and WBOT_QROTA_NPC[tp]
+			local b = WBOT_QBloqTem(tp, n and n[1])
+			if b then return b end
+		end
+	end
+	return (d and WBOT_QBloqTem(d[1], d[2])) or (q and q.e and WBOT_QBloqTem(q.e[1], q.e[2])) or nil
+end
+
+-- tipo do NPC de quest com esse nome mais perto de mim (nas tabelas), ou nil
+function WBOT_QBloqTipo(nome)
+	local c, x, y = WBOT_Posicao()
+	local base, melhor, md = WBOT_QNomeBase(nome), nil, nil
+	local function ve(tp, n, nc, nx, ny)
+		if tp == nil or n == nil or nc ~= c or x == nil or WBOT_QNomeBase(n) ~= base then return end
+		local d = (nx - x) * (nx - x) + (ny - y) * (ny - y)
+		if md == nil or d < md then melhor, md = tp, d end
+	end
+	for tp, n in pairs(WBOT_QROTA_NPC or {}) do ve(tp, n[1], n[2], n[3], n[4]) end
+	for _, d in pairs(WBOT_QDADOR or {}) do ve(d[1], d[2], d[3], d[4], d[5]) end
+	return melhor
+end
+
+function WBOT_QBloqPor(tipo, nome)
+	nome = string.gsub(string.gsub(tostring(nome or ""), "[;~%c]", ""), "%s*%(.*$", "")
+	if nome == "" then return false end
+	if WBOT_QBloqTem(tipo, nome) then
+		uiClientMsg("WBOT: " .. nome .. " is already blocked.", true)
+		return false
+	end
+	local l = {}
+	for _, b in ipairs(WBOT_QBloqLer()) do table.insert(l, b) end
+	table.insert(l, {tonumber(tipo) or 0, nome})
+	WBOT_QBloqGravar(l)
+	uiClientMsg("WBOT: " .. nome .. " blocked, no more quests from this NPC.", true)
+	if WBOT_Log then pcall(WBOT_Log, "QUEST NPC blocked: " .. nome .. " (" .. tostring(tipo) .. ")") end
+	-- indo ate ele pegar quest: larga a ida
+	local px = WBOT.qProx
+	if px and px.npc and WBOT_QBloqTem(px.npc[5], px.npc[4]) then WBOT_QBloqLargar() end
+	return true
+end
+
+function WBOT_QBloqLargar()
+	local px = WBOT.qProx
+	if px and px.alvo and not px.sync then WBOT_RotaQPular(px.alvo, "blocked by you") end
+	WBOT.qProx, WBOT.rotaAtual, WBOT.qClicarLink, WBOT.qReaceitar = nil, nil, nil, nil
+	if WBOT.follow then WBOT.follow.tele, WBOT.follow.plano, WBOT.follow.qDest = nil, nil, nil end
+	WBOT.qIndo = nil
+	WBOT_IrFim()
+	local c, x, y = WBOT_Posicao()
+	if WBOT.ligado and x then pcall(WBOT_Andar, "bloq:parar", c, x, y) end   -- o caminho ja pedido continuaria
+	WBOT_Estado("Route blocked")
+end
+
+function WBOT_QBloqAlvo()
+	local id, nome = WBOT_AlvoDoJogador()   -- o que o jogador selecionou, mesmo que o bot o tenha largado
+	if id == nil or id == 0 or nome == nil or nome == "" then
+		uiClientMsg("WBOT: select the NPC first, then click Block target.", true)
+		return
+	end
+	local tipo = WBOT_QBloqTipo(nome)
+	if tipo == nil and (WBOT_IdAmigo(id) or WBOT_BestFicha(nome) ~= nil) then
+		uiClientMsg("WBOT: " .. tostring(nome) .. " is not a quest NPC.", true)
+		return
+	end
+	WBOT_QBloqPor(tipo, nome)
+end
+
+function WBOT_QBloqRota()
+	local px = WBOT.qProx or (WBOT.qReaceitar and WBOT.qReaceitar.npc and WBOT.qReaceitar)
+	if WBOT.ligado and px and px.npc then
+		local n = px.npc
+		if not WBOT_QBloqPor(n[5] or WBOT_QBloqTipo(n[4]), n[4]) then WBOT_QBloqLargar() end
+		return
+	end
+	local q = WBOT.ligado and WBOT.modoQuest and (WBOT.qEntregando or WBOT.qAtual)
+	if type(q) ~= "number" then
+		uiClientMsg("WBOT: the bot is not going to any quest now.", true)
+		return
+	end
+	local nome = tostring((WBOT.qNomes or {})[q] or q)
+	for _, v in ipairs(WBOT_QLista()) do if v[1] == q then nome = tostring(v[2] or nome) end end
+	WBOT.qSel = WBOT.qSel or {}
+	WBOT.qSel[q] = nil
+	WBOT_QSalvarSelG()
+	local des = WBOT_QDesCarregar()
+	des[q] = true
+	local p = {}
+	for k in pairs(des) do table.insert(p, tostring(k)) end
+	WBOT_SetCfg("WBotQDes", table.concat(p, ","))
+	WBOT.qLutaAntes, WBOT.qAtual, WBOT.qNoPonto, WBOT.qProg, WBOT.qEntregando, WBOT.qConcluir = nil, nil, nil, nil, nil, nil
+	WBOT_QBloqLargar()
+	pcall(WBOT_QDesenhar)
+	uiClientMsg("WBOT: quest " .. nome .. " unchecked, the bot will not go there.", true)
+	if WBOT_Log then pcall(WBOT_Log, "QUEST " .. q .. " unchecked by Block route") end
+end
+
+WBOT_Q_BLOQ_LINHAS = 5
+function WBOT_QBloqTirar(i)
+	local l = {}
+	local k = (WBOT.qBloqPag or 0) * WBOT_Q_BLOQ_LINHAS + i
+	for j, b in ipairs(WBOT_QBloqLer()) do
+		if j ~= k then table.insert(l, b) else uiClientMsg("WBOT: " .. b[2] .. " unblocked.", true) end
+	end
+	WBOT_QBloqGravar(l)
+end
+
+function WBOT_QBloqMais()
+	WBOT.qBloqPag = (WBOT.qBloqPag or 0) + 1
+	WBOT_QBloqDesenhar()
+end
+
+function WBOT_QBloqDesenhar()
+	local l = WBOT_QBloqLer()
+	local n = table.getn(l)
+	local pags = math.max(1, math.ceil(n / WBOT_Q_BLOQ_LINHAS))
+	if (WBOT.qBloqPag or 0) >= pags then WBOT.qBloqPag = 0 end
+	local function v(nome, sim)
+		local w = WBOT_QFilho(nome)
+		if w then if sim then w:Show() else w:Hide() end end
+		return w
+	end
+	for i = 1, WBOT_Q_BLOQ_LINHAS do
+		local b = l[(WBOT.qBloqPag or 0) * WBOT_Q_BLOQ_LINHAS + i]
+		local w = v("lbQBl" .. i, b ~= nil)
+		if w and b then w:SetText(b[2]) end
+		v("btQBl" .. i, b ~= nil)
+	end
+	v("lbQBlVazio", n == 0)
+	local m = v("btQBlMais", pags > 1)
+	if m then m:SetText("More " .. ((WBOT.qBloqPag or 0) + 1) .. "/" .. pags) end
 end

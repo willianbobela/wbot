@@ -8,7 +8,7 @@
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "2.281"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "3.26"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 -- v2.177: o -wbotr recarrega com o bot parado; se estava ligado, o tick liga de novo (o Char6 parou de cacar
@@ -19,7 +19,36 @@ if WLOGIN_RELIGAR and WLOGIN_RELIGAR.t and os and os.time and os.time() - WLOGIN
 -- v2.234: "Reset" do menu do time (54_ordens): liga mesmo se estava parado
 if WBOT_ORDEM_RELIGAR and os and os.time and os.time() - WBOT_ORDEM_RELIGAR.t < 30 then WBOT_RELIGAR = WBOT_ORDEM_RELIGAR end   -- @carga-anterior
 WBOT_ORDEM_RELIGAR = nil
-if WBOT and WBOT.ligado then WBOT_RELIGAR = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay} end   -- @carga-anterior
+if WBOT and WBOT.ligado then WBOT_RELIGAR = {quest = WBOT.modoQuest, rota = WBOT.qPorRota, soFay = WBOT.soFay, semCave = WBOT.caveRun == nil} end   -- @carga-anterior
+
+-- v3.25 (client travado: Char40 01/01 09:28, Char26, Char29, Char39): o jogo troca a precisao da conta do processador
+-- (simples ao desenhar, dupla no resto). O Lua 5.0 soma 1 ao numero para achar o lugar dele na tabela; com numero maior
+-- que 16777216 (id de mob, item, jogador) a soma da valores diferentes em cada modo: o mesmo id entra duas vezes e o
+-- pairs volta para a mesma chave para sempre. Tabela com id de objeto como chave = WBOT_TabId() (guarda a chave como
+-- texto) e, para percorrer, WBOT_IdLista(t) = {{id, valor}, ...}. Nunca pairs direto numa tabela dessas.
+function WBOT_TabId()
+	local val, ids = {}, {}
+	return setmetatable({}, {
+		val = val, ids = ids,
+		__index = function(_, k)
+			if k == nil then return nil end
+			return val["i" .. tostring(k)]
+		end,
+		__newindex = function(_, k, v)
+			local s = "i" .. tostring(k)
+			val[s] = v
+			if v ~= nil then ids[s] = k else ids[s] = nil end
+		end,
+	})
+end
+
+function WBOT_IdLista(t)
+	local r = {}
+	local m = t and getmetatable(t)
+	if m == nil or m.ids == nil then return r end
+	for s, id in pairs(m.ids) do table.insert(r, {id, m.val[s]}) end
+	return r
+end
 
 WBOT = {
 	ligado = false,
@@ -36,7 +65,7 @@ WBOT = {
 	qProxFalar = 0,          -- v2.22: falar com NPC (WBOT_QFalar) tambem fora do modo Quest (cave run, Follow)
 	semDescansoAte = 0,      -- depois de ser atacado no descanso, luta antes de descansar de novo
 	loot = nil,              -- corpo sendo saqueado pelo bot
-	lootados = {}, nLootados = 0,
+	lootados = WBOT_TabId(), nLootados = 0,
 }
 
 function WBOT_Agora()
@@ -93,24 +122,77 @@ function WBOT_CfgNome()
 	return tostring(nome)
 end
 
+-- ===== v3.8 (pedido do usuario: "o bot tem que diferenciar os mundos"): Char30, Char12, Char16... existem em mais de um
+-- mundo e dividiam o cfg e os arquivos entre os clients. Agora o nome do arquivo leva o mundo: wbot_luta_<nome>@<mundo>.txt,
+-- wbot_<nome>@<mundo>.cfg. O "(NEW)" / "[NEW]" do nome do mundo nao conta (White Horse [NEW] virou White Horse).
+-- Mundo: o da lista de mundos (WLOGIN_MUNDO_ATUAL); login na mao = o titulo da janela, que o WBOT.bat grava em
+-- ui/wbot_no_jogo.txt ("H hora" e "ficha personagem mundo"). Sem mundo (client Nimbus) = os nomes de antes.
+WBOT_MUNDO_VALE = 30
+function WBOT_MundoChave(w)
+	w = string.gsub(tostring(w or ""), "%s*[%[%(]%s*[Nn][Ee][Ww]%s*[%]%)]", "")
+	return (string.gsub(w, "[^%w]", "_"))
+end
+
+function WBOT_MundoAchar()
+	if WLOGIN_MUNDO_ATUAL ~= nil and WLOGIN_MUNDO_ATUAL ~= "" then return end
+	local r = WBOT and WBOT.relogio or 0
+	if WBOT_MUNDO_PROX and r < WBOT_MUNDO_PROX and WBOT_MUNDO_PROX - r < 5 then return end
+	WBOT_MUNDO_PROX = r + 2
+	if io == nil or io.open == nil or not (os and os.time) then return end
+	local eu = WBOT_CfgNome()
+	local ok, f = pcall(io.open, WBOT_CFG_DIR .. "wbot_no_jogo.txt", "r")
+	if not ok or f == nil then return end
+	local vale, ficha, nome, quantos = false, nil, nil, 0
+	for l in f:lines() do
+		local _, _, t = string.find(l, "^H\t(%d+)")
+		if t then vale = math.abs(os.time() - tonumber(t)) < WBOT_MUNDO_VALE end
+		local _, _, a, b, c = string.find(l, "^F\t([^\t]*)\t([^\t]*)\t([^\t\r]+)")
+		if a and b == eu then
+			if a ~= "" and WCONTA and a == WCONTA.ficha then ficha = c end
+			nome, quantos = c, quantos + 1
+		end
+	end
+	f:close()
+	if vale and eu then getfenv(0)["WLOGIN_MUNDO_ATUAL"] = ficha or (quantos == 1 and nome) or WLOGIN_MUNDO_ATUAL end
+end
+
+-- "@<mundo>" ou ""
+function WBOT_MundoSufixo()
+	WBOT_MundoAchar()
+	local w = WBOT_BestMundoNome and WBOT_BestMundoNome() or ""
+	if w == "" then return "" end
+	return "@" .. WBOT_MundoChave(w)
+end
+
+-- nome do personagem para nome de arquivo, ja com o mundo (os do time estao sempre no meu mundo)
+function WBOT_NomeArq(nome)
+	return string.gsub(tostring(nome), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end) .. WBOT_MundoSufixo()
+end
+
 function WBOT_CfgArquivo(nome)
 	-- so letras/numeros no nome do arquivo (o resto vira _xx)
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
-	return WBOT_CFG_DIR .. "wbot_" .. limpo .. ".cfg"
+	return WBOT_CFG_DIR .. "wbot_" .. WBOT_NomeArq(nome) .. ".cfg"
 end
 
 -- carrega o arquivo do personagem atual (troca de personagem = outro arquivo)
 function WBOT_CfgCarregar()
 	local nome = WBOT_CfgNome()
 	if nome == nil then return false end
-	if WBOT_CFG.dono == nome then return true end
-	WBOT_CFG.dono, WBOT_CFG.v, WBOT_CFG.arquivo = nome, {}, WBOT_CfgArquivo(nome)
+	local sfx = WBOT_MundoSufixo()
+	if WBOT_CFG.dono == nome .. sfx then return true end
+	if WBOT_CFG.dono ~= nil then WBOT.cfgTrocou = true end        -- o tick refaz a janela (WBOT_SaveJanela)
+	WBOT_CFG.dono, WBOT_CFG.v, WBOT_CFG.arquivo = nome .. sfx, {}, WBOT_CfgArquivo(nome)
 	if io == nil or io.open == nil then
 		WBOT_CFG.ok = false
 		return true
 	end
 	local ok, f = pcall(io.open, WBOT_CFG.arquivo, "r")
 	WBOT_CFG.ok = ok and true or false
+	local velho = false
+	if sfx ~= "" and ok and f == nil then          -- 1a vez neste mundo: comeca com o cfg de antes (sem mundo)
+		ok, f = pcall(io.open, WBOT_CFG_DIR .. "wbot_" .. string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end) .. ".cfg", "r")
+		velho = ok and f ~= nil
+	end
 	if ok and f then
 		for linha in f:lines() do
 			local _, _, k, v = string.find(linha, "^([%w_]+)=(.*)$")
@@ -120,6 +202,20 @@ function WBOT_CfgCarregar()
 			end
 		end
 		f:close()
+	end
+	if velho then
+		-- o cfg de antes era do personagem deste nome em OUTRO mundo: ficam as opcoes, saem quests, ponto de caca, armas...
+		local w = WBOT_CFG.v.WBotEntraMundo
+		if w == nil or w == "" then
+			local _, _, w2 = string.find(WBOT_CFG.v.WBotVivo or "", "^%d+;(.-);")
+			w = w2
+		end
+		if w and w ~= "" and "@" .. WBOT_MundoChave(w) ~= sfx and WBOT_SaveFora then
+			local fora = {}
+			for k, _ in pairs(WBOT_CFG.v) do if WBOT_SaveFora(k) then table.insert(fora, k) end end
+			for _, k in ipairs(fora) do WBOT_CFG.v[k] = nil end
+		end
+		WBOT_CfgGravar()
 	end
 	return true
 end
@@ -138,13 +234,16 @@ function WBOT_CfgGravar()
 	f:close()
 end
 
+-- v3.5: WBOT.cfgPor = opcoes trocadas so na memoria enquanto a lista "On start" do time roda (71_rotina); o cfg nao muda
 function WBOT_GetCfg(k)
+	if WBOT.cfgPor and WBOT.cfgPor[k] ~= nil then return WBOT.cfgPor[k] end
 	if WBOT_CfgCarregar() and WBOT_CFG.v[k] ~= nil then return WBOT_CFG.v[k] end
 	return uiGetUserConfig(k)
 end
 
 function WBOT_SetCfg(k, v)
 	v = string.gsub(tostring(v or ""), "[\r\n]", " ")
+	if WBOT.cfgPor and WBOT.cfgPor[k] ~= nil then WBOT.cfgPor[k] = v; return end
 	-- v1.37: o auto-salvar passa por aqui a cada 2 s para todos os campos; so chama o jogo / grava se mudou
 	if WBOT_CfgCarregar() then
 		if WBOT_CFG.v[k] == v then return end
@@ -171,13 +270,13 @@ end
 
 function WBOT_LogArquivo()
 	local nome = WBOT_CfgNome() or "sem_nome"
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(nome)
 	return WBOT_CFG_DIR .. "wbot_log_" .. limpo .. ".txt"
 end
 
 -- v1.180: o -wbotlog nao funciona no client oficial (nenhum wbot_log_* foi criado); estas linhas vao sempre para o
 -- arquivo do WBOT_FollowLog (estado do bot, rota da cave, quests, follow)
-WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET", "ASTAR", "RECON", "RUN", "ORDER", "GUILD", "LOOT", "GEAR"}
+WBOT_LOG_SEMPRE = {"FOLLOW", "STATE", "ROUTE", "CAVE", "QUEST", "LEAVE", "TRANSPORT", "LOOP", "WALK", "PICK", "ENC", "FAY", "NOFAY", "GUARD", "BAG", "AUCTION", "LOAD", "POT", "PET", "ASTAR", "RECON", "RUN", "ORDER", "GUILD", "LOOT", "GEAR", "TEAM memory", "TEAM list"}
 function WBOT_Log(txt)
 	local t0 = tostring(txt)
 	for _, pf in ipairs(WBOT_LOG_SEMPRE) do

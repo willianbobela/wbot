@@ -59,12 +59,7 @@ function WBOT_QPontoDepois()
 	WBOT.ini = {p[1], p[2], p[3]}
 	WBOT.voltando, WBOT.voltaLuta, WBOT.proxAndar = true, false, 0
 	if WBOT_IrFim then WBOT_IrFim() end
-	local f = WBOT_Form()
-	local pq = f and SAPI.GetChild(f, "wbQuest")
-	local bq = pq and SAPI.GetChild(pq, "btQLigar")
-	if bq then bq:SetText("Start quests") end
-	local bp = pq and SAPI.GetChild(pq, "btRotaPlay")   -- v1.113
-	if bp then bp:SetText("Play") end
+	WBOT_QBotoes()
 	WBOT_Estado("Quests done: going to hunt point")
 	return true
 end
@@ -114,7 +109,12 @@ end
 function WBOT_QFilho(nome)
 	local p = WBOT_QPainel()
 	if p == nil then return nil end
-	return SAPI.GetChild(p, nome)
+	local w = SAPI.GetChild(p, nome)
+	if w == nil then              -- v3.15: Quest > Filters
+		local p2 = SAPI.GetChild(WBOT_Form(), "wbQuest2")
+		w = p2 and SAPI.GetChild(p2, nome)
+	end
+	return w
 end
 
 function WBOT_QCarregarSel()
@@ -134,7 +134,26 @@ function WBOT_QSalvarSelG() WBOT_QSalvarSel() end   -- v1.111
 
 -- caixa "Repeat reputation quests" (WBotQRep): depois de entregar uma quest de reputacao que nao e diaria nem de uma
 -- vez so (campo r da WBOT_QDADOS), volta a quem a da e pega de novo
+-- linha da secao REPUTATION: o que o botao vai fazer
+function WBOT_QRepDesenhar()
+	local lb = WBOT_QFilho("lbQRepSt")
+	if lb == nil then return end
+	local m, a = {}, {}
+	for _, v in ipairs(WBOT_QLista()) do
+		if WBOT_QRepetivel(v[1]) then
+			table.insert(a, tostring(v[2]))
+			if WBOT.qSel and WBOT.qSel[v[1]] then table.insert(m, tostring(v[2])) end
+		end
+	end
+	local l = m[1] and m or a
+	local txt = table.concat(l, ", ")
+	if string.len(txt) > 46 then txt = string.sub(txt, 1, 44) .. ".." end
+	if txt == "" then txt = (WBOT_GetCfg("WBotQRepIds") or "") ~= "" and "None accepted: takes the last ones again" or "None accepted yet" end
+	lb:SetText(txt)
+end
+
 function WBOT_QRepetir()
+	if WBOT_QModo() == "rep" then return true end   -- v3.24: botao "Start reputation"
 	return WBOT_GetCfg("WBotQRep") == "1"   -- v1.77: de volta, agora com cliques de verdade (v1.66-1.76 desligado)
 end
 
@@ -201,17 +220,19 @@ function WBOT_QDesenhar()
 	local cl = WBOT_QFilho("cbQLider")   -- v2.221
 	if cl then cl:SetChecked(WBOT_QLiderLigado()) end
 	-- v1.49: CAVE
-	for _, par in ipairs({{"cbQProx", "WBotQProx"}, {"cbQPxS", "WBotQPxS"}, {"cbQPxE", "WBotQPxE"}, {"cbQPxO", "WBotQPxO"}, {"cbQPxM", "WBotQPxM"}, {"cbQRota", "WBotQRota"}}) do
+	for _, par in ipairs({{"cbQProx", "WBotQProx"}, {"cbQPxS", "WBotQPxS"}, {"cbQPxE", "WBotQPxE"}, {"cbQPxO", "WBotQPxO"}, {"cbQPxM", "WBotQPxM"}}) do
 		local cb = WBOT_QFilho(par[1])   -- v1.111
 		if cb then cb:SetChecked(WBOT_GetCfg(par[2]) == "1") end
 	end
-	local crl = WBOT_QFilho("cbQRotaLocal")   -- v1.128 (marcada se nunca mexida)
-	if crl then crl:SetChecked(WBOT_GetCfg("WBotQRotaLocal") ~= "0") end
+	pcall(WBOT_MoonDesenhar)   -- v3.15
+	pcall(WBOT_QRepDesenhar)
+	WBOT_QBotoes()
 	local crs = WBOT_QFilho("cbQRotaSel")   -- v1.117 (marcada se nunca mexida)
 	if crs then crs:SetChecked(WBOT_GetCfg("WBotQRotaSel") ~= "0") end
 	local cz = WBOT_QFilho("cbQMontaZona")   -- v1.74 (marcada se nunca mexida)
 	if cz then cz:SetChecked(WBOT_GetCfg("WBotQMontaZona") ~= "0") end
 	WBOT_QPontoMostrar()   -- v1.63
+	WBOT_QBloqDesenhar()   -- v3.12
 	WBOT_QObjCarregar()   -- v2.134
 	local ch = WBOT_Filho("cbCvHp")
 	if ch then ch:SetChecked(WBOT_GetCfg("WBotCvHpOn") == "1") end
@@ -578,7 +599,22 @@ function WBOT_QViagem(agora, loc, aPe)
 	end
 	local m = {c = loc[1], x = loc[2], y = loc[3], nome = tostring(loc[4] or "quest target")}
 	if dist > WBOT_FOLLOW_TELE_MIN then pcall(WBOT_EcoVigia, agora, c, x, y, loc[1]) end   -- v2.220
+	-- v3.17 (Char 30/12 20:27: ja em Moon Dragon, o bot insistia no teleporte planejado em Rattan e o levou embora):
+	-- troquei de mapa ou de lugar sem ser pela estacao planejada = o plano velho nao vale
+	local T, U = F.tele, F.qVi
+	if T and T.cIni then
+		local ep = WBOT_ESTACOES[T.para]
+		local naChegada = ep and c == ep[1] and math.abs(x - ep[2]) + math.abs(y - ep[3]) < 40
+		if not naChegada and (c ~= T.cIni or (U and U[1] == c and agora - U[4] < 5 and math.abs(x - U[2]) + math.abs(y - U[3]) > 120)) then
+			if WBOT_Log then pcall(WBOT_Log, string.format("QUEST travel: I am at %d %d,%d now, dropping the old plan (station %d->%d)", c, math.floor(x), math.floor(y), T.de, T.para)) end
+			F.tele, F.plano, F.planoProx = nil, nil, 0
+			WBOT_IrFim()
+			WBOT.qIndo = nil
+		end
+	end
+	F.qVi = {c, x, y, agora}
 	WBOT.qViagemDentro = true
+	WBOT.viagemQuest = true
 	local ok, r = pcall(function()
 		if WBOT_FollowStoneCity(agora, F, m, c, x, y, dist) then return true end
 		if WBOT_FollowScMontar(agora, F) then return true end
@@ -588,10 +624,11 @@ function WBOT_QViagem(agora, loc, aPe)
 				local p = WBOT_FollowPlano(c, x, y, m.c, m.x, m.y, WBOT_MeuNivel(), F.ruim, agora,
 					loc.ganho or WBOT_Q_TELE_GANHO)
 				if p then
-					F.tele = {de = p.de, para = p.para, ini = agora}
+					F.tele = {de = p.de, para = p.para, ini = agora, cIni = c}
 					F.alvoViagem = {m.c, m.x, m.y}
 					if WBOT_Log then pcall(WBOT_Log, string.format("QUEST travel to %s: station %d->%d cost %d (walk %s)",
 						m.nome, p.de, p.para, math.floor(p.custo), tostring(p.direto and math.floor(p.direto)))) end
+				elseif WBOT_TerrVale(c) then F.planoProx = agora + 10   -- v3.17: a conta andando e mais cara
 				end
 			end
 		end
@@ -611,6 +648,7 @@ function WBOT_QViagem(agora, loc, aPe)
 		return false
 	end)
 	WBOT.qViagemDentro = false
+	WBOT.viagemQuest = nil
 	if not ok and WBOT_Log then pcall(WBOT_Log, "QUEST travel error: " .. tostring(r)) end
 	return ok and r
 end
@@ -826,7 +864,7 @@ function WBOT_QMorreu(agora)
 	WBOT.qPular[q] = agora + WBOT_Q_MORTES_DEPOIS
 	if WBOT.rotaPular then WBOT.rotaPular[q] = agora + WBOT_Q_MORTES_DEPOIS end
 	if tid and tid ~= 0 then
-		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 		WBOT.ignorados[tid] = agora + WBOT_Q_MORTES_DEPOIS
 	end
 	WBOT.qMotivo = "Died " .. table.getn(nova) .. " times on this quest, next quest"
@@ -859,10 +897,11 @@ WBOT_Q_PEDRA_GUILDA = {[475] = 1, [476] = 1, [477] = 1, [478] = 1, [479] = 1, [4
 	[496] = 1, [497] = 1, [898] = 1, [899] = 1}
 function WBOT_QDadorLoc(q)
 	if WBOT_Q_PEDRA_GUILDA[q] then return {9, 384, 77, "Stone of Sword", 4561} end
+	if WBOT_QBloqQuest(q) then return nil end   -- v3.12: NPC bloqueado pelo jogador
 	local r = WBOT_QROTA and WBOT_QROTA[q]
 	local n = r and WBOT_QROTA_NPC and WBOT_QROTA_NPC[r[7]]
 	if n then return {n[2], n[3], n[4], n[1], r[7]} end
-	local d = WBOT_QDADOR and WBOT_QDADOR[q]
+	local d = WBOT_QDADOR and WBOT_QDADOR[q] or (WBOT_QREPETE and WBOT_QREPETE[q])      -- v3.24: repetiveis
 	if d then return {d[3], d[4], d[5], d[2], d[1]} end
 	return nil
 end
@@ -939,6 +978,7 @@ function WBOT_QEvento(event, arg)
 				local _, _, idc = string.find(l, "id=(%d+)")
 				if tonumber(idc) == WBOT.qCave then
 					WBOT_CaveLinkGuardar(WBOT.qCave, l)   -- v1.60: proximas tentativas mandam o link direto
+					if WBOT_CaveEntrando(WBOT_Agora()) == WBOT.qCave then return end   -- v3.13: o WBOT_CaveRunEntrar clica
 					if WBOT.caveRun then WBOT.caveTent = (WBOT.caveTent or 0) + 1 end   -- v2.229: conta as recusas
 					WBOT_Fila(function() uiPost(l) end, WBOT_ESPERA_DIALOGO)
 					WBOT.qEsconder = WBOT_Agora() + 0.3
@@ -1117,6 +1157,7 @@ function WBOT_QDepoisConcluir(q)
 	WBOT_QEsconde("layWorld.frmDialogerEx")
 	WBOT.qEntregando, WBOT.qTentativas = nil, 0
 	WBOT_Estado(ok == false and "Finish failed (reward?)" or "Quest finished")
+	if ok ~= false then pcall(WBOT_MoonEntregou, q) end   -- v3.15
 	-- v1.44: quem da a quest de novo: a tabela (quando bate com o texto) ou, no oficial, o NPC de entrega do texto se a
 	-- recompensa for de reputacao. npc = {mapa, x, y, nome, tipo} (antes ia o formato da tabela {tipo, nome, mapa, x, y}
 	-- e a distancia era calculada com o nome no lugar do x)
@@ -1140,6 +1181,7 @@ function WBOT_QDepoisConcluir(q)
 	end
 	-- v1.111: "Take next quests": volta a falar com quem recebeu a quest
 	if (WBOT.followQAte or 0) > agora then npcRep = nil end   -- v2.94: no Follow so o que o lider faz
+	if npcRep and WBOT_QBloqTem(npcRep[5], npcRep[4]) then npcRep = nil end   -- v3.12
 	if ok ~= false and WBOT_QProxLigado() and not (npcRep and WBOT_QRepetir()) then
 		local e = (info and info.entrega) or nil
 		if e == nil and dq and dq.e then e = {dq.e[3], dq.e[4], dq.e[5], dq.e[2], dq.e[1]} end
@@ -1338,7 +1380,7 @@ function WBOT_QBossVigia(agora)
 	WBOT.qMotivo = "Boss not killed (too many players?), next quest"
 	local tid, _, _, _, _, _, _, tnome = WBOT_AlvoInfo()
 	if tid and tid ~= 0 then
-		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 		WBOT.ignorados[tid] = agora + WBOT_Q_DEPOIS
 		pcall(WBOT_AlvoSet, 0)
 	end
@@ -1528,12 +1570,19 @@ function WBOT_Quest(agora)
 			end
 		end
 	end
+	WBOT_MoonMarcar()   -- v3.15: diarias de Moon Dragon Village aceitas = marcadas
 	local q, nome, marcadas, livres = nil, nil, 0, 0
 	local lista = WBOT_QLista()
+	local modo = WBOT_QModo()
+	if modo == "moon" or modo == "rep" then     -- v3.24: so as daquele botao
+		local so = {}
+		for _, v in ipairs(lista) do if WBOT_QConta(v[1]) then table.insert(so, v) end end
+		lista = so
+	end
 	-- v1.25: primeiro as marcadas que ja podem ser entregues; depois a 1a livre (nao posta de lado)
 	-- v1.29: com "Do all first, then deliver", ao contrario: primeiro a 1a livre que ainda falta; so quando nao sobra
 	-- nenhuma para fazer (todas completas ou postas de lado) entrega as completas
-	local todas = WBOT_QTodasLigado()
+	local todas = WBOT_QTodasLigado() or WBOT_MoonTodas(lista, agora)   -- v3.15
 	for _, v in ipairs(lista) do
 		if WBOT.qSel[v[1]] then
 			marcadas = marcadas + 1
@@ -1541,6 +1590,7 @@ function WBOT_Quest(agora)
 		end
 	end
 	WBOT.qLivres = livres   -- v1.109
+	if WBOT_MoonPegar(agora) then return true end   -- v3.15
 	-- v1.117: rota com "Do checked quests first" desmarcada: pega primeiro todas as quests novas da rota (cada aceita
 	-- entra marcada e some da lista do jogo) e so depois faz tudo. Sem quest nova: espera 30 s para procurar de novo.
 	if WBOT_RotaQLigado() and WBOT_GetCfg("WBotQRotaSel") == "0" and WBOT.qEntregando == nil and WBOT.qProx == nil
@@ -1576,6 +1626,16 @@ function WBOT_Quest(agora)
 	end
 	if q == nil then
 		if WBOT_RotaQ(agora) then return true end   -- v1.112: rota de quests
+		if modo == "rep" then
+			if WBOT_QRepPegar(agora) then return true end
+			if marcadas == 0 then
+				WBOT_Estado("Reputation: the NPC did not give it again, trying later")
+				return true
+			end
+		elseif modo == "moon" and marcadas == 0 and table.getn(WBOT_MoonFaltam(agora)) > 0 then
+			WBOT_Estado("Moon Dragon dailies: could not reach the board, trying later")
+			return true
+		end
 		if marcadas == 0 then
 			-- v1.63: com "Hunt point after quests", vira o bot normal no ponto gravado
 			local pp = WBOT_GetCfg("WBotQPontoOn") == "1" and WBOT_QPontoLer()
@@ -2060,7 +2120,7 @@ WBOT_Q_SPAWN_VISTO = 120     -- s sem voltar a um spawn ja escolhido
 
 function WBOT_QFeitoSemAlvo(agora, nome)
 	local tid = WBOT_AlvoInfo()
-	WBOT.ignorados = WBOT.ignorados or {}
+	WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 	if tid and tid ~= 0 then
 		WBOT.ignorados[tid] = agora + WBOT_Q_FEITO_IGNORA
 		pcall(WBOT_AlvoSet, 0)
@@ -2273,24 +2333,127 @@ function WBOT_QErro(agora)
 	return false
 end
 
-function WBOT_QLigarDesligar(rota)
+-- v3.24 (usuario, 01/01, print da aba: "agora tem somente um botao de start, quando era pra ter um em cada tipo de quest"):
+-- rota = nil: as marcadas em My quests; true: quests novas (rota); "moon": diarias; "rep": reputacao / repetiveis.
+-- Fica em WBOT.qPorRota, que o -wbotr, o Reset do menu e a volta da queda ja guardam.
+function WBOT_QModo()
+	local m = WBOT.qPorRota
+	if m == true then return "rota" end
+	return m or "minhas"
+end
+
+-- esta quest faz parte do que o botao ligado faz?
+function WBOT_QConta(q)
+	local m = WBOT_QModo()
+	if m == "moon" then return WBOT_MoonEh(q) end
+	if m == "rep" then return WBOT.repIds ~= nil and WBOT.repIds[q] == true end
+	return WBOT.qSel ~= nil and WBOT.qSel[q] == true
+end
+
+function WBOT_QNomeDoId(q)
+	for _, v in ipairs(WBOT_QLista()) do if v[1] == q then return tostring(v[2]) end end
+	return "quest " .. tostring(q)
+end
+
+WBOT_Q_BOTOES = {minhas = {"btQLigar", "Start my quests"}, moon = {"btQDia", "Start dailies"}, rota = {"btQNovas", "Start route"},
+	rep = {"btQRepete", "Start reputation"}}
+
+-- so o botao do tipo que esta rodando mostra Stop
+function WBOT_QBotoes()
+	local m = WBOT.ligado and WBOT.modoQuest and WBOT_QModo() or nil
+	for k, v in pairs(WBOT_Q_BOTOES) do
+		local b = WBOT_QFilho(v[1])
+		if b then b:SetText((k == m) and "Stop" or v[2]) end
+	end
+end
+
+-- nao comecou: diz por que tambem no chat (o status fica longe do botao)
+function WBOT_QRecusa(txt, rotulo)
+	WBOT_Estado(txt)
+	local lb = rotulo and WBOT_QFilho(rotulo)
+	if lb then lb:SetText(txt) end
+	pcall(uiClientMsg, "WBOT: " .. txt, true)
+end
+
+-- botao de cada tipo: rodando esse = Stop; rodando outra coisa = troca
+function WBOT_QBotao(tipo)
+	tipo = tipo or "minhas"
 	if WBOT.ligado then
-		-- v1.129: ligado pela rota (Play): o "Start quests" nao para
-		if WBOT.qPorRota and not rota then
-			WBOT_Estado("Running the quest route: use its Stop")
-			return
-		end
+		local era = WBOT.modoQuest and WBOT_QModo()
 		WBOT_Desligar()
-		return
+		if era == tipo then return end
 	end
-	WBOT_QCarregarSel()
-	local alguma = false
+	if tipo == "rota" then WBOT_RotaPlay()
+	elseif tipo == "minhas" then WBOT_QLigarDesligar()
+	else WBOT_QLigarDesligar(tipo) end
+	WBOT_QBotoes()
+end
+
+-- reputacao / repetiveis: as marcadas; sem marcada, as aceitas; sem aceita, as da ultima vez (vai pegar de novo)
+function WBOT_QRepEscolher()
+	local marc, aceitas, r = {}, {}, {}
 	for _, v in ipairs(WBOT_QLista()) do
-		if WBOT.qSel[v[1]] then alguma = true end
+		if WBOT_QRepetivel(v[1]) then
+			table.insert(aceitas, v[1])
+			if WBOT.qSel[v[1]] then table.insert(marc, v[1]) end
+		end
 	end
-	if not alguma and not rota then
-		WBOT_Estado("Check a quest first")
-		return
+	local l = marc
+	if l[1] == nil then l = aceitas end
+	if l[1] == nil then
+		for id in WBOT_Itera(WBOT_GetCfg("WBotQRepIds") or "", "(%d+)") do
+			id = tonumber(id)
+			if WBOT_QRepetivel(id) and WBOT_QDadorLoc(id) then table.insert(l, id) end
+		end
+	end
+	if l[1] == nil then return nil end
+	for _, id in ipairs(l) do r[id] = true; WBOT.qSel[id] = true end
+	WBOT_SetCfg("WBotQRepIds", table.concat(l, ","))
+	pcall(WBOT_QSalvarSelG)
+	return r
+end
+
+-- nenhuma repetivel comigo: vai a quem da pegar de novo. true = cuidou
+function WBOT_QRepPegar(agora)
+	if WBOT_QModo() ~= "rep" or WBOT.repIds == nil or WBOT.qProx or WBOT.qReaceitar then return false end
+	local melhor, n, dist = nil, nil, nil
+	for id in pairs(WBOT.repIds) do
+		local l = WBOT_QDadorLoc(id)
+		if l and not WBOT_QAceitaJa(id) and ((WBOT.rotaPular or {})[id] or 0) <= agora then
+			local d = WBOT_QDist(l)
+			if dist == nil or d < dist then melhor, n, dist = id, l, d end
+		end
+	end
+	if melhor == nil then return false end
+	WBOT.qProx = {npc = {n[1], n[2], n[3], n[4], n[5]}, ate = agora + 240 + math.min(dist, 3000) / 2, falas = 0, proxFalar = agora,
+		tentou = {}, alvo = melhor, rep = true, sync = true}      -- sync: so essa quest, sem as outras do NPC
+	WBOT_Estado("Reputation: going to " .. tostring(n[4]) .. " to take it again")
+	return true
+end
+
+function WBOT_QLigarDesligar(rota)
+	if WBOT.ligado then WBOT_Desligar() return end
+	WBOT_QCarregarSel()
+	WBOT.repIds = nil
+	if rota == "moon" then
+		local lv = WBOT_MoonNivel()
+		if lv < WBOT_MOON_NIVEL then
+			return WBOT_QRecusa("Moon Dragon dailies need level " .. WBOT_MOON_NIVEL .. " (you are " .. lv .. ")", "lbQMoonSt")
+		end
+		WBOT.qPorRota = "moon"
+		local tem = WBOT_MoonPendente()
+		WBOT.qPorRota = nil
+		if not tem then return WBOT_QRecusa("Moon Dragon dailies: nothing left today", "lbQMoonSt") end
+	elseif rota == "rep" then
+		local r = WBOT_QRepEscolher()
+		if r == nil then
+			return WBOT_QRecusa("Reputation: take one first (Reputation Merchant, Sun Nan...)", "lbQRepSt")
+		end
+		WBOT.repIds = r
+	elseif not rota then
+		local alguma = false
+		for _, v in ipairs(WBOT_QLista()) do if WBOT.qSel[v[1]] then alguma = true end end
+		if not alguma then return WBOT_QRecusa("My quests: check a quest in the list first") end
 	end
 	WBOT_LigarDesligar()
 	if not WBOT.ligado then return end
@@ -2302,17 +2465,13 @@ function WBOT_QLigarDesligar(rota)
 	WBOT.qReaceitar, WBOT.qAceitar = nil, nil
 	-- v2.273: a ida ao NPC da quest da rota sobrevivia ao Stop/Start (ate 20 min): escolhe de novo
 	WBOT.qProx, WBOT.rotaAtual, WBOT.rotaAntesAte = nil, nil, nil
+	WBOT.moonAte, WBOT.moonLogN = nil, nil   -- v3.15
 	WBOT.qMorto, WBOT.qReviveu, WBOT.qDescReviver, WBOT.qProxReviver = false, nil, nil, 0
 	WBOT.qProxAndar, WBOT.qProxFalar = 0, 0
-	WBOT.qPorRota = rota and true or nil   -- v1.129: so o botao que ligou mostra Stop
-	if rota then
-		local bp = WBOT_QFilho("btRotaPlay")   -- v1.113
-		if bp then bp:SetText("Stop") end
-	else
-		local bq = WBOT_QFilho("btQLigar")
-		if bq then bq:SetText("Stop") end
-	end
-	WBOT_Estado(rota and "Quest route: starting" or "Quests: starting")
+	WBOT.qPorRota = rota or nil
+	WBOT_QBotoes()
+	WBOT_Estado(({rota = "Quest route: starting", moon = "Moon Dragon dailies: starting", rep = "Reputation quests: starting"})[WBOT_QModo()]
+		or "Quests: starting")
 end
 
 -- true = selecionou um alvo para defender (a caca segue e ataca)

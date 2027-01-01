@@ -56,6 +56,9 @@ function WCARTAO_Ler(arq)
 		elseif k == "nivel" then D.nivel = tonumber(p[2])
 		elseif k == "classe" then D.chave, D.classe = p[2], WCARTAO_Desfaz(p[3])
 		elseif k == "hora" then D.hora = tonumber(p[2])
+		elseif k == "avisos" and p[7] then      -- v3.4
+			D.av = {livres = tonumber(p[2]), total = tonumber(p[3]), vida = tonumber(p[4]), mana = tonumber(p[5]),
+				gok = tonumber(p[6]), gt = tonumber(p[7]), dia = p[8] or ""}
 		elseif k == "lugar" then D.lugar = {x = tonumber(p[3]), y = tonumber(p[4]), nome = WCARTAO_Desfaz(p[5])}
 		elseif k == "item" and tonumber(p[2]) then
 			D.itens[tonumber(p[2])] = {nome = WCARTAO_Desfaz(p[4]), icone = WCARTAO_Desfaz(p[5]), dica = WCARTAO_Desfaz(p[6])}

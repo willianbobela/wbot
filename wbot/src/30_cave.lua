@@ -91,6 +91,7 @@ end
 -- Witch 180 com clique simulado e clicar no link do transporte. Secao sem nada que as quests marcadas ainda pedem
 -- (WBOT_CAVE_SECOES = nomes dos mobs de cada secao) vira passagem: o bot passa direto (so luta se apanhar).
 WBOT_ROTA_ACAO_MAX = 180     -- s no ponto da acao sem terminar: desiste e segue a rota
+WBOT_FALAR_SEM_ALVO = 8        -- v2.287: s apanhando sem alvo ao alcance antes de conversar assim mesmo
 WBOT_ROTA_REFALAR = 25       -- s depois de falar com o chefe sem briga nenhuma: fala de novo
 WBOT_ROTA_ACAO_CHEGOU = 2    -- distancia do ponto da acao (o transporte precisa estar em cima da Witch)
 WBOT_ROTA_FIM = 10           -- v1.95: s no fim da rota sem alvo: a cave terminou (sai e deixa a quest de lado)
@@ -493,7 +494,8 @@ function WBOT_RotaAcao(agora, R, p, ac, cc, vivo)
 		return true
 	end
 	-- conversou ha pouco ou esta brigando (ondas do chefe): espera ali
-	if (R.conversou and agora - R.conversou < WBOT_ROTA_REFALAR) or agora < (WBOT.ultLuta or 0) + 10 then
+	if (R.conversou and agora - R.conversou < WBOT_ROTA_REFALAR) or (agora < (WBOT.ultLuta or 0) + 10
+			and agora - (A.brigou or agora) <= WBOT_FALAR_SEM_ALVO) then
 		WBOT_Estado("Cave: waiting " .. nome)
 		return true
 	end
@@ -661,6 +663,14 @@ function WBOT_QRotaCave(agora, cena, a)
 		R = {cena = cena, i = rota.direto and 1 or WBOT_RotaPerto(rota, cx, cy, table.getn(rota)), passo = 1, alvo = agora, voltas = 0, feito = {},
 			morreuN = WBOT.morreuN or 0, portao = true}   -- v2.67: so comeca com o time todo dentro da cave (lider na frente)
 		WBOT.qRota = R
+		if WBOT_RotaMemUsar(agora, R, rota, cena, cx, cy, cc) == "fim" then   -- v2.284
+			WBOT.caveFim = WBOT.caveFim or {}
+			WBOT.caveFim[cena] = agora + WBOT_Q_DEPOIS
+			WBOT.qRota = nil
+			return true
+		end
+	else
+		WBOT_RotaMemGuardar(R, rota, cena)   -- v2.284: o que ja foi feito nesta cave
 	end
 	local n = table.getn(rota)
 	-- v1.93: rota por secoes: tipo efetivo do ponto (secao sem nada a fazer = passagem; acao ja feita = passagem;
@@ -796,7 +806,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	local tp = tipo(p, R.i)
 	-- v1.94: alvo longe (solto pela caca, WBOT_AlvoPerto) vale so ate o proximo ponto da rota
 	WBOT.rotaCaveAte = agora + 1
-	if R.longePonto ~= R.i then R.longePonto, WBOT.rotaLonge = R.i, {} end
+	if R.longePonto ~= R.i then R.longePonto, WBOT.rotaLonge = R.i, WBOT_TabId() end
 	-- caca sem filtro de nome: na cave mata o que encontrar no caminho (os da quest estao entre eles)
 	WBOT.qAlvoNome, WBOT.qAlvoNomes = nil, nil
 	local id, tnome, _, _, _, _, _, _, hp = WBOT_AlvoInfo()
@@ -878,7 +888,7 @@ function WBOT_QRotaCave(agora, cena, a)
 	end
 	-- v1.184: chefe da rota (boss / chefe chamado pela fala) pego pelo TAB antes do passo dele: pula (o time todo
 	-- atacava a Soul of Snake Demon no ponto de caca antes do boss). Batendo em mim, luta.
-	WBOT.ignorados = WBOT.ignorados or {}
+	WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 	-- v2.243 (log do Char30 16:03:31): matou um bandido e o TAB pegou o Fa-Yuan parado; a pancada de antes valia 4 s e o boss
 	-- foi puxado sem cura e sem o time. Com a vida cheia so luta se ele insistir (WBOT_ChefeBatendo)
 	if vivo and tp ~= 2 and not ferindo and (agora >= (WBOT.hpCaiuAte or 0) or (not speed and not WBOT_ChefeBatendo(agora, R, id)))
@@ -942,6 +952,26 @@ function WBOT_QRotaCave(agora, cena, a)
 		pcall(WBOT_AlvoSet, 0)
 		if WBOT.alvoDono and WBOT.alvoDono.id == id then WBOT.alvoDono = nil end
 		vivo = false
+	end
+	-- v2.287 (log do Char40, 29/12 02:56, 48,115): alvo recusado pela parede renovava R.alvo a cada TAB e o ponto nunca acabava
+	if vivo and not noTime and WBOT_ParedeCorta(agora, id, tnome, hp) then
+		pcall(WBOT_AlvoSet, 0)
+		if WBOT.alvoDono and WBOT.alvoDono.id == id then WBOT.alvoDono = nil end
+		vivo = false
+	end
+	-- v2.287: no lugar da conversa nao puxa mob parado de longe (ia e voltava ate os Cacodaemon do corredor sem conversar)
+	local fala = tp == 2 and acoes and acoes[p[6]] and acoes[p[6]].tipo == "falar" and d <= WBOT_DIRETA_PERTO
+	if fala and vivo and not noTime and not atacado and not ferindo and not WBOT_AlvoProtegido(agora, WBOT_PRIO_TIME)
+			and not WBOT_RotaEhChefe(cena, tnome) and (WBOT_AlvoDist() or 0) > WBOT_KILL_DIST then
+		pcall(WBOT_AlvoSet, 0)
+		WBOT.ignorados[id] = agora + 3
+		vivo = false
+	end
+	if fala and not vivo and not atacado and not R.conversou then WBOT.semCaca = true end
+	-- v2.287: no ponto da conversa, apanhando sem ninguem que eu alcance ha WBOT_FALAR_SEM_ALVO s: nao espera, conversa
+	if tp == 2 and acoes and acoes[p[6]] and acoes[p[6]].tipo == "falar" and R.acao and R.acao.i == R.i then
+		if vivo or R.acao.brigou == nil then R.acao.brigou = agora end
+		if atacado and agora - R.acao.brigou > WBOT_FALAR_SEM_ALVO then atacado = false end
 	end
 	-- v2.45: so depois dos pulos (boss: later / do not pull). Antes o alvo pulado renovava R.alvo a cada TAB e o
 	-- ponto de caca nunca acabava (Char15 na HH: Fa-Yuan atras da parede no ponto 39, Zaton no 59)
@@ -1321,6 +1351,7 @@ function WBOT_QRotaCave(agora, cena, a)
 				if agora - R.fimDesde >= (run and WBOT_CAVERUN_FIM or WBOT_ROTA_FIM) then
 					WBOT.caveFim = WBOT.caveFim or {}
 					WBOT.caveFim[cena] = agora + WBOT_Q_DEPOIS
+					WBOT_RotaMemFim(cena)
 					WBOT.qRota = nil              -- na volta a cave, a rota recomeca do ponto mais perto
 				end
 				R.chegou = agora
@@ -1421,9 +1452,13 @@ WBOT_PORTAO_PERTO = 20
 WBOT_PORTAO_MAX = 120
 
 -- v2.67: true = segura a rota (esperando o time / o lider sair na frente)
+WBOT_PORTAO_COMPRA = 420
 function WBOT_RotaPortao(agora, R, cena, cc, cx, cy)
 	if not WBOT_EsperaTimeLigado() or uiTeamGetMemberInfo == nil then R.portao = nil; return false end
 	R.portaoDesde = R.portaoDesde or agora
+	R.portaoIni = R.portaoIni or agora
+	-- v3.13: quem segue ainda esta comprando pocao: o limite de espera nao corre (ate WBOT_PORTAO_COMPRA)
+	if not R.portaoPerto and agora - R.portaoIni < WBOT_PORTAO_COMPRA and WBOT_SfComprando(agora) then R.portaoDesde = agora end
 	if agora - R.portaoDesde > WBOT_PORTAO_MAX then R.portao = nil; return false end
 	local lider, falta = nil, nil
 	for k = 1, 4 do

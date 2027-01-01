@@ -28,6 +28,7 @@ WBOT_TICK_RAPIDO = 0.2
 WBOT_TICK_LENTO = 1.0
 function WBOT_TickRapido(agora)
 	if WBOT.vem or WBOT.segura or WBOT.ataca or WBOT.recua then return true end   -- v2.234
+	if WBOT_CaveEntrando(agora) > 0 and WBOT.bolsa == nil and not WBOT.qMorto then return true end   -- v3.13
 	if WBOT_QuestOcupado(agora) or WBOT.bolsa ~= nil or WBOT.mailJob or WBOT.qMorto or WBOT.qReviveu then return false end
 	if WBOT.enc and (WBOT.enc.rodando or WBOT.enc.forcar) then return false end
 	if WBOT_EmBatalha(agora) or WBOT.loot or agora < (WBOT.rotaCaveAte or 0) + 1 then return true end
@@ -114,9 +115,15 @@ function WBOT_Tick()
 			WBOT.morreuN = (WBOT.morreuN or 0) + 1   -- v2.243
 			pcall(WBOT_QMorreu, agora)
 			pcall(WBOT_CorreMorreu, agora)   -- v2.228
+			pcall(WBOT_SfMorreu)             -- v2.288
+			pcall(WBOT_CaveMorreuSo, agora)  -- v3.11
 		end
 		-- v2.156 cave mode: ninguem revive sozinho (nem com "Revive and keep trying"); espera o Revive da Fay
+		-- v2.288: Cave mode com o time sem fada: ninguem vai reviver: cada um revive sozinho
 		if WBOT_CaveModeAtivo and WBOT_CaveModeAtivo(agora) then
+			if WBOT_SfSem() then reviver = true end
+		end
+		if WBOT_CaveModeAtivo and WBOT_CaveModeAtivo(agora) and not WBOT_SfSem() then
 			WBOT_CaveModeMorto(agora, true)
 			return
 		end
@@ -139,6 +146,7 @@ function WBOT_Tick()
 		return
 	end
 	WBOT.morreuVisto = nil
+	if WBOT.caveDesiste and WBOT_CaveDesistir(agora) then return end   -- v3.11
 	if WBOT.cmMorto then pcall(WBOT_CaveModeReviveu, agora) end   -- v2.156
 	if WBOT.qMorto then             -- acabou de reviver
 		WBOT.qMorto = false
@@ -261,6 +269,8 @@ function WBOT_Tick()
 	if WBOT.mailJob and agora >= (WBOT.hpCaiuAte or 0) then return end   -- v2.113: indo ao Post Officer (caixa do WBOT)
 	pcall(WBOT_PetTick, agora)             -- v2.142: racao do pet (felicidade abaixo da %)
 	if not guarda and WBOT.bolsa == nil then   -- v2.142: pocao dos atalhos acabou = troca o atalho / vai comprar
+		local okS, rS = pcall(WBOT_SfTick, agora)   -- v2.288: time sem fada
+		if not okS and WBOT_Log then pcall(WBOT_Log, "NOFAY error: " .. tostring(rS)) end
 		local ok, r = pcall(WBOT_PotTick, agora)
 		if not ok and WBOT_Log then pcall(WBOT_Log, "POT error: " .. tostring(r)) end
 	end
@@ -354,7 +364,7 @@ function WBOT_Tick()
 	local vivo = id ~= nil and id ~= 0 and hp ~= nil and hp > 0
 	-- v2.202: mob que o bot nunca ataca (WBOT_MOB_NUNCA, ex. Santa Mushroom): solta e ignora, em qualquer modo
 	if vivo and WBOT_MobNunca(nomeAlvo) then
-		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 		WBOT.ignorados[id] = agora + WBOT_MOB_NUNCA_IGNORA
 		WBOT.alvoId, WBOT.alvoHp = nil, nil
 		if WBOT.alvoLuta == id then WBOT.alvoLuta = nil end
@@ -386,7 +396,7 @@ function WBOT_Tick()
 	local FP = WBOT.followSemPassivo
 	if vivo and FP and agora < FP.ate and id ~= FP.id and WBOT_MobPassivo(nomeAlvo)
 			and not (id == WBOT.alvoLuta and WBOT_FollowApanhando(agora)) then
-		WBOT.ignorados = WBOT.ignorados or {}
+		WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 		WBOT.ignorados[id] = agora + WBOT_FOLLOW_SO_LUTA_IGNORA
 		WBOT.alvoId, WBOT.alvoHp = nil, nil
 		if WBOT_Log and agora >= (WBOT.passivoLog or 0) then
@@ -506,7 +516,7 @@ function WBOT_Tick()
 	if vivo and WBOT.followSoLuta and agora < WBOT.followSoLuta.ate then
 		local _, nmF, _, _, _, _, _, _, hpF, maxF = WBOT_AlvoInfo()
 		if not WBOT_FollowSoLutaOk(agora, id, tonumber(hpF), tonumber(maxF), nmF) and not WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO) then
-			WBOT.ignorados = WBOT.ignorados or {}
+			WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 			WBOT.ignorados[id] = agora + WBOT_FOLLOW_SO_LUTA_IGNORA
 			pcall(WBOT_AlvoSet, 0)
 			WBOT.alvoId, WBOT.alvoHp = nil, nil
@@ -666,14 +676,14 @@ function WBOT_Tick()
 	-- v1.183: o alvo do lider do time (Team: helping) nao e solto por estar longe (os membros alternavam a cada segundo)
 	local doLider = WBOT_AlvoProtegido(agora, WBOT_PRIO_ACAO)   -- v2.0: alvo do time/acao (arbitro)
 	if WBOT.modoQuest and vivo and hp and agora < (WBOT.rotaCaveAte or 0) and not atacado and not doLider and not WBOT_AlvoPerto(agora, id, hp) then
-		WBOT.rotaLonge = WBOT.rotaLonge or {}
+		WBOT.rotaLonge = WBOT.rotaLonge or WBOT_TabId()
 		WBOT.rotaLonge[id] = true
 		pcall(WBOT_AlvoSet, 0)
 		WBOT.alvoId, WBOT.alvoHp = nil, nil
 		WBOT_Estado("Target too far, following the route")
 		return
 	end
-	WBOT.ignorados = WBOT.ignorados or {}
+	WBOT.ignorados = WBOT.ignorados or WBOT_TabId()
 	if not atacado and not travado and (WBOT.ignorados[id] or 0) > agora then
 		if WBOT.modoQuest and WBOT_QSemMob(agora) then return end   -- v2.78
 		if agora >= WBOT.proxAlvo then
@@ -725,13 +735,23 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		WBOT.versaoLogada = true
 		WBOT_Log("LOAD WBOT v" .. tostring(WBOT_VERSAO) .. " loaded")
 	end
+	if WBOT_REABRIR and WBOT.versaoLogada and WBOT.recarga == nil then   -- v3.15
+		WBOT_REABRIR = nil
+		pcall(WBOT_JanelaReabrir)
+	end
+	local okRp, pedida = pcall(WBOT_RecargaPedida)
+	if okRp and pedida then
+		WBOT_Log("LOAD reload asked by the teams panel")
+		return WBOT_ActRecarregar()
+	end
 	if not uiUserHelpInteractiveByClassId then pcall(WBOT_NpcNativo) end   -- v2.214 (client Nimbus)
 	if WBOT_RELIGAR and WBOT.versaoLogada and not WBOT.ligado then   -- v2.177: estava ligado antes do -wbotr
 		local R = WBOT_RELIGAR
 		WBOT_RELIGAR = nil
+		WBOT.recarregou = true   -- v2.284: 67_rotamem
 		WBOT_Log("STATE " .. (R.recon and "Reconnected after the drop" or "Reloaded") .. ": starting again" .. (R.quest and " (quests)" or ""))
 		if R.quest and WBOT_QLigarDesligar then pcall(WBOT_QLigarDesligar, R.rota) else
-			WBOT.religando = true
+			WBOT.religando, WBOT.religaSemCave = true, R.semCave
 			pcall(WBOT_LigarDesligar)
 			if R.segue and WBOT.ligado then      -- v2.235: "Follow" do menu do time: nem cave run nem hunt point
 				local c0, x0, y0 = WBOT_Posicao()
@@ -739,7 +759,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 				pcall(WBOT_CRDesenhar)
 			end
 			if R.soFay and WBOT.ligado then WBOT.soFay = true end   -- v2.234: "Start Fay only" continua so Fay
-			WBOT.religando = nil
+			WBOT.religando, WBOT.religaSemCave = nil, nil
 		end
 		if R.recon then pcall(WBOT_ReconVoltou, WBOT.relogio) end   -- v2.225: sem time = aceita o convite do time antigo
 	end
@@ -776,7 +796,14 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 	WBOT_Arrastar_Tick()
 	local lento = WBOT.relogio >= (WBOT.proxLento or 0)   -- v2.228: o que rodava 1 vez por segundo continua assim
 	if lento then WBOT.proxLento = WBOT.relogio + WBOT_TICK_LENTO - 0.05 end
-	if lento then WBOT_AutoSalvar() end
+	if lento then
+		pcall(WBOT_CfgCarregar)
+		if WBOT.cfgTrocou and WBOT_SaveJanela then
+			WBOT_Log("LOAD config of " .. tostring(WBOT_CFG.dono))
+			pcall(WBOT_SaveJanela)
+		end
+		WBOT_AutoSalvar()
+	end
 	if not self.WBotEventosEnc then         -- v1.42: eventos do encantamento
 		self.WBotEventosEnc = true
 		self:RegisterScriptEventNotify("CEV_ITEM_UPTATE_WEAPON_BEGIN")
@@ -803,6 +830,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		pcall(WBOT_ResetTick, WBOT.relogio)   -- v2.49
 		pcall(WBOT_BestTick, WBOT.relogio)   -- v2.54 Bestiary
 		pcall(WBOT_CartaoTick, WBOT.relogio)   -- v2.258: cartao do personagem para a tela da fila
+		pcall(WBOT_GearPedTick, WBOT.relogio)   -- v2.285
 		pcall(WBOT_VestirTick, WBOT.relogio)   -- v2.277
 		pcall(WBOT_GuardTick, WBOT.relogio)
 		pcall(WBOT_EntregaTick, WBOT.relogio)   -- v2.278
@@ -811,6 +839,10 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
 		pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
 		pcall(WBOT_ReconTick, WBOT.relogio)   -- v2.225: estado para a volta depois da queda e lider que caiu
+		local okTm, eTm = pcall(WBOT_TMemTick, WBOT.relogio)   -- v2.283: memoria de time
+		if not okTm and WBOT.tmemErro == nil then WBOT.tmemErro = true; pcall(WBOT_TMemLog, "error: " .. tostring(eTm)) end
+		local okRt, eRt = pcall(WBOT_RotTick, WBOT.relogio)   -- v3.5: lista "On start" do time do painel
+		if not okRt and WBOT.rotErro ~= eRt then WBOT.rotErro = eRt; pcall(WBOT_RotLog, "error: " .. tostring(eRt)) end
 		pcall(WBOT_HellOnUpdate, WBOT.relogio)   -- v2.205: aba Hell Print (app liga sozinha; Coletar com o bot parado)
 		-- v2.55: oficial: avisa o WBOT.bat (contador P do patch) que o Lua esta carregado; ele tira o desvio nativo do
 		-- chat (o client 6403 derrubava a conexao a cada mensagem com o chat desviado)

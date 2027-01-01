@@ -10,7 +10,7 @@
 --         7 tela de personagens (mundos)
 
 -- ===================================================================================================== 1. estado
-WCONTA_VERSAO = "2.281"     -- trocado pelo publicar.py
+WCONTA_VERSAO = "3.26"     -- trocado pelo publicar.py
 WCONTA_N = 10               -- contas por pagina
 WCONTA_RELER = 1            -- s entre leituras dos arquivos da lista
 WCONTA_MARGEM = 8           -- px entre o quadro de login e a lista
@@ -181,8 +181,8 @@ function WCONTA_Respostas(mundo)
 		end
 		if cmd == "senha" or cmd == "entrar" or cmd == "semsenha" then
 			WCONTA.pend = {cmd = cmd, conta = p[3], n = tonumber(p[4]), ok = p[5], motivo = p[5]}
-		elseif cmd == "voltar" or cmd == "mundo" or cmd == "escolha" or cmd == "jogar" then
-			WMUNDO.pend = {cmd = cmd, nome = p[3], reativar = (p[4] == "R")}
+		elseif cmd == "voltar" or cmd == "mundo" or cmd == "escolha" or cmd == "jogar" or cmd == "cancelar" then
+			WMUNDO.pend = {cmd = cmd, nome = p[3], reativar = (p[4] == "R"), painel = (p[4] == "P")}
 		end
 	end
 end
@@ -216,6 +216,9 @@ function WCONTA_Ler()
 		for _, l in ipairs(WCONTA_Linhas("wbot_contas_cfg.txt")) do
 			if l == "entrar=1" then WCONTA.entrar = true end
 			if l == "retry=0" then WCONTA.retry = false end
+			local _, _, pm = string.find(l, "^pmundo=(.+)$")       -- v3.8: mundo escolhido no painel ("*" = todos)
+			if pm then WCONTA.pmundo = pm end
+			if l == "taskbar=0" then WCONTA.barra = false end       -- v3.0: barra do Windows por time
 			local _, _, m = string.find(l, "^mundo=(.+)$")
 			if m then WCONTA.mundoAbrir = m end
 		end
@@ -233,7 +236,8 @@ function WCONTA_TemSenha(nome) return nome ~= nil and WCONTA.senhas[string.lower
 
 function WCONTA_GravarCfg()
 	WCONTA_Gravar("wbot_contas_cfg.txt", {"entrar=" .. (WCONTA.entrar and "1" or "0"),
-		"retry=" .. (WCONTA.retry == false and "0" or "1"), "mundo=" .. (WCONTA.mundoAbrir or "")})
+		"retry=" .. (WCONTA.retry == false and "0" or "1"), "mundo=" .. (WCONTA.mundoAbrir or ""),
+		"taskbar=" .. (WCONTA.barra == false and "0" or "1"), "pmundo=" .. (WCONTA.pmundo or "")})
 end
 
 -- senha digitada na caixa da lista + Save = ui/wbot_senhas.txt ("conta<TAB>senha", texto puro; aviso na lista).
@@ -367,6 +371,7 @@ end
 function WCONTA_Preparar(conta)
 	WCONTA_PorTexto(WCONTA_Campo("edtUsername"), conta)
 	WCONTA_PorTexto(WCONTA_Campo("edtPassword"), "")
+	WLOGIN_QUEM, WLOGIN_QUALQUER = nil, nil                -- v3.0 / v3.10
 	WCONTA.pwTinha = false
 end
 
@@ -518,6 +523,7 @@ function WCONTA_Posicionar(self, f, chave)
 	local ok, frm = pcall(uiGetglobal, "layLogin.frmLogin")
 	if not ok or frm == nil then return false end
 	local x, y, w = uiGetWidgetRect(frm)
+	if WPAINEL_LoginLugar then x, y, w = WPAINEL_LoginLugar() end      -- v2.290: quadro do jogo escondido
 	if x == nil or w == nil then return false end
 	local sx, sy = uiGetWidgetRect(self)
 	local nx, ny = x + w + WCONTA_MARGEM - (sx or 0), y - (sy or 0)
@@ -536,8 +542,10 @@ function WCONTA_Tick(self, delta)
 	local ativo, inativo = f, fm
 	if WCONTA.min then ativo, inativo = fm, f end
 	local naTela = WCONTA_Posicionar(self, ativo, WCONTA.min and "m" or "M")
+	-- v3.0: no client oficial o painel de times (frm_wbot_painel.lua) fica no lugar desta lista
+	local lista = WCONTA_NIMBUS or WPAINEL_Tick == nil or WCONTA.painelRuim
 	WCONTA_Mostrar(inativo, false)
-	WCONTA_Mostrar(ativo, naTela and table.getn(WCONTA.lista) > 0)
+	WCONTA_Mostrar(ativo, lista and naTela and table.getn(WCONTA.lista) > 0)
 	if not naTela then
 		WCONTA.pwTinha = false
 		WCONTA.naTela = false
@@ -548,6 +556,7 @@ function WCONTA_Tick(self, delta)
 		-- e Enter no login = OK com o campo vazio = "User name or password error")
 		WMUNDO.voltarT, WMUNDO.voltarF, WMUNDO.voltarN, WMUNDO.sel = nil, nil, nil, nil
 	end
+	if WMUNDO and WMUNDO.voltarF then WMUNDO.voltarF = nil end
 	if not WCONTA.naTela then
 		WCONTA.naTela = true
 		WCONTA_Log("login screen shown (account field '" .. WCONTA_ContaDoCampo() .. "')")
@@ -561,11 +570,29 @@ function WCONTA_Tick(self, delta)
 	if WCONTA.t >= WCONTA.proxAviso then
 		WCONTA.proxAviso = WCONTA.t + WCONTA_AVISO
 		local conta = string.sub(string.gsub(WCONTA_Texto(WCONTA_Campo("edtUsername")), "[^%w%._%-@]", ""), 1, 60)
-		WCONTA_Enviar("ML\t" .. WCONTA.ficha .. "\t" .. conta, "M", "aviso")
+		WCONTA_Enviar("ML\t" .. WCONTA.ficha .. "\t" .. conta ..
+			((WPAINEL_Tick and not WCONTA_NIMBUS and not WCONTA.painelRuim) and "\tP" or ""), "M", "aviso")      -- P = tem o painel de times
 		WCONTA_Respostas()
 	end
 	WCONTA_LoginTick()
 	WCONTA_EnvioTick()
+	if WPAINEL_Tick and not WCONTA_NIMBUS and not WCONTA.painelRuim then
+		local ok, e = pcall(WPAINEL_Tick, (tonumber(delta) or 0) / 1000)
+		if not ok and WCONTA.erroP ~= e then
+			WCONTA.erroP = e
+			WCONTA_Log("teams panel error: " .. tostring(e))
+		end
+		WCONTA.erroN = ok and 0 or ((WCONTA.erroN or 0) + 1)
+		if WCONTA.erroN >= 10 then          -- 2 s com erro: volta o login original e a lista antiga
+			WCONTA.painelRuim = true
+			WCONTA_Log("teams panel: turned off, original login is back")
+			pcall(WPAINEL_Esconder, false)
+			for _, n in ipairs({"frmWP", "frmWPm"}) do
+				local f = SAPI.GetChild(self, n)
+				if f then f:Hide() end
+			end
+		end
+	end
 end
 
 -- ================================================================================== 7. tela de personagens (mundos)
@@ -679,7 +706,7 @@ function WMUNDO_Fila()
 	return WLOGIN_Escolher ~= nil
 end
 
-function WMUNDO_Jogar(fr)
+function WMUNDO_Jogar(fr, self)
 	local J = WMUNDO.jogo
 	if J == nil or WMUNDO.t < J.prox then return end
 	if fr then J.prox = WMUNDO.t + 0.5; return end           -- a lista de mundos ainda esta aberta
@@ -701,13 +728,19 @@ function WMUNDO_Jogar(fr)
 			if J.vazio >= 10 and not J.reativar then WMUNDO.jogo = nil; WCONTA_Log("character screen: no character on this world") end
 			return
 		end
-		if fila and WLOGIN.modo == "off" and not J.reativar then
+		if fila and WLOGIN.modo == "off" and not J.reativar and not WLOGIN_QUEM and not WLOGIN_QUALQUER then
 			WMUNDO.jogo = nil
 			WCONTA_Log("character screen: Auto enter is Off (queue box): not entering")
 			return
 		end
 		local alvo, nome, motivo
 		if fila then alvo, nome, motivo = WLOGIN_Escolher() end
+		if WLOGIN_QUEM and alvo == nil then      -- v3.0: nunca entra com outro no lugar do escolhido
+			WMUNDO.jogo = nil
+			WMUNDO_Status(self, "WBOT: " .. WLOGIN_QUEM .. " is not here")
+			WCONTA_Log("character screen: " .. tostring(motivo) .. ": not entering")
+			return
+		end
 		if alvo == nil and J.nome ~= "" then
 			for i = 0, n - 1 do
 				local ok2, nm = pcall(uiCharGetRoleInfo, i, true)
@@ -763,7 +796,15 @@ function WMUNDO_Tick(self, delta)
 		WMUNDO.naTela = true
 		WCONTA_Log("character screen shown" .. (fr and " (world list open)" or ""))
 	end
-	if P and P.cmd == "voltar" then
+	if P and P.cmd == "cancelar" then
+		-- v3.0: login cancelado no painel de times: sai da fila / da tela de personagens e fica no login
+		WCONTA_Log("character screen: cancelled in the teams panel, going back to login")
+		WMUNDO.sel, WMUNDO.jogo, WLOGIN_QUEM, WLOGIN_REATIVAR, WLOGIN_QUALQUER = nil, nil, nil, nil, nil
+		if WLOGIN_Cancelar then pcall(WLOGIN_Cancelar) end
+		WMUNDO_Status(self, "WBOT: login cancelled")
+		WMUNDO.msgAte = WMUNDO.t + 8
+		WMUNDO.voltarT, WMUNDO.voltarF, WMUNDO.voltarN = nil, WMUNDO.t, 0
+	elseif P and P.cmd == "voltar" then
 		WCONTA_Log("character screen: connection lost, going back to login")
 		-- o WBOT.bat ja apertou Enter na caixa (o OK dela volta ao login); ainda aqui em 1,5 s = fecha a caixa e volta
 		-- pela funcao da tela, alternando, ate sair (60 s = pede ao jogador)
@@ -779,6 +820,8 @@ function WMUNDO_Tick(self, delta)
 		WMUNDO.jogo = {nome = P.nome or "", prox = WMUNDO.t + 0.5, passo = 1, reativar = P.reativar}
 		-- v2.191/2.225: volta depois da queda: o personagem e o mesmo e o bot volta como estava (WLOGIN_Mundo)
 		if P.reativar then WLOGIN_REATIVAR = P.nome or "" end
+		WLOGIN_QUEM = (P.painel and P.nome ~= "") and P.nome or nil       -- v3.0: personagem escolhido no painel de times
+		WLOGIN_QUALQUER = (P.painel and P.nome == "") or nil              -- v3.10: conta nova, o que houver
 	elseif P and P.cmd == "mundo" and P.nome then
 		WMUNDO.sel = {nome = P.nome, t0 = WMUNDO.t, passo = 1, prox = WMUNDO.t + 1}
 		WCONTA_Log("character screen: choosing the world " .. P.nome)
@@ -794,7 +837,7 @@ function WMUNDO_Tick(self, delta)
 		WMUNDO_Status(self, "WBOT: press OK to go back to login")
 		WMUNDO.msgAte = WMUNDO.t + 15
 	end
-	WMUNDO_Jogar(fr)
+	WMUNDO_Jogar(fr, self)
 	if fr and WMUNDO.sel == nil then WMUNDO_Setas(l) else WMUNDO.setas = nil end
 	local S = WMUNDO.sel
 	if S then

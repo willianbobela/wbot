@@ -74,6 +74,8 @@ end
 -- igual a digitar -wbotr: no oficial o desvio do chat (wbot_client.py) recarrega a janela e o Lua do disco; no Nimbus
 -- (ui.xml) so o Lua, por dofile
 function WBOT_ActRecarregar()
+	local fj = WBOT_Form()
+	WBOT_REABRIR = (fj ~= nil and fj:getVisible() == true) or nil   -- v3.15: janela aberta continua aberta
 	if WBOT_FORM_OBJ == nil then
 		local ok, err = pcall(dofile, WBOT_CFG_DIR .. "frm_wbot.lua")
 		uiClientMsg(ok and ("WBOT reloaded (v" .. tostring(WBOT_VERSAO) .. ")") or ("WBOT: " .. tostring(err)), true)
@@ -87,7 +89,10 @@ end
 
 -- v2.243: este Lua ainda esta vivo 2,5 s depois do pedido = o patch nao recarregou: carrega so o Lua, na mesma janela
 function WBOT_RecargaTick(agora)
-	if WBOT.recarga == nil or agora < WBOT.recarga then return end
+	if WBOT.recarga == nil then return end
+	-- v3.15: o desenho foi reaplicado (a janela que estava aberta sumiu) e este Lua continua vivo: nao espera mais
+	local fj = WBOT_REABRIR and WBOT_Form()
+	if agora < WBOT.recarga and not (fj and not fj:getVisible()) then return end
 	WBOT.recarga = nil
 	WBOT_Log("LOAD the patch did not reload: loading the Lua again")
 	local ok, err = pcall(dofile, WBOT_CFG_DIR .. "frm_wbot.lua")
@@ -96,4 +101,27 @@ function WBOT_RecargaTick(agora)
 		WBOT_Log("LOAD reload failed: " .. tostring(err))
 	end
 	uiClientMsg(ok and "WBOT reloaded" or "WBOT: could not reload, run WBOT.bat again", true)
+end
+
+-- v3.6: botao "Reload bot" do painel de times: ui/wbot_recarga_<nome>.txt = "hora<TAB>espera". Igual ao -wbotr: bot
+-- ligado volta ligado, parado volta parado
+function WBOT_RecargaPedida()
+	if WBOT.relogio < (WBOT.proxRecPed or 0) or WBOT.recarga then return false end
+	WBOT.proxRecPed = WBOT.relogio + 1
+	local eu = uiGetMyInfo and uiGetMyInfo("Role") or ""
+	if eu == "" or not (io and io.open and os and os.time) then return false end
+	local arq = WBOT_CFG_DIR .. "wbot_recarga_" .. eu .. WBOT_MundoSufixo() .. ".txt"
+	local ok, f = pcall(io.open, arq, "r")
+	if not ok or f == nil then return false end
+	local l = f:read("*l") or ""
+	f:close()
+	local _, _, t, d = string.find(l, "^(%d+)\t(%d+)")
+	if t == nil then return false end
+	local passou = os.time() - tonumber(t)
+	if passou >= 0 and passou < tonumber(d) then return false end      -- um client por vez
+	if not (os.remove and os.remove(arq)) then
+		f = io.open(arq, "w")
+		if f then f:close() end
+	end
+	return passou >= 0 and passou < 60
 end

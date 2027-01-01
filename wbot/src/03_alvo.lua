@@ -27,6 +27,11 @@ function WBOT_AlvoInfo()
 	return id, nome, nivel, a, b, c, d, icone, hp, maxhp
 end
 
+-- v3.12: o que esta selecionado na tela agora (clique do jogador), sem a regra do alvo largado
+function WBOT_AlvoDoJogador()
+	return uiUserGetTargetInfo()
+end
+
 function WBOT_AlvoSet(id)
 	if id ~= nil and id ~= 0 then
 		WBOT.alvoSolto = nil

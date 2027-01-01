@@ -45,7 +45,7 @@ function WBOT_EncPct()
 end
 function WBOT_EncCaixa(self, chave)
 	WBOT_SetCfg(chave, (self:getChecked() == true) and "1" or "0")
-	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, {}
+	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, WBOT_TabId()
 	WBOT_EncDesenha()
 end
 
@@ -260,7 +260,7 @@ end
 -- slots fixos. Para o item que ficou "em uso" (ex.: o Blacksmith nao aceita).
 function WBOT_EncSoltar()
 	local E = WBOT.enc
-	local vistos, n = {}, 0
+	local vistos, n = WBOT_TabId(), 0
 	local function parar(id)
 		if id and id ~= 0 and not vistos[id] then
 			vistos[id] = true
@@ -417,9 +417,10 @@ function WBOT_EncStatus()
 				local info = uiItemGetItemClassInfoByTableIndex(cls)
 				nome = info and info.Name
 			end
-			t = t .. "  -  next: " .. tostring(nome or id) .. ((n and m) and (" (" .. n .. "/" .. m .. ")") or "")
+			local est, lv, mx = WBOT_EncEstado(id)       -- v3.10: nivel / maximo agora
+			t = t .. "  -  next: " .. tostring(nome or id) .. (est and (" Lv " .. lv .. "/" .. mx) or ((n and m) and (" (" .. n .. "/" .. m .. ")") or ""))
 		else
-			t = t .. "  -  nothing to enhance"
+			t = t .. "  -  " .. (cls and "all at the maximum for your level" or "nothing to enhance")
 		end
 	end
 	lb:SetText(t)
@@ -456,7 +457,7 @@ function WBOT_EncDragIn(self, drag)
 	local ko, kc = WBOT_EncChaves(WBOT_EncSlotDe(self))
 	WBOT_SetCfg(ko, tostring(oid))
 	WBOT_SetCfg(kc, tostring(cls or 0))
-	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, {}
+	WBOT.enc.semItemSig, WBOT.enc.prox, WBOT.enc.cheios = nil, 0, WBOT_TabId()
 	WBOT_EncDesenha()
 	if uiClearDrag then uiClearDrag() end
 end
@@ -527,16 +528,106 @@ function WBOT_EncCheio(oid)
 	return nome ~= nil and n ~= nil and m ~= nil and m > 0 and n >= m
 end
 
--- qual item encantar agora (v2.139): arma equipada (se ligada), assistentes equipados (se ligados), os campos e, com
--- todos cheios, qualquer item da bolsa (se ligado). Campo cujo item nao existe mais e pulado (log 1 vez), sem bloquear
--- os outros. Devolve id, tipo, parte, campo (-1 = equipado, 0 = bolsa); sem nenhum: nil, achou (algum item existe).
+-- ===== v3.10 (usuario: "esta encantando armas aleatorias da bolsa; deve fazer isso, mas so depois de encantar no nivel
+-- maximo o item que esta encantando, do level atual do personagem") =====
+-- Nivel da arma = Level do item: vai ate o MaxUpdateLevel dela e nunca passa do level do personagem (logs de 30/12: nivel
+-- 22, arma 20/20 ou 12/30). O talisma assistente sobe de 2 em 2 (UpdateLevel ate o MaxUpdateLevel). Item no maximo dele nao
+-- responde ao uiItemUpdate_GetItemInfo: era o "item not found", e o bot passava para a bolsa.
+function WBOT_ItemInfoDe(oid)
+	for _, f in ipairs({uiItemGetBagItemInfoByObjectId or false, uiItemGetEquipedItemInfoByObjectId or false}) do
+		if f and oid then
+			local ok, v = pcall(f, oid)
+			if ok and type(v) == "table" and tonumber(v.MaxUpdateLevel) then return v end
+		end
+	end
+	return nil
+end
+
+-- "max" = no maximo do item; "cap" = no maximo para o level do personagem; "falta"; nil = nao sei. Mais: nivel, maximo agora
+function WBOT_EncEstado(oid)
+	local v = WBOT_ItemInfoDe(oid)
+	local nv = WBOT_MeuNivel()
+	local lv, mx, tp = v and tonumber(v.Level), v and tonumber(v.MaxUpdateLevel), v and tonumber(v.Type)
+	if lv == nil or mx == nil or mx <= 0 or nv <= 0 then return nil end
+	if tp == 1 then
+		if lv >= mx then return "max", lv, mx end
+		if lv >= nv then return "cap", lv, nv end
+		return "falta", lv, math.min(mx, nv)
+	elseif tp == 2 then
+		if (tonumber(v.UpdateLevel) or 0) >= mx then return "max", lv, lv end
+		if lv + 2 > nv then return "cap", lv, lv end
+		return "falta", lv, nv
+	end
+	return nil
+end
+
+-- tipo da arma (Bow, Crossbow, Shovel, Staff...): a ultima palavra do nome. Outro tipo = outras magias
+function WBOT_ArmaFamilia(cid)
+	local nome
+	if WBOT_GEAR and WBOT_GEAR.I and WBOT_GEAR.I[cid] then nome = WBOT_GEAR.I[cid][6] end
+	if nome == nil and cid and cid ~= 0 then
+		local ok, info = pcall(uiItemGetItemClassInfoByTableIndex, cid)
+		if ok and type(info) == "table" then nome = info.Name end
+	end
+	local _, _, f = string.find(tostring(nome or ""), "(%S+)%s*$")
+	return f and string.lower(f) or ""
+end
+
+-- item da bolsa para encantar: o que ja estava sendo encantado; senao arma do mesmo tipo da que uso, maior level, cor.
+-- Item marcado para vender no Auto sell fica fora (encantado, ele nao poderia mais ser vendido)
+function WBOT_EncDaBolsa(agora, vistos, soOlhar)
+	local E = WBOT.enc
+	local salvo = tonumber(WBOT_GetCfg("WBotEncBagOid") or "")
+	local minha = ""
+	if EV_EQUIP_PART_MAINTRUMP and uiItemGetCurEquipItemByPart then
+		local ok, id, cls = pcall(uiItemGetCurEquipItemByPart, EV_EQUIP_PART_MAINTRUMP)
+		if ok and id and id ~= 0 then minha = WBOT_ArmaFamilia(cls) end
+	end
+	local marcados = WBOT_VendeMarcados()
+	local best, bv, cheio
+	for _, it in ipairs((WBOT_BolsaItens())) do
+		if not vistos[it.oid] and agora >= (E.cheios[it.oid] or 0) then
+			local ok, pode = pcall(uiItemUpdate_CheckUpdateWeaponItem, it.oid)
+			local est = WBOT_EncEstado(it.oid)
+			if ok and pode == true and est ~= "max" and est ~= "cap" and WBOT_EncInfo(it.oid) and not WBOT_EncCheio(it.oid)
+					and not WBOT_VendeItem(it, marcados) then
+				local v = WBOT_ItemInfoDe(it.oid) or {}
+				local val = (it.oid == salvo) and 1000000000 or 0
+				if minha ~= "" and WBOT_ArmaFamilia(it.cid) == minha then val = val + 1000000 end
+				val = val + (tonumber(v.EquipNeedLevel) or 0) * 1000 + (tonumber(v.Color) or 0) * 100 + (tonumber(v.Level) or 0) / 100
+				if best == nil or val > bv then best, bv = it, val end
+			end
+		end
+	end
+	if best and not soOlhar and best.oid ~= salvo then WBOT_SetCfg("WBotEncBagOid", tostring(best.oid)) end
+	return best
+end
+
+-- qual item encantar agora: (1) os campos em ordem (ou a parte 1), o primeiro que ainda nao chegou ao nivel maximo;
+-- (2) a bolsa (se ligada), so com todos eles no maximo: item meu parado por pouco tempo (bolsa cheia, o jogo cortou...)
+-- nao libera a bolsa; (3) sobra de energia na barra dos meus que esperam o personagem subir de level.
+-- Devolve id, tipo, parte, campo (-1 = equipado, 0 = bolsa); sem nenhum: nil, achou (algum item existe), esperando (id)
 function WBOT_EncEscolher(agora, soOlhar)
 	local E = WBOT.enc
-	E.cheios = E.cheios or {}
+	E.cheios = E.cheios or WBOT_TabId()
+	E.capNv = E.capNv or WBOT_TabId()
 	E.faltaLog = E.faltaLog or {}
-	local achou = false
-	local vistos = {}
-	local function livre(id) return agora >= (E.cheios[id] or 0) and not WBOT_EncCheio(id) end
+	local achou, espera = false, nil
+	local vistos, caps = WBOT_TabId(), {}
+	local nivel = WBOT_MeuNivel()
+	local function serve(id, c, parte, slot)
+		if vistos[id] then return false end
+		vistos[id] = true
+		local est = WBOT_EncEstado(id)
+		if est == "max" then return false end
+		local livre = agora >= (E.cheios[id] or 0) and not WBOT_EncCheio(id)
+		if est == "cap" then
+			if livre and E.capNv[id] ~= nivel then table.insert(caps, {id, c, parte, slot}) end
+			return false
+		end
+		if est == "falta" and not livre then espera = espera or id end
+		return livre
+	end
 	for i = 1, WBOT_ENC_SLOTS do
 		local o, c = WBOT_EncSlot(i)
 		if o or (c and c ~= 0) then
@@ -548,8 +639,7 @@ function WBOT_EncEscolher(agora, soOlhar)
 					local ko = WBOT_EncChaves(i)
 					WBOT_SetCfg(ko, tostring(id))
 				end
-				if not vistos[id] and livre(id) then return id, c, parte, i end
-				vistos[id] = true
+				if serve(id, c, parte, i) then return id, c, parte, i end
 			elseif not E.faltaLog[i] and not soOlhar then
 				E.faltaLog[i] = true
 				if WBOT_Log then pcall(WBOT_Log, string.format("ENC box %d: item %s (type %s) not found, skipping it", i, tostring(o), tostring(c))) end
@@ -561,24 +651,17 @@ function WBOT_EncEscolher(agora, soOlhar)
 			local id, parte = WBOT_EncResolver(p[1], p[2])
 			if id then
 				achou = true
-				if not vistos[id] and livre(id) then return id, p[2], parte, -1 end
-				vistos[id] = true
+				if serve(id, p[2], parte, -1) then return id, p[2], parte, -1 end
 			end
 		end
 	end
 	if WBOT_GetCfg("WBotEncBag") == "1" and uiItemUpdate_CheckUpdateWeaponItem then
-		local lst = WBOT_BolsaItens()
-		for _, it in ipairs(lst) do
-			if not vistos[it.oid] and agora >= (E.cheios[it.oid] or 0) then
-				local ok, pode = pcall(uiItemUpdate_CheckUpdateWeaponItem, it.oid)
-				if ok and pode == true and WBOT_EncInfo(it.oid) and not WBOT_EncCheio(it.oid) then
-					return it.oid, it.cid, nil, 0
-				end
-			end
-		end
 		achou = true
+		local it = espera == nil and WBOT_EncDaBolsa(agora, vistos, soOlhar)
+		if it then return it.oid, it.cid, nil, 0 end
 	end
-	return nil, achou
+	if espera == nil and caps[1] then return caps[1][1], caps[1][2], caps[1][3], caps[1][4] end
+	return nil, achou, espera
 end
 
 function WBOT_EncSig()
@@ -751,11 +834,12 @@ function WBOT_EncTick()
 			if E.forcar then WBOT_EncFimTarefa(nil) end
 			return
 		end   -- v2.93
-		local id, cls0, _, slot = WBOT_EncEscolher(agora)
+		local id, cls0, espera, slot = WBOT_EncEscolher(agora)
 		if id == nil then
 			E.prox = agora + 60
 			if cls0 then
-				WBOT_EncAviso("Enhance: all items are full (or not enhanceable)")
+				WBOT_EncAviso(espera and "Enhance: your item can not be enhanced now, trying again later"
+					or "Enhance: all items are at the maximum for your level")
 				E.pausaAte = agora + WBOT_ENC_PAUSA   -- v2.186: sem isso a energia cheia pedia de novo a cada 15 s
 			else
 				if WBOT_Log then pcall(WBOT_Log, "ENC no item to enhance (equipped, boxes or bag)") end
@@ -818,7 +902,7 @@ function WBOT_EncTick()
 	if E.encantou and (E.tentou or 0) >= WBOT_ENC_TENTATIVAS then
 		E.encantou, E.tentou = nil, 0
 		E.prox = agora + 300
-		E.cheios = E.cheios or {}
+		E.cheios = E.cheios or WBOT_TabId()
 		E.cheios[oid] = agora + WBOT_ENC_CURTO_FORA   -- v2.186: o mesmo item a cada 5 min = loop; tenta o proximo
 		WBOT_EncAviso("Enhance: the game did not start it, trying again later")
 		if WBOT_Log then pcall(WBOT_Log, "ENC start failed: re-equipping") end
@@ -837,7 +921,7 @@ function WBOT_EncTick()
 			E.tirarN = 0
 			E.parte, E.tirouAte = nil, nil
 			E.prox = agora + 2
-			E.cheios = E.cheios or {}
+			E.cheios = E.cheios or WBOT_TabId()
 			E.cheios[oid] = agora + WBOT_ENC_TIRAR_DEPOIS   -- v2.138: tenta o proximo campo
 			E.alvo = nil
 			local okc, cheia = pcall(WBOT_BolsaCheia)
@@ -859,6 +943,12 @@ function WBOT_EncTick()
 	E.tirarN = 0
 	local nome, _, _, nimbus, maxNimbus = nil, nil, nil, nil, nil
 	if uiItemUpdate_GetItemInfo then nome, _, _, nimbus, maxNimbus = uiItemUpdate_GetItemInfo(oid) end
+	-- v3.10: no level do personagem a barra enche ate faltar 1: volta a ele so quando o personagem subir
+	if nome and nimbus and maxNimbus and nimbus >= maxNimbus - 1 and WBOT_EncEstado(oid) == "cap" then
+		E.capNv = E.capNv or WBOT_TabId()
+		E.capNv[oid] = WBOT_MeuNivel()
+		nimbus = maxNimbus
+	end
 	-- v2.98: depois de tirar do corpo o item pode voltar a bolsa com outro id; espera ate 3 conferencias
 	if nome == nil and (E.procura or 0) < 2 then
 		E.procura = (E.procura or 0) + 1
@@ -869,14 +959,16 @@ function WBOT_EncTick()
 	if nome == nil then
 		if WBOT_Log then pcall(WBOT_Log, string.format("ENC item %s (type %s) not found", tostring(oid), tostring(cls))) end
 		E.alvo, E.prox = nil, agora + 2   -- v2.138: escolhe de novo (outro campo)
-		E.cheios = E.cheios or {}
+		E.cheios = E.cheios or WBOT_TabId()
 		E.cheios[oid] = agora + 300
 		if E.parte then E.equipar = agora end
 		return
 	end
 	if nimbus and maxNimbus and nimbus >= maxNimbus then
-		E.cheios = E.cheios or {}
-		E.cheios[oid] = agora + 600   -- v2.138: cheio = o proximo campo (ou a bolsa)
+		E.cheios = E.cheios or WBOT_TabId()
+		if not (E.capNv and E.capNv[oid] == WBOT_MeuNivel()) then   -- v3.10: esperando o personagem subir: nao precisa de prazo
+			E.cheios[oid] = agora + 600   -- v2.138: cheio = o proximo campo (ou a bolsa)
+		end
 		E.prox = agora + 2
 		if E.parte then E.equipar = agora else E.alvo = nil end
 		if WBOT_Log then pcall(WBOT_Log, "ENC " .. nome .. " is full: next item") end
@@ -891,7 +983,7 @@ function WBOT_EncTick()
 	if uiGetConfigureEntry and uiGetConfigureEntry("game", "TrumpNimbusLock") == "true" and uiItemUpdate_GetItemBindType then
 		local b = uiItemUpdate_GetItemBindType(oid)
 		if b ~= EV_ITEM_BINDTYPE_BINDED then
-			E.cheios = E.cheios or {}
+			E.cheios = E.cheios or WBOT_TabId()
 			E.cheios[oid] = agora + 300   -- v2.138: passa ao proximo item
 			E.prox = agora + 2
 			if E.parte then E.equipar = agora else E.alvo = nil end
@@ -927,7 +1019,7 @@ function WBOT_EncCurto(dur)
 		tostring(E.iniNimbus), tostring(n), tostring(m), tostring(lev))) end
 	if A == nil or dur == nil or dur >= WBOT_ENC_CURTO then return end
 	if n and E.iniNimbus and n > E.iniNimbus then return end   -- encantou (rapido): segue normal
-	E.cheios = E.cheios or {}
+	E.cheios = E.cheios or WBOT_TabId()
 	E.cheios[A.oid] = agora + WBOT_ENC_CURTO_FORA
 	E.proxCheia = agora + 5
 	local nome = (uiItemUpdate_GetItemInfo and uiItemUpdate_GetItemInfo(A.oid)) or tostring(A.oid)
@@ -952,6 +1044,7 @@ function WBOT_EncEvento(event)
 		E.iniNp = uiGetMyInfo("Np")
 		E.iniNimbus = WBOT_EncNimbus(E.alvo and E.alvo.oid)
 	elseif event == "CEV_ITEM_UPTATE_WEAPON_END" then
+		if not E.rodando and not E.encantou then return end   -- v3.10: o mesmo fim chegava ate 10 vezes (cada -wbotr deixa um widget)
 		local dur = E.rodandoDesde and (WBOT_Agora() - E.rodandoDesde) or nil
 		if E.alvo then WBOT_EncParar(E.alvo.oid, "enhancing ended") end   -- v2.200: solta o item no jogo
 		E.rodando = false
@@ -1070,6 +1163,9 @@ function WBOT_EncForcar(motivo)
 	if agora < (E.semTirarAte or 0) then return end   -- v2.109: nao conseguiu desequipar ha pouco
 	if agora < (E.pausaAte or 0) then return end      -- v2.186: nenhum item encantavel agora
 	if not WBOT_EncEnergiaOk() then return end         -- v2.200: energia abaixo do minimo (todos os gatilhos)
+	-- v3.10: nada a encantar = nao para o personagem para descobrir isso (Char37: a cada 5 min)
+	local okE, tem, achou = pcall(WBOT_EncEscolher, agora, true)
+	if okE and tem == nil and achou then E.pausaAte = agora + WBOT_ENC_PAUSA; return end
 	E.forcar, E.forcarDesde, E.forcarIni, E.prox, E.motivo = true, agora, agora, 0, motivo
 	E.pronto, E.reequipou = nil, nil
 end
@@ -1111,16 +1207,45 @@ function WBOT_ArmaDaBolsa()
 			if n and oid then return oid, c[2] end
 		end
 	end
-	-- qualquer arma da bolsa (m_Type 1)
+	-- qualquer arma da bolsa (m_Type 1), v3.10: as do mesmo tipo da ultima primeiro (outro tipo = outras magias)
 	local tipoArma = EV_ITEM_TYPE_MAINTRUMP or 1
 	local ok, lst = pcall(WBOT_BolsaItens)
+	local fam, outra = WBOT_ArmaFamilia(tonumber(WBOT_GetCfg("WBotArmaCls") or "")), nil
 	if ok and lst then
 		for _, it in ipairs(lst) do
 			local info = it.cid and uiItemGetItemClassInfoByTableIndex(it.cid)
-			if info and (info.Type == tipoArma or info.Type == 1) then return it.oid, it.cid end
+			if info and (info.Type == tipoArma or info.Type == 1) then
+				if fam == "" or WBOT_ArmaFamilia(it.cid) == fam then return it.oid, it.cid, true end
+				outra = outra or it
+			end
 		end
 	end
+	if outra then return outra.oid, outra.cid, true end
 	return nil
+end
+
+-- v3.10: o jogador trocou de arma na mao: "ALWAYS EQUIPPED: Weapon" e o campo do Enhance que tinha a antiga passam para a
+-- nova (senao, depois de encantar, o bot punha a antiga de volta)
+function WBOT_ArmaTrocada(id, cls)
+	local velha = tonumber(WBOT_GetCfg("WBotArmaCls") or "")
+	local _, c = WBOT_EncFixSlot(1)
+	if c and c ~= 0 and c ~= cls then WBOT_EncFixGravar(1, id, cls) end
+	if velha == nil or velha == 0 or velha == cls then return end
+	local ja = false
+	for i = 1, WBOT_ENC_SLOTS do
+		local _, c2 = WBOT_EncSlot(i)
+		if c2 == cls then ja = true end
+	end
+	for i = 1, WBOT_ENC_SLOTS do
+		local _, c2 = WBOT_EncSlot(i)
+		if c2 == velha and not ja then
+			local ko, kc = WBOT_EncChaves(i)
+			WBOT_SetCfg(ko, tostring(id))
+			WBOT_SetCfg(kc, tostring(cls))
+			ja = true
+		end
+	end
+	if WBOT_Log then pcall(WBOT_Log, string.format("WEAPON changed by the player: type %s -> %s", tostring(velha), tostring(cls))) end
 end
 
 -- true = sem arma e cuidando disso (o tick nao luta nem puxa mob); false = segue
@@ -1135,7 +1260,12 @@ function WBOT_ArmaGuarda(agora)
 			if WBOT_Log then pcall(WBOT_Log, string.format("WEAPON back on (%s) after %.1f s", tostring(id), agora - G.faltaDesde)) end
 			G.faltaDesde, G.avisou = nil, nil
 		end
-		if tostring(id) ~= (WBOT_GetCfg("WBotArmaOid") or "") then
+		local E = WBOT.enc or {}
+		if (E.parte or E.forcar or E.rodando or E.equipar) or WBOT.peca or G.reserva == cls then return false end   -- v3.10: arma posta pelo bot
+		G.reserva = nil
+		if tostring(id) ~= (WBOT_GetCfg("WBotArmaOid") or "") or WBOT_GetCfg("WBotArmaV4") ~= "1" then
+			pcall(WBOT_ArmaTrocada, id, cls or 0)
+			WBOT_SetCfg("WBotArmaV4", "1")
 			WBOT_SetCfg("WBotArmaOid", tostring(id))
 			WBOT_SetCfg("WBotArmaCls", tostring(cls or 0))
 		end
@@ -1147,8 +1277,9 @@ function WBOT_ArmaGuarda(agora)
 	if not apanhando and (E.rodando or (E.forcar and E.pronto) or agora < (E.tirouAte or 0)) then return false end
 	if agora >= (G.prox or 0) then
 		G.prox = agora + WBOT_ARMA_TENTAR
-		local oid, c2 = WBOT_ArmaDaBolsa()
+		local oid, c2, reserva = WBOT_ArmaDaBolsa()
 		G.tem = oid ~= nil
+		G.reserva = reserva and c2 or nil
 		if oid then
 			G.faltaDesde = G.faltaDesde or agora
 			-- v2.200: arma presa num encantamento antigo nao equipa: Stop nela antes da 2a tentativa

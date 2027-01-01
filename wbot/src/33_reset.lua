@@ -7,7 +7,7 @@
 -- Clients do mesmo PC, por arquivo:
 --   wbot_reset_<lider>.txt    = "seq id fase" (0 sair da cave, 1 sair do time, 2 convidando, 9 fim) + um nome por linha
 --   wbot_resetm_<membro>.txt  = "seq id semTime"
--- O membro so obedece a quem e o capitao do time dele na hora do pedido, com a caixa marcada nele tambem, e so aceita o
+-- O membro so obedece a quem e o capitao do time dele na hora do pedido, com a caixa marcada ou seguindo ele, e so aceita o
 -- convite desse capitao (WBOTY<id do personagem>: o patch aceita um convite desse id e mais nenhum).
 WBOT_RESET_SOLO = 65          -- s fora da cave sem time (o jogo pede 60+)
 WBOT_RESET_PASSO = 0.5
@@ -23,6 +23,20 @@ WBOT_RESET_VISTO = {}
 
 function WBOT_ResetLigado()
 	return WBOT_GetCfg("WBotCaveReset") == "1" or WBOT_GqReset()   -- v2.223
+end
+
+-- v2.282 (log do time do Char11, 29/12): so o lider tinha a caixa "Reset cave"; os 4 membros, em Follow nele, nao respondiam
+-- e o time ficava inteiro. Quem segue o lider (direto ou em cadeia) obedece sem precisar da caixa.
+function WBOT_ResetSigo(agora, lider)
+	if not (WBOT.ligado and WBOT_FollowLigado() and WBOT.follow and WBOT.follow.nome) then return false end
+	local nome = WBOT.follow.nome
+	for _ = 1, 4 do
+		if nome == lider then return true end
+		local a = WBOT_GqLer(agora, nome)
+		if a == nil or a.segue == nil or a.segue == "-" or a.segue == WBOT_CfgNome() then return false end
+		nome = a.segue
+	end
+	return nome == lider
 end
 
 function WBOT_ResetClique(self)
@@ -53,7 +67,7 @@ function WBOT_ResetTem(T, nome)
 end
 
 function WBOT_ResetArq(tipo, nome)
-	return WBOT_CFG_DIR .. tipo .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. ".txt"
+	return WBOT_CFG_DIR .. tipo .. string.gsub(tostring(nome), "[^%w_%-]", "_") .. WBOT_MundoSufixo() .. ".txt"
 end
 
 function WBOT_ResetGravar(tipo, texto)
@@ -268,16 +282,19 @@ end
 
 -- membro que nao esta num cave run (Follow ou bot parado): ve o pedido do capitao do time dele
 function WBOT_ResetVigiar(agora)
-	if WBOT.reset or not WBOT_ResetLigado() or agora < (WBOT.resetVigia or 0) then return end
+	if WBOT.reset or agora < (WBOT.resetVigia or 0) then return end
 	WBOT.resetVigia = agora + WBOT_RESET_PASSO
 	local T = WBOT_ResetTime()
 	if not T.tem or T.lider == nil then return end
+	local sigo = WBOT_ResetSigo(agora, T.lider)
+	if not sigo and not WBOT_ResetLigado() then return end
 	local l = WBOT_ResetLer(agora, "wbot_reset_", T.lider)
 	local _, _, id, fase = string.find((l and l[1]) or "", "^%d+ (%d+) (%d)")
 	if id == nil or tonumber(id) == WBOT.resetFeito or (fase ~= "0" and fase ~= "1") then return end
 	for i = 2, table.getn(l) do
 		if l[i] == WBOT_CfgNome() then
 			WBOT_ResetComecar(agora, T)
+			WBOT.reset.sigo = sigo   -- vai ate o fim, mesmo sem a caixa
 			return
 		end
 	end
@@ -289,7 +306,7 @@ function WBOT_ResetTick(agora)
 	local R = WBOT.reset
 	if R == nil or agora < (R.prox or 0) then return end
 	R.prox = agora + WBOT_RESET_PASSO
-	if not R.manual and ((R.papel ~= "membro" and not WBOT.ligado) or not WBOT_ResetLigado()) then
+	if not R.manual and not R.sigo and ((R.papel ~= "membro" and not WBOT.ligado) or not WBOT_ResetLigado()) then
 		WBOT_ResetFim("stopped by the player")
 		return
 	end
@@ -328,7 +345,7 @@ function WBOT_ResetTick(agora)
 	end
 	if R.papel == "lider" and not R.manual and agora - R.faseDesde > WBOT_RESET_AVISO and not R.avisou then
 		R.avisou = true
-		uiClientMsg("WBOT: Reset cave " .. R.texto .. R.falta .. " (Reset cave must be checked there too, same PC)", true)
+		uiClientMsg("WBOT: Reset cave " .. R.texto .. R.falta .. " (there: Follow on with the bot running, or Reset cave checked; same PC)", true)
 	end
 	if agora - R.desde > (R.manual and WBOT_RESET_MANUAL_MAX or WBOT_RESET_MAX) then
 		local s = titulo .. " stopped, " .. R.texto .. tostring(R.falta)

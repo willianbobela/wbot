@@ -26,7 +26,7 @@ WBOT_LE_ARQ = "wbot_leilao.txt"   -- v2.208: so o nome antigo; cada personagem l
 function WBOT_LeArq()
 	local nome = WBOT_CfgNome and WBOT_CfgNome()
 	if nome == nil then return nil, nil end
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(nome)
 	return WBOT_CFG_DIR .. "wbot_leilao_" .. limpo .. ".txt", nome
 end
 
@@ -459,7 +459,7 @@ function WBOT_LeilaoIr(fase)
 		return
 	end
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = fase}
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = WBOT_TabId(), so = fase}
 	WBOT_LeSt(fase == "leilao" and "Going to the Auctioneer..." or "Going to read the market...")
 	if WBOT_Log then pcall(WBOT_Log, "AUCTION go " .. fase .. " (button)") end
 end
@@ -469,8 +469,8 @@ function WBOT_LeilaoMercadoClique() WBOT_LeilaoIr("mercado") end
 
 -- ===== na janela: anunciar um por vez =====
 function WBOT_LeilaoVender(agora, B)
-	B.leFora = B.leFora or {}
-	B.leTent = B.leTent or {}
+	B.leFora = B.leFora or WBOT_TabId()
+	B.leTent = B.leTent or WBOT_TabId()
 	if not B.leCond and uiAuctionGetSaleCondition then
 		B.leCond = true
 		local ok, a1, a2, a3, a4, a5 = pcall(uiAuctionGetSaleCondition)

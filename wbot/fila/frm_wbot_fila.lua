@@ -16,8 +16,25 @@ function WLOGIN_Modo(m)
 	WLOGIN.fase, WLOGIN.alvo = nil, nil
 end
 
-function WLOGIN_Cfg(nome)
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+-- v3.8: cfg por mundo (00_base, WBOT_NomeArq). mundo = nil: o que foi escolhido na lista de mundos
+function WLOGIN_MundoChave(w)
+	w = string.gsub(tostring(w or ""), "%s*[%[%(]%s*[Nn][Ee][Ww]%s*[%]%)]", "")
+	return (string.gsub(w, "[^%w]", "_"))
+end
+
+function WLOGIN_Cfg(nome, mundo)
+	mundo = mundo or WLOGIN_MUNDO_ATUAL
+	if mundo == nil or mundo == "" then return (WLOGIN_CfgLer(nome, "")) end
+	local v, tem = WLOGIN_CfgLer(nome, "@" .. WLOGIN_MundoChave(mundo))
+	if tem then return v end
+	v = WLOGIN_CfgLer(nome, "")                      -- de antes da v3.8: so se era deste mundo
+	local w = v.WBotEntraMundo
+	if w and w ~= "" and WLOGIN_MundoChave(w) ~= WLOGIN_MundoChave(mundo) then return {} end
+	return v
+end
+
+function WLOGIN_CfgLer(nome, sfx)
+	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end) .. sfx
 	local v = {}
 	local ok, f = pcall(io.open, (WLOGIN_DIR or "ui/") .. "wbot_" .. limpo .. ".cfg", "r")
 	if ok and f then
@@ -27,7 +44,7 @@ function WLOGIN_Cfg(nome)
 		end
 		f:close()
 	end
-	return v
+	return v, ok and f ~= nil
 end
 
 function WLOGIN_Quantos()
@@ -55,7 +72,16 @@ function WLOGIN_Escolher()
 			if nome and string.lower(nome) == string.lower(WLOGIN_REATIVAR) then return i, nome end
 		end
 	end
-	if WLOGIN.modo == "off" then return nil, nil, "Off" end
+	-- v3.0: personagem escolhido no painel de times: ele ou ninguem
+	if WLOGIN_QUEM then
+		for i = 0, n - 1 do
+			local nome, todo = WLOGIN_Personagem(i)
+			if nome and string.lower(nome) == string.lower(WLOGIN_QUEM) then return i, nome end
+			if todo and string.lower(todo) == string.lower(WLOGIN_QUEM) then return nil, nil, todo .. " can not enter now" end
+		end
+		return nil, nil, WLOGIN_QUEM .. " is not in this account and world"
+	end
+	if WLOGIN.modo == "off" and not WLOGIN_QUALQUER then return nil, nil, "Off" end
 	local pos = WLOGIN_INDICE[WLOGIN.modo]
 	if pos then
 		if pos >= n then return nil, nil, "no character in that position" end
@@ -75,6 +101,12 @@ function WLOGIN_Escolher()
 		end
 	end
 	if mi then return mi, mn end
+	if WLOGIN_QUALQUER then                       -- v3.10: conta nova do painel: o 1o que pode entrar
+		for i = 0, n - 1 do
+			local nome = WLOGIN_Personagem(i)
+			if nome then return i, nome end
+		end
+	end
 	return nil, nil, "no marked character in this account"
 end
 
@@ -145,7 +177,7 @@ function WLOGIN_Tick(self, delta)
 		WLOGIN_Caixa(self, nil)
 		return
 	end
-	if W.modo == "off" and not (WLOGIN_REATIVAR and WLOGIN_REATIVAR ~= "") then WLOGIN_Cancelar(); return end
+	if W.modo == "off" and not (WLOGIN_REATIVAR and WLOGIN_REATIVAR ~= "") and not WLOGIN_QUEM and not WLOGIN_QUALQUER then WLOGIN_Cancelar(); return end
 	if W.fase == nil then
 		local i, nome, motivo = WLOGIN_Escolher()
 		if i == nil then
@@ -199,7 +231,8 @@ function WLOGIN_Reativar(eu, cfg)
 	local _, _, t, mundo, modo = string.find(cfg.WBotVivo or "", "^(%d+);(.-);(%a*)$")
 	if t == nil then return false end                 -- o bot estava parado: nada a ligar
 	if os.time() - tonumber(t) > 86400 then return false end
-	local R = {quest = string.find(modo, "q") ~= nil, rota = string.find(modo, "r") ~= nil, recon = true}
+	local R = {quest = string.find(modo, "q") ~= nil, rota = (string.find(modo, "m") and "moon") or (string.find(modo, "p") and "rep") or string.find(modo, "r") ~= nil, recon = true,
+		semCave = string.find(modo, "x") ~= nil}      -- v3.11: seguia / cacava: nao comeca a cave marcada
 	pcall(uiClientMsg, "WBOT: reconnected after the drop, starting the bot again" .. (R.quest and " (quests)" or ""), true)
 	if WBOT_Tick ~= nil and WBOT ~= nil then
 		if not WBOT.ligado then WBOT_RELIGAR = R end   -- o WBOT continua carregado: o tick liga de novo
@@ -214,26 +247,76 @@ end
 -- v2.233 (Char21/Char23, 23/12: reabertos depois da queda e o bot veio desligado): o embrulho da funcao do minimapa nunca
 -- disparou no client oficial. Quem chama agora e o frm_wbot_sys.lua (WSYS_Chegou), que o jogo carrega ao entrar no
 -- mundo; o embrulho fica de reserva. Vale uma vez por entrada.
+-- v3.4: entrou por um time do painel (wbot_time_ativo.txt, gravado pelo WBOT.bat): o WBOT abre sozinho para montar o time.
+-- v3.7: esta num time do wbot_times.txt sem ter entrado por ele = "abre": so abre o WBOT, que forma o time
+-- Devolve nil (sem time), "segue" (o time cuida do bot; o "+ Start" do personagem nao vale) ou "nada"
+function WLOGIN_TimePainel(eu)
+	local dir = WLOGIN_DIR or "ui/"
+	local function linhas(arq)
+		local r = {}
+		local ok, f = pcall(io.open, dir .. arq, "r")
+		if ok and f then
+			for l in f:lines() do
+				local c = {}
+				for x in string.gfind(string.gsub(l, "\r$", "") .. "\t", "([^\t]*)\t") do table.insert(c, x) end
+				table.insert(r, c)
+			end
+			f:close()
+		end
+		return r
+	end
+	local id, t
+	for _, c in ipairs(linhas("wbot_time_ativo.txt")) do
+		if c[2] == eu and (WLOGIN_MUNDO_ATUAL == nil or c[1] == "" or WLOGIN_MundoChave(c[1]) == WLOGIN_MundoChave(WLOGIN_MUNDO_ATUAL)) then id, t = c[3], tonumber(c[4]) end
+	end
+	if id == "-" then return nil end                       -- "Enter alone"
+	local X = linhas("wbot_times.txt")
+	if id and t and os.time() - t <= 172800 then
+		for _, c in ipairs(X) do
+			if c[1] == "T" and c[2] == id then return (c[6] == "nada" or c[6] == "volta" or c[6] == "parado") and c[6] or "segue" end
+		end
+	end
+	local n, dele = 0, false
+	for _, c in ipairs(X) do
+		if c[1] == "T" then
+			if dele and n > 1 then return "abre" end
+			n, dele = 0, false
+		elseif c[1] == "M" and c[4] ~= "?" then
+			n = n + 1
+			if c[4] == eu and (WLOGIN_MUNDO_ATUAL == nil or c[3] == "" or WLOGIN_MundoChave(c[3]) == WLOGIN_MundoChave(WLOGIN_MUNDO_ATUAL)) then dele = true end
+		end
+	end
+	return (dele and n > 1) and "abre" or nil
+end
+
 function WLOGIN_Chegou(eu)
 	local alvo = WLOGIN_ALVO
-	if alvo == nil and WLOGIN_REATIVAR == nil then return end
 	WLOGIN_ALVO = nil
 	local volta = WLOGIN_REATIVAR ~= nil
+	-- v3.8: "back as it was" do time: o bot liga como estava da ultima vez (se nao foi parado com Stop)
+	local okT, time = pcall(WLOGIN_TimePainel, eu)
+	if okT and time == "volta" and not volta then WLOGIN_REATIVAR = eu end
 	local function diz(t) if WCONTA_Log then pcall(WCONTA_Log, "in the world with " .. tostring(eu) .. ": " .. t) end end
 	local cfg = WLOGIN_Cfg(eu)
 	if WLOGIN_Reativar(eu, cfg) then diz("starting the bot again as it was"); return end   -- volta depois da queda
 	WLOGIN_REATIVAR = nil
 	if volta then diz("the bot was stopped before the drop: not starting it") end
+	local abriu = false
+	if okT and time then
+		diz("team from the panel: opening WBOT")
+		if WBOT_OnTick == nil and WBOT_Tick == nil then uiSendTestEvent("WBOTR"); abriu = true end
+		if time == "segue" or time == "parado" or time == "volta" then return end
+	end
 	if eu ~= alvo or cfg.WBotEntraStart ~= "1" then return end
 	-- v2.184: o wbot_<nome>.cfg e por nome; o mesmo nome em outro mundo (ex.: personagem de teste) nao da Start
-	if WLOGIN_MUNDO_ATUAL == nil or cfg.WBotEntraMundo == nil or cfg.WBotEntraMundo ~= WLOGIN_MUNDO_ATUAL then
+	if WLOGIN_MUNDO_ATUAL == nil or cfg.WBotEntraMundo == nil or WLOGIN_MundoChave(cfg.WBotEntraMundo) ~= WLOGIN_MundoChave(WLOGIN_MUNDO_ATUAL) then
 		pcall(uiClientMsg, "WBOT: auto Start skipped (" .. tostring(WLOGIN_MUNDO_ATUAL) .. " is not the world saved for " .. eu .. ": " .. tostring(cfg.WBotEntraMundo) .. ")", true)
 		return
 	end
 	if volta then return end       -- parado com Stop antes da queda: nem o "+ Start" liga
 	diz("auto Start")
 	WBOT_ENTRA_PEDIDO = eu
-	if WBOT_OnTick == nil and WBOT_Tick == nil then uiSendTestEvent("WBOTR") end
+	if WBOT_OnTick == nil and WBOT_Tick == nil and not abriu then uiSendTestEvent("WBOTR") end
 end
 
 function WLOGIN_Mundo(nome)

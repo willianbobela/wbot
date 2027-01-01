@@ -254,10 +254,11 @@ WBOT_CAVE_BOSSES = {[4] = {
 -- WBotCaveRun = modo; nenhum marcado = nada). O bot vai DIRETO a cada boss marcado pelo A* (WBOT_CaveRotaDireta), so
 -- lutando no caminho com quem ataca. precisa = quem abre a porta do caminho (porta 173 = Avatar, 179 = Ghost Wind Tao);
 -- depois = NPC de transporte usado logo depois dele (a Witch tira do centro da espiral).
+-- passa (v3.26) = ponto de caca desenhado feito antes dele: a dupla de mobs no caminho de volta de quem morre
 [2] = {avulso = true, modo = "2B", cheia = "2F", titulo = "Or only these bosses:",
 	{nome = "Dicephalous Snake", npc = 176},
-	{nome = "Avatar of Snake Demon", npc = 158, depois = 180},
-	{nome = "Ghost Wind Tao", npc = 157, precisa = {2}},
+	{nome = "Avatar of Snake Demon", npc = 158, depois = 180, passa = {324, -126}},
+	{nome = "Ghost Wind Tao", npc = 157, precisa = {2}, passa = {136, 56}},
 	{nome = "Soul of Snake Demon", npc = 159, precisa = {2, 3}},
 },
 -- v2.229 (pedido do usuario: "refaca a rota toda de HH com o mesmo esquema de SC"): Happiness Hall sem portas: qualquer
@@ -365,6 +366,9 @@ function WBOT_CaveRotaDireta(cena, rota, acao, sel)
 		local j = sel[i] and acha(b.npc)
 		if j then
 			local p = rota[j]
+			for _, q in ipairs(b.passa and rota or {}) do
+				if q[3] == 1 and q[1] == b.passa[1] and q[2] == b.passa[2] then table.insert(nova, q) break end
+			end
 			local k = j - 1
 			while k >= 1 and rota[k][3] ~= 2 do
 				local q = rota[k]
@@ -570,25 +574,89 @@ end
 -- (o WBOT_QEvento tambem clica quando o dialogo chega). Log CAVE entry.
 WBOT_CAVE_ABRIR = 2
 WBOT_CAVE_CLIQUE_PERTO = 1.2   -- v2.37: em cima do NPC para o clique simulado
+-- v3.13 (Char, 30/12, Tiger Fish: 7 min pedindo e o servidor respondendo "Scenario just reached maximum amount
+-- limit": a vaga e de quem pede primeiro quando a cave de alguem fecha). Dos tres jeitos de abrir o dialogo so a
+-- interacao pelo tipo abria sempre (49 de 51; clique 32 de 47; pacote 1 de 47): fica so com o que abriu. Um pedido por
+-- dialogo, no maximo a cada WBOT_CAVE_PEDIDO (mais rapido que isso ja derrubou a conexao em outras acoes, v1.24).
+-- WBOT.caveEntrando = campo 29 do wbot_luta_<nome>.txt: quem me segue tenta entrar junto (WBOT_FollowEntraJunto).
+WBOT_CAVE_PEDIDO = 1.3
+function WBOT_CaveEntrando(agora)
+	local e = WBOT.caveEntrando
+	return (e and WBOT.ligado and agora >= e.t and agora - e.t < 3) and e.cena or 0
+end
+
 function WBOT_CaveRunEntrar(agora, run, cena, ent)
 	local E = run.entrar
-	if E == nil then E = {n = 0, prox = 0, clique = 0}; run.entrar = E end
+	if E == nil then E = {n = 0, prox = 0, clique = 0, ped = 0, rapido = true}; run.entrar = E end
+	WBOT.caveEntrando = {cena = cena, t = agora}
 	local dlg = uiGetglobal("layWorld.frmDialogerEx")
 	local aberto = dlg and dlg:getVisible()
 	local link = WBOT_CaveLink(cena)
-	if aberto and agora >= E.clique then
-		E.clique = agora + 1.5
-		local ed = SAPI.GetChild(dlg, "edtdialogerTest")
-		local l = link or ("RequestIntoEctype?id=" .. cena)
-		if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
-			pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, l)
-			WBOT.caveTent = (WBOT.caveTent or 0) + 1
-			if WBOT_Log then pcall(WBOT_Log, "CAVE entry " .. cena .. ": click " .. l) end
+	if aberto then
+		if E.modoUlt then E.bom, E.falhas, E.modoUlt = E.modoUlt, 0, nil end
+		E.semLink = E.semLink or agora + 0.6               -- 1a vez: espera o evento do dialogo trazer o link
+		if agora >= E.clique and (link or agora >= E.semLink) then
+			E.clique = agora + WBOT_CAVE_PEDIDO
+			local ed = SAPI.GetChild(dlg, "edtdialogerTest")
+			local l = link or ("RequestIntoEctype?id=" .. cena)
+			if ed and layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink then
+				pcall(layWorld_frmDialogerEx_edtdialogerTest_OnHyperLink, ed, 0, l)
+				WBOT.caveTent = (WBOT.caveTent or 0) + 1
+				E.ped = E.ped + 1
+				if WBOT_Log and (E.ped <= 3 or math.mod(E.ped, 20) == 0) then
+					pcall(WBOT_Log, "CAVE entry " .. cena .. ": request " .. E.ped .. " " .. l)
+				end
+			end
+			dlg:Hide()
+			E.prox = agora + 0.5
 		end
-	elseif not aberto then
+	else
 		WBOT_NpcAbrirDialogo(agora, E, "entry " .. cena, ent[1], ent[2], ent[3], ent[4], ent[5])
 	end
-	WBOT_Estado(string.format("Entering %s: %s (try %d)", run.nome, aberto and "dialog open" or "talking to " .. tostring(ent[4]), E.n))
+	if E.ped < 5 then WBOT_Estado(string.format("Entering %s: talking to %s", run.nome, tostring(ent[4])))
+	else WBOT_Estado(string.format("Entering %s: no place yet, keeps asking (%d+)", run.nome, math.floor(E.ped / 10) * 10)) end
+end
+
+-- quem eu sigo esta pedindo para entrar numa cave: peco junto. O primeiro que entra abre a cave do time e os outros entram
+-- nela sem precisar de vaga (game_server: FindMatchingEctype usa a do time). Entrei antes dele: espero la dentro.
+-- true = cuidou do tick, false = apanhando: luta aqui, nil = nada
+WBOT_CAVE_JUNTO = 60       -- distancia ate o seguido (fora da cave)
+function WBOT_FollowEntraJunto(agora, F, m, c, x, y, dist)
+	local alvo = tonumber(WBOT_OrdemCampo(m.nome, 29) or 0) or 0
+	local e = alvo > 0 and WBOT_CAVES and WBOT_CAVES[alvo] and WBOT_CAVES[alvo][1]
+	if not e or c == nil or m.c ~= e[4] or (c ~= alvo and (c ~= m.c or dist > WBOT_CAVE_JUNTO)) then
+		if F.entra then
+			F.entra = nil
+			if c ~= alvo then WBOT.qCave = nil end
+		end
+		return nil
+	end
+	F.linkPend, F.npcV = nil, nil              -- o clique dele na entrada nao se repete a parte
+	if agora < (WBOT.hpCaiuAte or 0) then
+		WBOT_IrFim()
+		WBOT.ini = {c, x, y}
+		return false
+	end
+	if c == alvo then
+		WBOT_IrFim()
+		if F.entra and WBOT_Log then pcall(WBOT_Log, "FOLLOW inside " .. alvo .. " before " .. m.nome .. ": waiting") end
+		F.entra, WBOT.qCave = nil, nil
+		WBOT.ini = {c, x, y}
+		WBOT_FollowSt("Follow: inside, waiting " .. m.nome .. " to enter")
+		return true
+	end
+	F.entra = F.entra or {nome = WBOT_CaveNomeCurto(alvo)}
+	WBOT.followViagem, WBOT.qCave = agora + 2, alvo
+	local ent = {e[4], e[5], e[6], e[3], e[2]}
+	if WBOT_QDist(ent) > WBOT_Q_PERTO_NPC then
+		WBOT_QIr(agora, ent)
+		WBOT_FollowSt("Follow: going to the entrance to try with " .. m.nome)
+	else
+		WBOT_IrFim()
+		WBOT_CaveRunEntrar(agora, F.entra, alvo, ent)
+		WBOT_FollowSt("Follow: trying to enter with " .. m.nome)
+	end
+	return true
 end
 
 -- v2.37 (pedido do usuario: abrir o dialogo COM O BOT, por clique simulado ou pela interacao perto do NPC, sem mexer
@@ -608,7 +676,12 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 	-- v2.69 (pedido do usuario): primeiro so a interacao por proximidade (WBOT_NPC_PROX_TENTATIVAS vezes); nao abriu =
 	-- vai ate a coordenada exata do NPC e clica (centro e em volta), alternando com o pacote do clique quando ha o id
 	local modo
-	if E.n <= WBOT_NPC_PROX_TENTATIVAS then
+	if E.bom and (E.falhas or 0) >= 3 then E.bom, E.falhas = nil, 0 end
+	if E.bom then                              -- v3.13: o jeito que abriu da ultima vez
+		modo = E.bom
+		E.falhas = (E.falhas or 0) + 1
+		E.prox = agora + 1.2
+	elseif E.n <= WBOT_NPC_PROX_TENTATIVAS then
 		modo = 1
 	else
 		-- v2.162 (log do Char14 na Laurel: so a interacao abria e ela so era tentada 3 vezes; o resto ficava em
@@ -616,6 +689,8 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 		local k = math.mod(E.n - WBOT_NPC_PROX_TENTATIVAS, 3)
 		if k == 1 then modo = 1 elseif k == 2 or not ids[1] then modo = 2 else modo = 0 end
 	end
+	if E.rapido then E.modoUlt = modo end
+	local loga = E.bom == nil or math.mod(E.n, 20) == 0
 	if modo == 2 then
 		local _, mx, my = WBOT_Posicao()
 		local dd = mx and math.sqrt((mx - x) * (mx - x) + (my - y) * (my - y)) or 99
@@ -650,7 +725,7 @@ function WBOT_NpcAbrirDialogo(agora, E, rotulo, cena, x, y, nome, tipo)
 		if WBOT_Log then pcall(WBOT_Log, "CAVE " .. rotulo .. ": open try " .. E.n .. " WBOTI" .. ids[1]) end
 	elseif uiUserHelpInteractiveByClassId then
 		pcall(uiUserHelpInteractiveByClassId, tipo)
-		if WBOT_Log then pcall(WBOT_Log, "CAVE " .. rotulo .. ": open try " .. E.n .. " talk " .. tostring(tipo)
+		if WBOT_Log and loga then pcall(WBOT_Log, "CAVE " .. rotulo .. ": open try " .. E.n .. " talk " .. tostring(tipo)
 			.. " objs " .. table.getn(ids)) end
 	end
 end
@@ -659,7 +734,7 @@ end
 -- quest de guilda = ate o limite do dia; com repeticao = ate o servidor recusar a entrada) = vai ao ponto gravado no
 -- "Set here" (com teleporte, como a ida a cave) e vira o bot normal ali. WBotCavePonto = caixa; WBotCaveFeita = ja estou
 -- no ponto (depois de -wbotr / queda o bot volta ao ponto, nao a cave; Start na mao faz a cave de novo).
-WBOT_HUNT_RECUSAS = 15
+WBOT_HUNT_RECUSAS = 30      -- v3.13: 15 -> 30 (os pedidos ficaram mais rapidos)
 WBOT_HUNT_CHEGOU = 8
 
 function WBOT_CavePontoClique(self)
@@ -778,6 +853,7 @@ function WBOT_CaveRun(agora)
 			return false
 		end
 		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then
+			WBOT_SfDentro(agora, run, cc, cx, cy, true)   -- v2.288
 			-- v2.281: Bamboo Valley: a estela fica ao lado do boss: nao espera a vida para sair
 			if not (WBOT_BvLigado(run) and run.estela ~= "fim" and not WBOT_FollowApanhando(agora))
 					and WBOT_SairComVida(agora, "run" .. run.voltas) then return false end   -- v2.20
@@ -805,10 +881,22 @@ function WBOT_CaveRun(agora)
 			WBOT_Desligar("Cave run: route done (exit unknown)")
 			return true
 		end
+		-- v2.288: time sem fada, 2 mortes ou 3 min sem encher a vida: sai para comprar pocao
+		local sf = WBOT_SfDentro(agora, run, cc, cx, cy)
+		if sf then return sf ~= "luta" end
 		WBOT.qSair = nil
 		return WBOT_QRotaCave(agora, cena, {nomes = {}})
 	end
 	-- fora da cave
+	if run.dentro and run.sfSai then        -- v2.288: saiu so para comprar: a volta nao acabou
+		run.dentro, run.ini, run.sfSai, run.sfForte = false, nil, nil, true
+		WBOT.qRota, WBOT.qSair, WBOT.qSairN, WBOT.qSairE = nil, nil, 0, nil
+		WBOT_IrFim()
+	end
+	if run.dentro and WBOT_SfFora(agora, run) then   -- v2.288: terminou a cave sem fada: repoe a pocao
+		if WBOT.caveFim and (WBOT.caveFim[cena] or 0) > agora then WBOT.caveFim[cena] = agora + 1800 end
+		return true
+	end
 	if run.dentro then
 		run.dentro, run.ini = false, nil
 		run.voltas = run.voltas + 1
@@ -820,6 +908,10 @@ function WBOT_CaveRun(agora)
 		if WBOT_BvLigado(run) then WBOT_BvSaiu(agora, run, fimRota) return true end   -- v2.281
 		if WBOT_GqLigado(run) then   -- v2.223: Guild Token e entrega
 			WBOT_GqSaiu(agora, run, fimRota)
+			return true
+		end
+		if run.rotN and run.voltas >= run.rotN then   -- v3.5: lista "On start" do time: ja deu as voltas pedidas
+			WBOT_Desligar(string.format("Team list: %d run(s) of %s done", run.voltas, run.nome))
 			return true
 		end
 		if WBOT_ResetLigado() then   -- v2.49: reset antes de entrar de novo (tambem no modo full: o run repete)
@@ -856,6 +948,7 @@ function WBOT_CaveRun(agora)
 	end
 	local ent = {e[4], e[5], e[6], e[3], e[2]}
 	if WBOT_QSairCave(agora, ent[1]) then return true end   -- esta em outra cave
+	if WBOT_SfFora(agora, run, true) then return true end  -- v2.288: antes de entrar, time sem fada: pocao
 	WBOT.qCave = cena
 	local d = 99999
 	if cc == ent[1] then d = WBOT_QDist(ent) end

@@ -20,7 +20,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.join(AQUI, "..", "..")
 sys.path.insert(0, AQUI)
 sys.path.insert(0, os.path.join(AQUI, "..", "_libs"))
-sys.path.insert(0, os.path.join(RAIZ, "release", "WBOT"))
+sys.path.insert(0, os.path.join(RAIZ, "release", "WBOT", "wbot_app"))
 from emu_x86 import Emu  # noqa: E402
 
 
@@ -38,8 +38,8 @@ class Relatorio:
 
 
 def _wbc():
-    sys.path.insert(0, os.path.join(RAIZ, "release", "WBOT"))
-    spec = importlib.util.spec_from_file_location("wbc_login", os.path.join(RAIZ, "release", "WBOT", "wbot_client.py"))
+    sys.path.insert(0, os.path.join(RAIZ, "release", "WBOT", "wbot_app"))
+    spec = importlib.util.spec_from_file_location("wbc_login", os.path.join(RAIZ, "release", "WBOT", "wbot_app", "wbot_client.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -211,8 +211,8 @@ def login_senha_nativa():
     wbc.montar_tab(a, p, 0x20001000, 0x20002000)
     wbc.montar_chat(a, p, 0x20002000, 0x20003000, 0x20004000)
     cod = a.bytes()
-    r.checa(bytes.fromhex("80f94a") in cod and bytes.fromhex("80f948") not in cod,
-            "uiSendTestEvent tem o WBOTJ e nao tem mais o WBOTH (inserir no campo)")
+    r.checa(bytes.fromhex("80f94a") in cod,
+            "uiSendTestEvent tem o WBOTJ")
     r.checa(wbc.PATCH_VER >= b"WBOTP2180", "marca do patch nova (os clients sao refeitos)")
     C = ClientEmu(wbc)
     senha = "Testes#99abx"
@@ -361,6 +361,19 @@ class AmbFalso:
     def fechar_client(self, pid):
         self.fechados = getattr(self, "fechados", []) + [pid]
         return True
+
+    def barra_por(self, pid, ui, n, nome):
+        self.barra = dict(getattr(self, "barra", {}), **{str(pid): (n, nome)})
+        return True
+
+    def barra_tirar(self, pid):
+        getattr(self, "barra", {}).pop(str(pid), None)
+
+    def pendurado(self, pid):
+        return pid in getattr(self, "travados", ())
+
+    def cpu_seg(self, pid):
+        return 10.0
 
     # v2.225
     def titulo_mundo(self, pid):
@@ -1229,6 +1242,10 @@ def login_queda_reativa():
     r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = '%d;Ruby Lotus (NEW);qr'})" % (agora - 5)) is True and
             L.eval("WLOGIN_RELIGAR.quest and WLOGIN_RELIGAR.rota and WLOGIN_RELIGAR.recon") is True and
             list(L.globals().ENV.values()) == ["WBOTR"], "estava no modo Quest pela rota: carrega o WBOT e religa igual")
+    r.checa(L.eval("WLOGIN_RELIGAR.semCave") is False, "estado sem x: a cave marcada pode voltar")
+    L.execute("WLOGIN_REATIVAR = 'Char30'; WLOGIN_RELIGAR = nil")
+    r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = '%d;Ruby Lotus (NEW);nx'})" % (agora - 5)) is True and
+            L.eval("WLOGIN_RELIGAR.semCave") is True, "v3.11: caiu seguindo = volta sem comecar a cave marcada")
     L.execute("WLOGIN_REATIVAR = 'Char30'; WLOGIN_RELIGAR = nil")
     r.checa(L.eval("WLOGIN_Reativar('Char30', {WBotVivo = ''})") is False and L.eval("WLOGIN_RELIGAR") is None,
             "bot estava parado (Stop apagou): nao liga")
@@ -1322,6 +1339,42 @@ def convite_qualquer():
         a = wbc.Asm(BASE)
         ini = wbc.montar_convite(a, p, DIAG)
         cod = a.bytes()
+        # v2.289: client que nunca esteve num time ([time_rede] = 0), com o tratador real do s2c_update_team
+        real = {"OFICIAL_6403": "a150c3130185c07516685878e900e81d1affff8bc8e8967fd1ffa350c31301"}.get(nome)
+        if real:
+            r.checa(wbc.time_cria_de(bytes.fromhex(real), p) == (0xE97858, 0x755150, 0x47B6D0), "%s: funcoes do canal do time" % nome)
+        r.checa(wbc.time_cria_de(bytes(36), p) is None, "%s: codigo diferente = sem criar" % nome)
+        pn = dict(p, time_cria=(0xE97858, 0x755150, 0x47B6D0))
+        a2 = wbc.Asm(BASE)
+        ini2 = wbc.montar_convite(a2, pn, DIAG)
+        for cria, armado in ((0x30000000, True), (0, True), (0x30000000, False)):
+            e = Emu()
+            e.escrever(BASE, a2.bytes())
+            e.p32(DIAG + 0xE0, 77 if armado else 0)
+            e.p32(0x7000, 77)
+            env, pilha = [], []
+            e.stubs[0x755150] = lambda em, ret: (0x31000000, 0)
+            e.stubs[0x47B6D0] = lambda em, ret, c=cria: (c if (em.r["ecx"], em.arg(0)) == (0x31000000, 0xE97858) else 0, 4)
+            e.stubs[p["envia"]] = lambda em, ret: (env.append((em.r["ecx"], em.arg(1), em.arg(3))), (0, 0x10))[1]
+
+            class Caixa(Exception):
+                pass
+
+            def caixa(em, ret):
+                pilha.append(em.r["ecx"])
+                raise Caixa()
+            e.stubs[p["convite"] + len(p["convite_orig"])] = caixa
+            e.r["esp"], e.r["ecx"] = 0x7FFF0000, 0x5555
+            e.push(0x7100)
+            e.push(0x7000)
+            try:
+                e.rodar(ini2)
+                foi = "aceitou"
+            except Caixa:
+                foi = "caixa"
+            certo = foi == "aceitou" and env and env[0][0] == 0x30000000 and env[0][1] == p["aceita_evt"] and e.u32(p["time_rede"]) == cria if cria and armado \
+                else foi == "caixa" and pilha == [0x5555] and not env
+            r.checa(certo, "%s: canal vazio, criado=%#x armado=%s = %s %s" % (nome, cria, armado, foi, env))
 
         class Orig(Exception):
             pass
@@ -1579,6 +1632,33 @@ def patch_pilha():
         for cmd in ("WBOTI123456", "WBOTV123456", "WBOTY%d" % ID, "WBOTYA", "WBOTP", "WBOTM"):
             ok, env, t, e = roda(cmd)
             r.checa(ok, "%s: %s %s" % (nome, cmd, t))
+    # v3.6: "Update panel" (WBOTH): cria a tela de novo dentro do mesmo layLogin
+    p = dict(wbc.OFICIAL_6403)
+    DIAG, CAVE, LAY, XML = 0x20005000, 0x31000000, 0x50001000, 0x31000400
+    t = wbc.Asm(0x20000000); wbc.montar_tab(t, p, DIAG, 0x20006000); wbc.montar_chat(t, p, 0x20006000, 0x20007000, 0x20008000)
+    a = wbc.Asm(CAVE); wbc.montar_login(a, p, DIAG, XML)
+    for lay, liga in ((LAY, True), (0, True), (LAY, False)):
+        e, fez = Emu(), []
+        e.escrever(0x20000000, t.bytes()); e.escrever(CAVE, a.bytes()); e.escrever(0x60000000, b"WBOTH\0")
+        e.p32(DIAG + 0x100, lay)
+        e.p32(DIAG + 0x1CC, a.novo if liga else 0)
+        e.p32(p["ui_mgr"], 0x51000000)
+
+        def parse(em, ret):
+            fez.append(("xml", em.arg(0)))
+            em.p32(em.r["ecx"] + 0x40, 0x52000000)
+            return 1, 0x10
+        e.stubs[p["doc_ctor"]] = e.stubs[p["doc_dtor"]] = lambda em, ret: (0, 0)
+        e.stubs[p["doc_parse"]] = parse
+        e.stubs[p["ui_filho"]] = lambda em, ret: (fez.append(("pai", em.arg(1), em.arg(2))), (1, 0x10))[1]
+        e.r["esp"] = 0x7FFF0000
+        for k, v in (("ebx", 0x11), ("esi", 0x22), ("edi", 0x33), ("ebp", 0x44)):
+            e.r[k] = v
+        e.push(0x60000000)
+        e.rodar(0x20000000)
+        r.checa(e.r["esp"] == 0x7FFF0000 - 4 and [e.r[k] for k in ("ebx", "esi", "edi", "ebp")] == [0x11, 0x22, 0x33, 0x44]
+                and fez == ([("xml", XML), ("pai", LAY, 0x52000000)] if lay and liga else []),
+                "Update panel (WBOTH) com tela %#x, rotina %s: %s" % (lay, liga, fez))
     # saida por querer: marca, espera e sai com o codigo proprio
     p = wbc.OFICIAL_6403
     DIAG, CAVE, POST = 0x20005000, 0x31000000, 0x768CA310
@@ -1716,6 +1796,15 @@ def login_client_fechou_sozinho():
     r.checa(not amb.abertos, "codigo de saida do Exit Game: NAO reabre")
     G, amb, *_ = cena(fim=1)
     r.checa(not amb.abertos, "encerrado pelo Gerenciador de Tarefas: NAO reabre")
+    # v3.6 (Char40, 30/12 00:08): o client morrendo ja nao deixa ler a memoria e a marca virava "nao sei"
+    def morrendo(G, amb, D, passa):
+        amb.memoria = lambda pid: (801, 95)
+        passa(6)
+        amb.ler = lambda *a: None
+        passa(12)
+    G, amb, *_ = cena(morrendo, fim=0xC0000005)
+    r.checa(len(amb.abertos) == 1 and any("0xc0000005, memory: client 801 MB, PC 95 MB free" in l for l in amb.logs),
+            "client morrendo sem deixar ler: reabre e anota a memoria (%s)" % amb.logs[-2:])
     G, amb, *_ = cena(saida_on=False)
     r.checa(not amb.abertos, "client que nao avisa a saida: NAO reabre")
     G, amb, *_ = cena(reconectar=False)
@@ -1832,6 +1921,178 @@ def login_congelado():
                 t += 1
                 G.passo(t, vivos)
             r.checa(len(amb.abertos) == 1, "abriu outro client para a conta (%s)" % amb.logs[-2:])
+    return r
+
+
+def login_janela_travada():
+    """v2.289 (Char40 29/12 17:32-20:03): client vivo com a janela sem responder no jogo = fecha e abre de novo."""
+    import wbot_login as WL
+    r = Relatorio("Login: client travado (janela sem responder) e reaberto")
+    for nome, dura, saiu, rec, espera in (("travou de vez", 999, False, True, True), ("mapa carregando 40 s", 40, False, True, False),
+                                          ("saiu por querer", 999, True, True, False), ("Reconnect desligado", 999, False, False, False)):
+        cli = _pasta_client()
+        ui = os.path.join(cli, "ui")
+        p = os.path.join(cli, "misc", "account", "beta", "Ruby Lotus (NEW)", "Char40")
+        os.makedirs(p)
+        open(os.path.join(p, "client_user.ini"), "w").close()
+        with open(os.path.join(ui, "wbot_senhas.txt"), "w") as f:
+            f.write("beta\tB3ta\n")
+        if not rec:
+            with open(os.path.join(ui, "wbot_reconectar.txt"), "w") as f:
+                f.write("0")
+        amb = AmbFalso(cli)
+        amb.titulos = {7: "Ruby Lotus (NEW)"}
+        if saiu:
+            amb.sairam = (7,)
+        G = WL.Gerente(amb)
+        vivos, t = {7: (1, 0x20005000)}, 100.0
+        G.passo(t, vivos)
+        G.cli[7].pers = "Char40"
+        for i in range(200):
+            t += 1
+            amb.travados = (7,) if 20 <= i < 20 + dura else ()
+            G.passo(t, vivos)
+            if getattr(amb, "fechados", []):
+                break
+        r.checa((getattr(amb, "fechados", []) == [7]) == espera, "%s (%s)" % (nome, amb.logs[-1:]))
+        if espera:
+            r.checa(i >= 20 + 85, "so depois de ~90 s (%d)" % (i - 20))
+            for _ in range(140):            # v3.16 (Char6): o Windows levou 2 min 20 s para terminar de fechar
+                t += 1
+                G.passo(t, vivos)
+            vivos.clear()
+            for _ in range(20):
+                t += 1
+                G.passo(t, vivos)
+            r.checa(len(amb.abertos) == 1, "abriu outro client (%s)" % amb.logs[-2:])
+    # v3.16: diario da internet: uma falha isolada nao conta; caiu e voltou = 2 linhas
+    import wbot_client as C
+    seq, dito = [True, False, True, False, False, False, True, True], []
+    D = C.DiarioInternet(lambda: seq.pop(0), lambda *a: dito.append(a[0]))
+    for i in range(8):
+        D.passo(1000 + 10 * i)
+    r.checa(len(dito) == 2 and "LOST" in dito[0] and dito[1] == "internet: back after 30 s", "diario da internet (%s)" % dito)
+    # radiografia num programa de 32 bits de verdade (so leitura)
+    import subprocess
+    cmd = os.path.join(os.environ.get("WINDIR", "C:\\Windows"), "SysWOW64", "cmd.exe")
+    if os.path.exists(cmd):
+        p = subprocess.Popen([cmd, "/c", "for /L %i in (0,0,1) do @rem"], stdout=subprocess.DEVNULL, creationflags=0x08000000)
+        try:
+            time.sleep(1.5)                 # deixa o programa abrir
+            d = tempfile.mkdtemp()
+            arq = C.radiografia(p.pid, d, "Teste")
+            tx = open(os.path.join(d, arq), encoding="utf-8").read()
+            r.checa(tx.count(" eip ") >= 10 and "module" in tx and p.poll() is None, "radiografia: %d amostras, %d modulos, o programa continua (%s)" % (tx.count(" eip "), tx.count("module"), p.poll()))
+        finally:
+            p.kill()
+    return r
+
+
+def bat_client_morto_na_lista():
+    """v3.18 (usuario, 30/12 22:25: "WBOT.bat is closed" com ele aberto): um client encerrado que o Windows ainda lista, ou um
+    que ainda carrega, nao segura os outros."""
+    import subprocess
+    import wbot_client as WC
+    r = Relatorio("WBOT.bat: client morto na lista nao segura os outros")
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    r.checa(WC.vivo(p.pid), "processo aberto: vivo")
+    p.kill()
+    p.wait()
+    r.checa(not WC.vivo(p.pid) or WC.k32.OpenProcess(0x1000, False, p.pid) == 0, "encerrado com o handle aberto: morto")
+    antes = {n: getattr(WC, n) for n in ("clients", "aplicar", "ajudante_clique", "fechar_ajudantes_antigos", "Vagas")}
+    argv = sys.argv
+    comecou = []
+
+    class V:
+        def passo(self):
+            return False
+    try:
+        WC.clients = lambda: [11, 22]
+        WC.aplicar = lambda pid: "still loading" if pid == 11 else "patched (x)"
+        WC.fechar_ajudantes_antigos = lambda: None
+        WC.Vagas = V
+        WC.ajudante_clique = lambda f: comecou.append(set(f))
+        sys.argv = ["wbot_client.py", "--wait"]
+        WC.main()
+    finally:
+        sys.argv = argv
+        for n, v in antes.items():
+            setattr(WC, n, v)
+    r.checa(comecou == [{22}], "atende o que esta pronto e deixa o que carrega para depois (%s)" % comecou)
+    return r
+
+
+def bat_antigo_fecha():
+    """v3.9 (pedido do usuario): abrir o WBOT.bat novo fecha a janela do antigo, e so ela."""
+    import wbot_client as C
+    r = Relatorio("WBOT.bat: o novo fecha a janela do antigo")
+    B = 'C:\\WINDOWS\\system32\\cmd.exe /c ""D:\\Jogo\\WBOT.bat" "'
+    P = 'python.exe "D:\\Jogo\\wbot_app\\wbot_client.py" --wait'
+    procs = [(10, 1, "cmd.exe", 0, B), (11, 10, "python.exe", 0, P),                 # o novo (eu)
+             (20, 1, "cmd.exe", 900, B), (21, 20, "python.exe", 900, P),             # o antigo
+             (30, 1, "cmd.exe", 5000, B),                                             # antigo parado no "press any key"
+             (40, 1, "cmd.exe", 5000, "cmd.exe"), (41, 40, "python.exe", 50, P),      # digitado numa janela do jogador
+             (50, 1, "cmd.exe", 5000, 'cmd.exe /c "outro.bat"'), (51, 50, "python.exe", 60, "python.exe outro.py"),
+             (60, 1, "cmd.exe", 2, B)]                                                # abrindo agora mesmo
+    v = C.ajudantes_velhos(procs, 11, 10)
+    r.checa(v == [(20, 0), (21, 77), (41, 77), (30, 0)], "fecha a janela antiga (antes do ajudante), a parada, e nao a do jogador (%s)" % v)
+    r.checa(b"if errorlevel 77 if not errorlevel 78 exit /b 0" in open(os.path.join(os.path.dirname(os.path.abspath(C.__file__)), "..", "release", "WBOT", "WBOT.bat"), "rb").read(),
+            "o .bat sai sem o pause quando foi trocado")
+    return r
+
+
+def login_painel_dados():
+    """v3.0: personagens de todas as contas (wbot_painel.txt) e barra do Windows por time (ligada, taskbar=0 desliga).
+    O painel em si: cen_painel.py."""
+    import wbot_login as WL
+    r = Relatorio("Login: lista de personagens e barra do Windows por time")
+    cli = _pasta_client()
+    ui = os.path.join(cli, "ui")
+    M = "Ruby Lotus (NEW)"
+    for conta, pers in (("c1", "Char30"), ("c2", "Char18"), ("c3", "Char11"), ("c4", "Solo")):
+        p = os.path.join(cli, "misc", "account", conta, M, pers)
+        os.makedirs(p)
+        open(os.path.join(p, "client_user.ini"), "w").close()
+    with open(os.path.join(ui, "wbot_card_Ruby_Lotus__NEW__Char18.txt"), "w") as f:
+        f.write("v\t1\nnome\tAKG04\nmundo\t%s\nnivel\t47\nclasse\tfada\tFairy\nhora\t1\nlugar\t1\t3\t4\tStone City\n"
+                "m3d\tSetModel\tspb\nm3d\tLoadSkin\tshead\tsapb01\nfim\n" % M)
+    amb = AmbFalso(cli)
+    amb.titulos = {i: M for i in (1, 2, 3, 4)}
+    G = WL.Gerente(amb)
+    vivos = {i: (1, 0x20005000 + i * 0x1000) for i in (1, 2, 3, 4)}
+    t = [100.0]
+
+    def tmem(nome, est, cap):
+        with open(os.path.join(ui, "wbot_tmem_%s.txt" % nome), "w") as f:
+            f.write("5 %d |Ruby_Lotus__NEW_|%s\n" % (est, cap))
+
+    def passa(s):
+        for _ in range(s):
+            t[0] += 1
+            G.passo(t[0], vivos)
+    tmem("Char30", 2, "Char30"); tmem("Char18", 2, "Char30"); tmem("Char11", 2, "Char11"); tmem("Solo", 1, "")
+    with open(os.path.join(ui, "wbot_contas_cfg.txt"), "w") as f:
+        f.write("taskbar=0\n")
+    G.passo(t[0], vivos)
+    for i, n in enumerate(("Char30", "Char18", "Char11", "Solo")):
+        G.cli[i + 1].pers = n
+    passa(20)
+    r.checa(getattr(amb, "barra", {}) == {}, "opcao desligada: nao mexe na barra")
+    with open(os.path.join(ui, "wbot_contas_cfg.txt"), "w") as f:
+        f.write("taskbar=1\n")
+    passa(8)
+    B = amb.barra
+    r.checa(B.get("1", (0,))[0] == B.get("2", (1,))[0] != B.get("3", (0,))[0] and "4" not in B, "um grupo por time, sem time fica fora (%s)" % B)
+    n1 = B["1"][0]
+    tmem("Char30", 2, "Char18"); tmem("Char18", 2, "Char18")
+    passa(8)
+    r.checa(amb.barra["1"] == (n1, "Char30") and amb.barra["2"][0] == n1, "trocou o capitao: mesmo numero (%s)" % amb.barra)
+    ls = [x.rstrip("\n").split("\t") for x in open(os.path.join(ui, "wbot_painel.txt"), encoding="utf-8")]
+    r.checa(len(ls) == 4 and ["c2", M, "Char18", "wbot_card_Ruby_Lotus__NEW__Char18.txt", "47", "fada", "1", ""] in ls, "lista de personagens (%s)" % ls)
+    import wbot_barra as WB
+    novo = WB.Barra.titulo_novo("Talisman Online | Ruby Lotus (NEW) | ver.6403", 2, "Char18")
+    r.checa(novo.split(" | ")[1] == M and novo.startswith("Char18 - TEAM 2"), "titulo novo guarda o mundo no lugar (%s)" % novo)
+    r.checa(all(len(WB.icone_bytes(k)) == 22 + 40 + 32 * 32 * 4 + 128 for k in (1, 9, 12)), "icone dos times")
     return r
 
 
@@ -2148,7 +2409,7 @@ def python_do_zip():
         exe = os.path.join(RAIZ, "ferramentas", "release", "WBOT", "python", "python.exe")
     inlay = os.path.dirname(os.path.abspath(__import__("wbot_client").__file__))
     mods = set()
-    for n in ("wbot_client.py", "wbot_login.py"):
+    for n in ("wbot_client.py", "wbot_login.py", "wbot_barra.py"):
         for no in ast.walk(ast.parse(open(os.path.join(inlay, n), encoding="utf-8").read())):
             if isinstance(no, ast.Import):
                 mods |= {a.name for a in no.names}
@@ -2168,4 +2429,69 @@ def python_do_zip():
     return r
 
 
-TODOS = [python_do_zip, login_servidor_fora, login_congelado, login_servidor_ocupado, patch_pilha, login_client_fechou_sozinho, login_queda_reativa, npc_nativo_nimbus, convite_qualquer, login_papel_hell, login_relogin_jogo, login_mundo_da_conta, login_mundo_e_jogo, login_erro_antigo, login_senha_nativa, login_senha_nimbus, login_gerente, login_ponta_a_ponta, login_lista_contas]
+def patch_duas_vezes():
+    """v2.286 (print de um jogador): o WBOT.bat aberto de novo quebrava no client oficial de 2023 (KeyError 'cam_site') e
+    fechava para todos. Aqui: cada client (memoria de mentira com os bytes do perfil) recebe o patch duas vezes."""
+    r = Relatorio("WBOT.bat aberto duas vezes, em cada versao do client")
+    m = _wbc()
+    perfis = {n: getattr(m, n) for n in ("NIMBUS", "OFICIAL", "OFICIAL_2026", "OFICIAL_6403")}
+    exe = os.environ.get("WBOT_EXE_2023")
+    for nome, p in perfis.items():
+        mem = bytearray(0x1500000)
+        if nome == "OFICIAL" and exe:
+            d = open(exe, "rb").read()
+            pe = struct.unpack_from("<I", d, 0x3C)[0]
+            for i in range(struct.unpack_from("<H", d, pe + 6)[0]):
+                s = pe + 24 + struct.unpack_from("<H", d, pe + 20)[0] + 40 * i
+                va, tam, off = struct.unpack_from("<III", d, s + 12)
+                mem[va:va + tam] = d[off:off + tam]
+        else:
+            for k, v in p.items():
+                if k.endswith("_orig") and isinstance(v, bytes) and isinstance(p.get(k[:-5]), int):
+                    mem[p[k[:-5]] - 0x400000:p[k[:-5]] - 0x400000 + len(v)] = v
+            a = p["teste"] - 0x400000
+            mem[a:a + len(m.UI_TESTE_ORIG)] = m.UI_TESTE_ORIG
+            for ad, v in p["assinaturas"].items():
+                mem[ad - 0x400000:ad - 0x400000 + len(v)] = v
+        blocos = []
+
+        class K:
+            def OpenProcess(self, *a): return 1 if a[2] == 7 else 0
+            def CloseHandle(self, h): return 1
+            def VirtualAllocEx(self, h, a, n, *x):
+                e = 0x20000000 + 0x100000 * len(blocos)
+                blocos.append((e, bytearray(n)))
+                return e
+
+        def onde(ad, n):
+            if 0x400000 <= ad and ad + n <= 0x400000 + len(mem):
+                return mem, ad - 0x400000
+            for e, b in blocos:
+                if e <= ad and ad + n <= e + len(b):
+                    return b, ad - e
+            return None, 0
+
+        def ler(h, ad, n):
+            b, o = onde(ad, n)
+            return bytes(b[o:o + n]) if b is not None else None
+
+        def escrever(h, ad, dados):
+            b, o = onde(ad, len(dados))
+            if b is None:
+                return False
+            b[o:o + len(dados)] = dados
+            return True
+        m.k32, m.ler, m.escrever = K(), ler, escrever
+        m.pasta_do_client = lambda h: os.path.join(RAIZ, "release", "WBOT")
+        v = [m.aplicar(7) for _ in range(3)]
+        r.checa(v[0].startswith("patched"), "%s: 1a vez: %s" % (nome, v[0][:90]))
+        r.checa(all(x.startswith(("updated", "already patched")) for x in v[1:]), "%s: de novo: %s" % (nome, v[1][:120]))
+        if nome == "OFICIAL":
+            h = m.k32
+            m.k32 = type("Q", (K,), {"OpenProcess": lambda self, *a: 1 / 0})()
+            r.checa(m.aplicar(8).startswith("error: ZeroDivisionError"), "erro num client nao fecha o WBOT.bat")
+            m.k32 = h
+    return r
+
+
+TODOS = [bat_client_morto_na_lista, bat_antigo_fecha, patch_duas_vezes, python_do_zip, login_servidor_fora, login_congelado, login_janela_travada, login_painel_dados, login_servidor_ocupado, patch_pilha, login_client_fechou_sozinho, login_queda_reativa, npc_nativo_nimbus, convite_qualquer, login_papel_hell, login_relogin_jogo, login_mundo_da_conta, login_mundo_e_jogo, login_erro_antigo, login_senha_nativa, login_senha_nimbus, login_gerente, login_ponta_a_ponta, login_lista_contas]

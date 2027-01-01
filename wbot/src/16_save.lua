@@ -18,17 +18,19 @@ WBOT_SAVE_NOME_MAX = 24
 WBOT_SAVE_FORA = {
 	WBotPagina = true, WBotMin = true, WBotLog = true,
 	WBotQSel = true, WBotQDes = true, WBotQPonto = true, WBotNpcAus = true,
-	WBotArmaOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true, WBotEqFix1Oid = true, WBotEqFix1Cls = true, WBotEqFix2Oid = true, WBotEqFix2Cls = true, WBotEqFix3Oid = true, WBotEqFix3Cls = true, WBotEncV2 = true,
+	WBotArmaOid = true, WBotArmaV4 = true, WBotEncBagOid = true, WBotArmaCls = true, WBotEncOid = true, WBotEncCls = true, WBotEnc2Oid = true, WBotEnc2Cls = true, WBotEnc3Oid = true, WBotEnc3Cls = true, WBotEnc4Oid = true, WBotEnc4Cls = true, WBotEnc5Oid = true, WBotEnc5Cls = true, WBotEnc6Oid = true, WBotEnc6Cls = true, WBotEqFix1Oid = true, WBotEqFix1Cls = true, WBotEqFix2Oid = true, WBotEqFix2Cls = true, WBotEqFix3Oid = true, WBotEqFix3Cls = true, WBotEncV2 = true,
 	WBotEntra = true, WBotEntraT = true, WBotEntraMundo = true,
 	WBotBestVis = true, WBotBestVer = true,
 	WBotTravaRangePos = true, WBotConf = true,
 	WBotPeca = true,   -- v2.266
+	WBotQMoonDia = true,   -- v3.15
 	WBotEntregaT = true,   -- v2.278
 	WBotCaveFeita = true,   -- v2.229
+	WBotPTFeito = true, WBotPTLid = true, WBotPTLidT = true, WBotRot = true, WBotRotCmd = true,   -- v3.4/3.5
 	WBotVivo = true, WBotLiderVolta = true, WBotTimeUlt = true,   -- v2.225: volta depois da queda
 	WBotHlContas = true, WBotHlHome = true, WBotHlPedraT = true,   -- v2.205: contas, Return Spot e recarga da pedra
 }
-WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink", "WBotBestVis_"}
+WBOT_SAVE_FORA_PREFIXO = {"WBotCvLink", "WBotBestVis_", "WBotTMem_"}
 
 function WBOT_SaveFora(k)
 	if WBOT_SAVE_FORA[k] then return true end
@@ -169,7 +171,15 @@ function WBOT_SaveImportar(i)
 		end
 	end
 	WBOT_CfgGravar()
-	-- a janela inteira com os valores novos (sem -wbotr)
+	WBOT_SaveJanela()
+	WBOT_SaveMsg("Imported: " .. s.nome .. " (from " .. (s.char or "?") .. ")")
+	pcall(WBOT_Log, "SAVE import " .. s.nome .. " from " .. (s.char or "?"))
+	WBOT_SaveDesenhar()
+end
+
+-- a janela inteira com os valores do cfg (sem -wbotr). v3.8: tambem quando o mundo so e conhecido depois
+function WBOT_SaveJanela()
+	WBOT.cfgTrocou = nil
 	WBOT.bestVer = nil
 	pcall(WBOT_Carregar)
 	pcall(WBOT_LootCarregar)
@@ -179,9 +189,6 @@ function WBOT_SaveImportar(i)
 	WBOT.leDe = nil                  -- v2.120: precos do leilao
 	pcall(WBOT_LeilaoDesenhar)
 	pcall(WBOT_QPontoMostrar)
-	WBOT_SaveMsg("Imported: " .. s.nome .. " (from " .. (s.char or "?") .. ")")
-	pcall(WBOT_Log, "SAVE import " .. s.nome .. " from " .. (s.char or "?"))
-	WBOT_SaveDesenhar()
 end
 
 function WBOT_SaveRolar(d)

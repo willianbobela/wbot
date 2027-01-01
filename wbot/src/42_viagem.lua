@@ -23,7 +23,7 @@ WBOT_LINK_VIAGEM = {"requestintoectype", "requestleaveectype", "traffic", "stati
 	"leave", "goto", "bus", "fly", "demesne", "dungeon", "ectype", "station"}
 
 function WBOT_LinkArq(nome)
-	local limpo = string.gsub(tostring(nome), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(tostring(nome))
 	return WBOT_CFG_DIR .. "wbot_link_" .. limpo .. ".txt"
 end
 

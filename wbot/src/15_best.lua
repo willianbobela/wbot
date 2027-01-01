@@ -23,6 +23,7 @@ end
 -- os nomes antigos. Arquivos: wbot_bestiario_<mundo>.txt (todos os chars do PC NESSE mundo), wbot_best_<mundo>_<nome>.txt
 -- (este char), areas visitadas em WBotBestVis_<mundo> no cfg. Os arquivos antigos (sem mundo) ficam como estavam.
 function WBOT_BestMundoNome()
+	WBOT_MundoAchar()   -- v3.8
 	local w = WLOGIN_MUNDO_ATUAL
 	if (w == nil or w == "") and uiGetConfigureEntry then
 		local ok, v = pcall(uiGetConfigureEntry, "User", "LastLoginServer")
@@ -415,8 +416,8 @@ function WBOT_BestTick(agora)
 	WBOT_BestEstado()
 	local id, nome, _, _, lev, _, _, icone, hp = WBOT_AlvoInfo()
 	if id ~= nil and id ~= 0 and nome ~= nil and nome ~= "" then
-		WBOT.bestVivos = WBOT.bestVivos or {}
-		WBOT.bestMortos = WBOT.bestMortos or {}
+		WBOT.bestVivos = WBOT.bestVivos or WBOT_TabId()
+		WBOT.bestMortos = WBOT.bestMortos or WBOT_TabId()
 		-- v2.75: so mobs com ficha (jogador selecionado nao entra)
 		if not WBOT_BestEhMob(nome, id) then
 			-- nada
@@ -430,7 +431,7 @@ function WBOT_BestTick(agora)
 		else
 			WBOT_BestMorte(id)
 		end
-		if (WBOT.bestN or 0) > 400 then WBOT.bestVivos, WBOT.bestMortos, WBOT.bestN = {}, {}, 0 end
+		if (WBOT.bestN or 0) > 400 then WBOT.bestVivos, WBOT.bestMortos, WBOT.bestN = WBOT_TabId(), WBOT_TabId(), 0 end
 	end
 	pcall(WBOT_BestReivTick, agora)   -- v2.203
 	WBOT_BestGravar(agora, false)

@@ -116,6 +116,7 @@ function WBOT_CaveModeDesenhar(agora)
 	else
 		s = "Cave mode: off" .. (lider and (" (leader " .. lider .. ")") or "")
 	end
+	if v and WBOT_SfSem() then s = "Cave mode: no Fay, everyone revives alone" end   -- v2.288
 	if v and WBOT.cmRuim then s = WBOT.cmRuim[1] .. ": " .. WBOT.cmRuim[2] .. "!" end   -- v2.255
 	if WBOT.cmTexto ~= s then
 		WBOT.cmTexto = s

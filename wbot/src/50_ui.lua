@@ -13,10 +13,13 @@ end
 -- {chave, widget da pagina, botao da aba, texto da aba, funcao que desenha ao abrir}
 WBOT_PAGINAS = {
 	{"quest", "wbQuest", "btAbaQuest", "Quest", function() WBOT_QDesenhar() end},
+	{"quest2", "wbQuest2", "btAbaQuest", "Quest", function() WBOT_QDesenhar() end},   -- v3.15: Quest > Filters
 	{"team", "wbTeam", "btAbaTeam", "Team", function()
 		pcall(WBOT_FollowCarregar)
 		pcall(WBOT_TeamDesenhar, WBOT_Agora())
 		pcall(WBOT_BossPapelDesenhar)
+		WBOT.tmemCb, WBOT.tmemSt = nil, nil   -- v2.283: memoria de time (o tick redesenha)
+		pcall(WBOT_TMemDesenhar, WBOT_Agora())
 	end},
 	{"loot", "wbBloq", "btAbaLoot", "Loot", function() WBOT_Bloq_Carregar() end},
 	{"vende", "wbVende", "btAbaLoot", "Loot", function() WBOT_BolsaCarregar() end},   -- v2.110: Loot > Auto sell
@@ -229,7 +232,7 @@ end
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
 	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaHell", "btAbaTrava", "btAbaEnc", "btAbaGear", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc",
-	"wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbGear", "wbBest", "wbSave", "wbCyc",
+	"wbQuest", "wbQuest2", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbGear", "wbBest", "wbSave", "wbCyc",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",
@@ -276,6 +279,25 @@ function WBOT_Minimizar()
 		if em then em:Hide() end
 	end
 	WBOT_SetCfg("WBotMin", WBOT.minimizado and "1" or "0")
+end
+
+-- v3.15 (pedido do usuario: "quando reloga o bot ele some, e tenho que digitar -wbot"): no -wbotr o jogo so reaplica o
+-- desenho na janela que ja existe (que comeca escondida); a carga nova do Lua abre de novo, na aba e no estado de antes
+function WBOT_JanelaReabrir()
+	local frm = WBOT_Form()
+	if frm == nil or (frm:getVisible() and WBOT.pagina ~= nil) then return end   -- a carga completa ja abriu
+	frm:Hide()
+	for _, n in ipairs(WBOT_CORPO) do
+		if string.sub(n, 1, 2) ~= "wb" then
+			local c = SAPI.GetChild(frm, n)
+			if c then c:Show() end
+		end
+	end
+	local bmin, bmax, em = SAPI.GetChild(frm, "btMin"), SAPI.GetChild(frm, "btMax"), SAPI.GetChild(frm, "lbEstadoMin")
+	if bmin then bmin:Show() end
+	if bmax then bmax:Hide() end
+	if em then em:Hide() end
+	WBOT_Alternar()
 end
 
 function WBOT_Alternar()

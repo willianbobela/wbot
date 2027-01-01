@@ -147,7 +147,7 @@ end
 -- correio aberto e cartas buscadas: monta a lista do que sai
 function WBOT_EntregaMontar(B)
 	local G = B.gear
-	B.correio = {}
+	B.correio = WBOT_TabId()
 	local P = WBOT_VestirEu()
 	if P == nil then return end
 	local oids = {}
@@ -175,7 +175,7 @@ function WBOT_EntregaReceber(agora, B)
 	if R == nil then
 		local meus = {}
 		for _, P in pairs(WBOT_GearLerTodos()) do meus[P.nome] = true end
-		R = {prox = agora + 1.5, tent = {}, n = 0, meus = meus}
+		R = {prox = agora + 1.5, tent = WBOT_TabId(), n = 0, meus = meus}
 		G.rec = R
 		WBOT_Estado("Gear: opening the mail")
 	end
@@ -237,7 +237,7 @@ function WBOT_EntregaIr(motivo)
 	local guard = WBOT_EntregaSouGuard()
 	WBOT.bolsaSemAte = nil
 	WBOT.entregaProx = agora + WBOT_ENTREGA_FALHA
-	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = "correio",
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = WBOT_TabId(), so = "correio",
 		gear = {dest = not guard and WBOT_GuardLer(WBOT_BestMundoNome()) or nil, nomes = {}, tirei = {}, destinos = {}, receber = true, guard = guard, auto = true}}
 	WBOT_Log("GEAR going to the Post Officer: " .. motivo)
 end
@@ -250,7 +250,8 @@ function WBOT_EntregaFalhou(B, oid)
 	WBOT.entregaRuim = WBOT.entregaRuim or {}
 	if d then WBOT.entregaRuim[d] = os.time() + 86400 end
 	WBOT_Log("GEAR the letter to " .. tostring(d) .. " did not go")
-	for o in pairs(B.correio) do
+	for _, oc in ipairs(WBOT_IdLista(B.correio)) do
+		local o = oc[1]
 		if G.destinos[tostring(o)] == d then B.correio[o] = nil end
 	end
 	return true

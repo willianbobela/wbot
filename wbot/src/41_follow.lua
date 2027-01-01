@@ -7,7 +7,7 @@ function WBOT_FollowLog(txt)
 	if io == nil or io.open == nil or WBOT_CFG_DIR == nil then return end
 	local nome = uiGetMyInfo and uiGetMyInfo("Role")
 	if nome == nil or nome == "" then return end
-	local limpo = string.gsub(tostring(nome), "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(tostring(nome))
 	local arq = WBOT_CFG_DIR .. "wbot_follow_" .. limpo .. ".txt"
 	local modo = ((WBOT.followLogTam or 0) > WBOT_FOLLOW_LOG_MAX) and "w" or "a"
 	if modo == "w" and os and os.rename and os.remove then   -- v2.256: guarda os 6 anteriores (a noite inteira)
@@ -62,7 +62,7 @@ function WBOT_FollowEspera()
 end
 
 function WBOT_FollowArq(nome)
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(nome)
 	return WBOT_CFG_DIR .. "wbot_luta_" .. limpo .. ".txt"
 end
 
@@ -135,12 +135,17 @@ function WBOT_FollowGravar(agora)
 			if a then areaL = math.ceil(a) end
 		end
 		local ordLig, ordSeg, ordIda = WBOT_OrdemCampos()
-		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
+		local okSf, sfM, sfS = pcall(WBOT_SfCampos, agora)   -- v2.288: campos 27-28 = time sem fada (68_semfada)
+		if not okSf then
+			if WBOT_Log and WBOT.sfErro ~= sfM then WBOT.sfErro = sfM; pcall(WBOT_Log, "NOFAY error: " .. tostring(sfM)) end
+			sfM, sfS = 0, 0
+		end
+		f:write(string.format("%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", WBOT.followSeq, luta, cc or 0, math.floor(x or 0), math.floor(y or 0),
 			tq, td, tp, WBOT_Montado() and 1 or 0, rc, ri, apanhando and 1 or 0, sit,
 			(WBOT_EncantandoEu and WBOT_EncantandoEu()) and 1 or 0, ba[1], ba[2],
 			WBOT_CaveModeGravar and WBOT_CaveModeGravar(agora) or 0, areaL,
 			(WBOT.corre and WBOT.ligado) and 1 or 0,
-			WBOT_OrdemEstado(), ordLig, ordSeg, ordIda, WBOT_SinalMeu(agora), WBOT_CaveModeFay(agora), WBOT_ParedeGravar(agora)))   -- v2.255: campo 25 = Revive da Fay   -- v2.242: campo 24   -- v2.235: 21 bot ligado, 22 quem sigo, 23 ida da bolsa   -- v2.234: campo 20 = ordem do menu do time (1 Hold, 2 vindo)   -- v2.228: campo 19 = morto / voltando   -- v1.172: campo 9 = montado
+			WBOT_OrdemEstado(), ordLig, ordSeg, ordIda, WBOT_SinalMeu(agora), WBOT_CaveModeFay(agora), WBOT_ParedeGravar(agora), sfM, sfS, WBOT_CaveEntrando(agora)))   -- v3.13: campo 29 = cave em que estou pedindo para entrar   -- v2.255: campo 25 = Revive da Fay   -- v2.242: campo 24   -- v2.235: 21 bot ligado, 22 quem sigo, 23 ida da bolsa   -- v2.234: campo 20 = ordem do menu do time (1 Hold, 2 vindo)   -- v2.228: campo 19 = morto / voltando   -- v1.172: campo 9 = montado
 		f:close()
 	end
 end
@@ -688,10 +693,12 @@ function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora, ganho)
 	local terr = WBOT.viagemTerreno
 	local function andar(c1, x1, y1, c2, x2, y2)
 		if c1 == c2 then
-			if terr then return (WBOT_DistAndando(c1, x1, y1, x2, y2)) end
+			if terr or (WBOT.viagemQuest and WBOT_TerrVale(c1)) then return (WBOT_DistAndando(c1, x1, y1, x2, y2)) end   -- v3.17
 			return math.sqrt((x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2))
 		end
 		if WBOT_FollowEhCave(c1) or WBOT_FollowEhCave(c2) then return nil end   -- cave nao se entra andando
+		-- v3.17: quest / loja: o auto path do jogo nao passa de um mapa aberto para outro
+		if WBOT.viagemQuest and (c1 == 1 or WBOT_TerrVale(c1)) and (c2 == 1 or WBOT_TerrVale(c2)) then return nil end
 		return WBOT_FOLLOW_K_MAPA
 	end
 	local function usavel(k)
@@ -734,7 +741,7 @@ function WBOT_FollowPlano(c, x, y, tc, tx, ty, lv, ruim, agora, ganho)
 			for n in pairs(nos) do        -- ou andar ate outra estacao
 				if not feito[n] and saidas[n] then
 					local dn
-					if terr and ek[1] == E[n][1] then dn = WBOT_DistEstacoes(k, n)
+					if (terr or (WBOT.viagemQuest and WBOT_TerrVale(ek[1]))) and ek[1] == E[n][1] then dn = WBOT_DistEstacoes(k, n)
 					else dn = andar(ek[1], ek[2], ek[3], E[n][1], E[n][2], E[n][3]) end
 					if dn and (dist[n] == nil or dk + dn < dist[n]) then dist[n], prim[n] = dk + dn, prim[k] end
 				end
@@ -1394,7 +1401,7 @@ function WBOT_FollowCusto(c, x, y, tc, tx, ty, lv, ruim, agora)
 	local ok, p = pcall(WBOT_FollowPlano, c, x, y, tc, tx, ty, lv, ruim or {}, agora)
 	if ok and p then return p.custo end
 	if c == tc then
-		if WBOT.viagemTerreno then return (WBOT_DistAndando(c, x, y, tx, ty)) end   -- v2.226
+		if WBOT.viagemTerreno or (WBOT.viagemQuest and WBOT_TerrVale(c)) then return (WBOT_DistAndando(c, x, y, tx, ty)) end   -- v2.226, v3.17
 		return math.sqrt((x - tx) * (x - tx) + (y - ty) * (y - ty))
 	end
 	if WBOT_FollowEhCave(c) or WBOT_FollowEhCave(tc) then return 99999 end
@@ -1849,6 +1856,16 @@ function WBOT_Follow(agora)
 	-- teleporte: uso a mesma linha (estacao perto de onde ele estava -> estacao perto de onde ele apareceu). Sem linha
 	-- conhecida (ou eu nao estava perto) = planeja de novo na hora (o plano escolhe teleporte ou andar).
 	-- v1.171: ele CLICOU num teleporte (campos 6-8 do arquivo dele) e eu estava do lado: vou para a mesma estacao ja
+	if posArq and not emLuta then              -- v3.13: ele esta na porta de uma cave pedindo para entrar
+		local okE, rE = pcall(WBOT_FollowEntraJunto, agora, F, m, c, x, y, dist)
+		if not okE and WBOT_Log and WBOT.entraErro ~= rE then WBOT.entraErro = rE; pcall(WBOT_Log, "FOLLOW enter error: " .. tostring(rE)) end
+		if okE and rE ~= nil then
+			pcall(WBOT_LinkSeguir, agora, F, m, c, x, y, dist)
+			F.linkPend, F.npcV = nil, nil
+			if m.x then F.ultPos = {m.c, m.x, m.y} end
+			return rE
+		end
+	end
 	if posArq and teleArq == nil and F.teleSeqVisto == nil then F.teleSeqVisto = 0 end   -- arquivo sem teleporte ainda
 	if teleArq then
 		if F.teleSeqVisto == nil then
@@ -2188,6 +2205,8 @@ function WBOT_FollowQuestClique(self)
 	WBOT_SetCfg("WBotFollowQuest", (self:getChecked() == true) and "1" or "0")
 end
 
+WBOT_FOLLOW_Q_FOI = 120       -- v3.18: o seguido a mais disso do NPC = foi embora
+WBOT_FOLLOW_Q_CHEGUEI = 10    -- s depois de um teleporte sem pegar quest que ele ja tinha
 function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	if not WBOT_FollowQLigado() then WBOT.followQAte = nil; return false end
 	WBOT.followQAte = agora + 2               -- o WBOT_QEvento trata os dialogos de quest
@@ -2205,7 +2224,15 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 	F.q = FQ
 	local px = WBOT.qProx
 	-- v2.241: sai do mapa do NPC (fui atras dele) = larga a ida; tenta de novo quando os dois voltarem la
-	if px and px.follow and not px.longe and px.npc and px.npc[1] ~= c then
+	-- v3.18 (usuario: "quando vai a uma cave alguns vao ate a White Eagle de Sky"; log do Char9: seguindo de teleporte para a
+	-- cave, parou em Sky Village para pegar a 901 que o seguido ja tinha, e voltou de Tiger Mountain por ela): a quest que ele
+	-- ja tinha so e pega com os dois parados por ali; ele foi embora ou estou viajando = larga
+	if FQ.pos and (FQ.pos[1] ~= c or math.abs(FQ.pos[2] - x) + math.abs(FQ.pos[3] - y) > 120) then FQ.pulo = agora end
+	FQ.pos = {c, x, y}
+	local function eleLonge(npc)
+		return m.c ~= nil and (m.c ~= npc[1] or math.abs(m.x - npc[2]) + math.abs(m.y - npc[3]) > WBOT_FOLLOW_Q_FOI)
+	end
+	if px and px.follow and not px.longe and px.npc and (px.npc[1] ~= c or F.tele or eleLonge(px.npc)) then
 		if px.alvo then FQ.tent[px.alvo] = agora + 10 end
 		WBOT.qProx, px = nil, nil
 		WBOT_IrFim()
@@ -2323,12 +2350,13 @@ function WBOT_FollowQuest(agora, F, m, c, x, y, dist)
 		if not WBOT_QAceitaJa(q) and not fim and not recusa and (FQ.tent[q] or 0) <= agora then
 			local npc = WBOT_QDadorLoc(q)   -- v2.113: tambem reputacao
 			local ac = FQ.ac2[q]
-			if npc == nil and ac and ac[2] and ac[2].cena and ac[2].nome then
+			if npc == nil and not WBOT_QBloqQuest(q) and ac and ac[2] and ac[2].cena and ac[2].nome then
 				-- sem dados de quem da: o NPC onde ele clicou
 				npc = {ac[2].cena, ac[2].x, ac[2].y, ac[2].nome, WBOT_TipoPorNome and WBOT_TipoPorNome(ac[2].nome)}
 			end
 			local longeNpc = npc and (npc[1] ~= c or WBOT_QDist(npc) > WBOT_FOLLOW_Q_PERTO)
-			if npc and (not longeNpc or q == pedida) then
+			local passagem = not ac and q ~= pedida and npc and (F.tele ~= nil or agora - (FQ.pulo or -99) < WBOT_FOLLOW_Q_CHEGUEI or eleLonge(npc))   -- v3.18
+			if npc and not passagem and (not longeNpc or q == pedida) then
 				FQ.tent[q] = agora + (longeNpc and 120 or WBOT_FOLLOW_Q_DENOVO)
 				WBOT.followQPend = agora + 3
 				WBOT.qTentativas = 0          -- v2.128: 1a tentativa = interacao pelo tipo (a que abre)
@@ -2497,7 +2525,7 @@ WBOT_SIT_DEPOIS_CLIQUE = 8
 WBOT_SIT_VISTO = WBOT_SIT_VISTO or {}
 
 function WBOT_SitArq(nome)
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(nome)
 	return WBOT_CFG_DIR .. "wbot_sit_" .. limpo .. ".txt"
 end
 

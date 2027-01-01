@@ -5,15 +5,24 @@
 -- da parede; a Char10 a acertava de longe, a vida caia e isso valia como "alcanco". O limite de distancia (WBOT_KILL_DIST)
 -- so valia para quem puxa, e nao ao ajudar o time, apanhando ou seguindo. Duas regras, para todos:
 --   1) cena de WBOT_PAREDE_CENAS (espiral): alvo mais longe que o limite nao e atacado; quem segue chega perto do seguido.
---   2) cave com bloqueio conhecido (WBOT_ASTAR_GRADE): quem bate de perto (monge / assassino), parado WBOT_PAREDE_PRESO s
+--   2) na espiral, quem bate de perto (monge / assassino), parado WBOT_PAREDE_PRESO s
 --      sem chegar no alvo = nao alcanca, mesmo com a vida dele caindo pelos golpes de outro. Vai no campo 26 do
 --      wbot_luta_<nome>.txt e o time inteiro larga.
 -- Boss nunca entra. A distancia do jogo e exata: 20 por passo.
-WBOT_PAREDE_CENAS = {[2] = 210}
+-- v2.287 (usuario: "a regra da parede se aplica somente a espiral, onde o caminho e estreito"; log do Char11, 29/12 11:03, altar
+-- do Ghost Wind Tao: o Elite Vampire Ghost atirava de 291 no salao aberto, era recusado e o time apanhou 47 s parado): as
+-- duas regras so valem dentro da caixa x0, y0, x1, y1 da espiral.
+WBOT_PAREDE_CENAS = {[2] = {210, -10, -230, 190, -60}}
 WBOT_PAREDE_PERTO = 110      -- ate aqui (5,5 passos) esta batendo
 WBOT_PAREDE_PRESO = 2.5
 WBOT_PAREDE_LONGE = 3        -- s fora por distancia (chegando mais perto vale de novo)
 WBOT_PAREDE_FORA = 25        -- s fora por nao alcancar
+
+function WBOT_ParedeLimite(c, x, y)
+	local p = WBOT_PAREDE_CENAS[c]
+	if p and x >= p[2] and x <= p[4] and y >= p[3] and y <= p[5] then return p[1] end
+	return nil
+end
 
 function WBOT_ParedeId(agora, id)
 	local p = WBOT.parede and WBOT.parede[id]
@@ -21,7 +30,7 @@ function WBOT_ParedeId(agora, id)
 end
 
 function WBOT_ParedeMarca(agora, id, s)
-	WBOT.parede = WBOT.parede or {}
+	WBOT.parede = WBOT.parede or WBOT_TabId()
 	WBOT.parede[id] = math.max(WBOT.parede[id] or 0, agora + s)
 end
 
@@ -42,12 +51,12 @@ end
 -- o alvo selecionado esta do outro lado da parede? (marca e responde)
 function WBOT_ParedeCorta(agora, id, nome, hp)
 	local c, x, y = WBOT_Posicao()
-	if c == nil or c == WBOT_GQ_CENA or WBOT_ASTAR_GRADE == nil or WBOT_ASTAR_GRADE[c] == nil then return false end
+	local lim = c and WBOT_ParedeLimite(c, x, y)
+	if lim == nil then return false end
 	if WBOT_ParedeId(agora, id) then return true end
 	local d = WBOT_AlvoDist()
 	if d == nil or d <= WBOT_PAREDE_PERTO or WBOT_ParedeBoss(c, nome) then WBOT.paredeP = nil return false end
-	local lim = WBOT_PAREDE_CENAS[c]
-	if lim and d > lim then
+	if d > lim then
 		WBOT_ParedeMarca(agora, id, WBOT_PAREDE_LONGE)
 		WBOT_ParedeLog(agora, nome, x, y, d, "too far, not from here")
 		return true
@@ -59,6 +68,7 @@ function WBOT_ParedeCorta(agora, id, nome, hp)
 		return false
 	end
 	P.hp = hp
+	if agora - (WBOT.ultAtacar or -9) > 1 then P.t = agora; return false end   -- v2.287: parado sem estar atacando nao e prova
 	if eu == nil or (eu.chave ~= "monge" and eu.chave ~= "assassino") or agora - P.t < WBOT_PAREDE_PRESO then return false end
 	WBOT.paredeP = nil
 	WBOT_ParedeMarca(agora, id, WBOT_PAREDE_FORA)

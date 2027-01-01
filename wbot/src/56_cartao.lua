@@ -8,6 +8,7 @@
 -- Linhas (campos separados por TAB; "\n", "\t" e "\\" escritos assim dentro do texto):
 --   v 1 | nome X | mundo W | nivel N | classe chave nome | hora os.time | lugar cena x y nome
 --   item posicao classe nome icone dica          posicao 0-12 = a da janela I (WBOT_CARTAO_PARTES)
+--   avisos livres total vida mana gearOk gearTotal dia   (v3.4; -1 = nao sei)
 --   m3d metodo valor...                          chamadas que montam o boneco 3D (valor: n<numero> ou s<texto>)
 --   time os.time | membro nome nivel classe lider(1/0) | fim
 
@@ -178,9 +179,10 @@ function WBOT_CartaoTick(agora)
 	if fixo == C.feito and agora < (C.regrava or 0) then return end
 	local ok3, modelo = pcall(WBOT_CartaoModelo)
 	if not ok3 then modelo = {} end
+	local okA, avisos = pcall(WBOT_PainelAvisos, agora)       -- v3.4: bolsa, pocoes, equipamento e quests do dia (painel de entrada)
 	local L = {"v\t1", "nome\t" .. WBOT_CartaoTexto(eu), "mundo\t" .. WBOT_CartaoTexto(WBOT_BestMundoNome()),
 		"nivel\t" .. tostring(e.nivel or ""), "classe\t" .. tostring(e.chave or "") .. "\t" .. WBOT_CartaoTexto(e.classe),
-		"hora\t" .. os.time(),
+		"hora\t" .. os.time(), "avisos\t" .. (okA and avisos or ""),
 		string.format("lugar\t%s\t%d\t%d\t%s", tostring(c), math.floor(x + 0.5), math.floor(y + 0.5), WBOT_CartaoTexto(WBOT_CartaoLugar()))}
 	for _, g in ipairs({itens, modelo, C.time or {}}) do
 		for _, l in ipairs(g) do table.insert(L, l) end

@@ -29,7 +29,7 @@ WBOT_RECUA_QUIETO = 10        -- s sem revidar depois de recuar
 WBOT_VOLTA_MAX = 600
 
 function WBOT_OrdemArq(nome)
-	local limpo = string.gsub(nome, "[^%w]", function(ch) return string.format("_%02x", string.byte(ch)) end)
+	local limpo = WBOT_NomeArq(nome)
 	return WBOT_CFG_DIR .. "wbot_ordem_" .. limpo .. ".txt"
 end
 
@@ -164,7 +164,7 @@ end
 
 -- recarrega e liga: 00_base le o WBOT_ORDEM_RELIGAR (bot parado) ou o proprio estado (bot ligado) e o tick da Start
 function WBOT_OrdemReset()
-	WBOT_ORDEM_RELIGAR = {t = os.time(), quest = WBOT.modoQuest, rota = WBOT.qPorRota}
+	WBOT_ORDEM_RELIGAR = {t = os.time(), quest = WBOT.modoQuest, rota = WBOT.qPorRota, semCave = WBOT.ligado and WBOT.caveRun == nil}
 	WBOT_ActRecarregar()
 end
 
@@ -606,6 +606,7 @@ function WBOT_TmClique(i, k)
 	if i == 0 then return WBOT_TmTodos(k) end
 	local nome = WBOT.tmNome and WBOT.tmNome[i]
 	if nome == nil then return end
+	if k == 11 then return WBOT_PassarLider(i) end   -- v3.18
 	local pode = WBOT_TmPode(nome)
 	if not pode[k] then
 		uiClientMsg("WBOT: " .. nome .. ": " .. (pode.motivo[k] or "not available"), true)
@@ -720,6 +721,8 @@ function WBOT_TmTextos(i, a, nome)
 		st == 1 and "Free" or "Hold", "Back",
 		ida == 3 and "Cancel" or "Mail", ida == 1 and "Cancel" or "Sell",
 	}
+	local bl = SAPI.GetChild(a, "btTm" .. i .. "_11")      -- v3.18: passar a lideranca (so o lider)
+	if bl then if WBOT.tmLider then bl:Enable() else bl:Disable() end end
 	local pode = WBOT_TmPode(nome)
 	for k = 1, 9 do
 		local b = SAPI.GetChild(a, "btTm" .. i .. "_" .. k)

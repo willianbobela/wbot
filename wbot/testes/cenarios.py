@@ -415,7 +415,7 @@ def time_espera_vence_com_intervalos():
         c = w.add_char("Lider", campos=CAMPOS)
         c.carregar()
         c.lua("""
-            WBOT_QLista = function() return {{112}} end
+            WBOT_QLista = function() return {{112}} end; WBOT.qSel = {[112] = true}
             uiTaskCanFinishTask = function(q) return q == 112 end
             WBOT_TimeDesligadas = function() return {} end
             WBOT_SyncLer = function() return {} end
@@ -739,7 +739,7 @@ def time_lider_espera_quests():
             if math.hypot(s[1] - 8, s[2]) > 20:
                 saiu = s[0]
                 break
-        esperou = sum(1 for _, e in chars[0].estados if "to take quest" in e)
+        esperou = sum(1 for _, e in chars[0].estados if "Team: waiting" in e and " to take " in e)
         r.checa(esperou > 0, "lider mostrou 'waiting X to take quest' (%d vezes)" % esperou)
         r.checa(saiu is not None and tudo is not None and saiu >= tudo - 1,
                 "lider so saiu do NPC (t=%s) depois do time pegar tudo (t=%s)" % (saiu, tudo))
@@ -2170,6 +2170,50 @@ def follow_duelo_nanmu():
     return r
 
 
+def follow_quest_de_passagem():
+    """v3.18 (log do Char9 30/12 22:04): o seguido ja tinha a quest da White Eagle; os dois passam por Sky Village de
+    teleporte a caminho da cave: quem segue nao para nem volta para pegar. Parados ali, pega."""
+    r = Relatorio("Follow: quest do NPC no caminho da cave nao desvia")
+    w = sim.Mundo(3181)
+    try:
+        w.add_quest_matar(30962, "Eagle Quest", 8961, "Grey Wolf", 1, 2000, 0, 3, npc_entrega=("White Eagle", 1, 1030, 0))
+        npc = w.npcs[0]
+        guia = w.add_char("Guia", x=2, y=2, campos=CAMPOS)
+        seg = w.add_char("Seguidor", x=4, y=-2, campos=CAMPOS, cfg={"WBotFollow": "1", "WBotFollowAlvo": "1", "WBotFollowWaitOn": "0", "WBotFollowQuest": "1"})
+        w.formar_time("Guia", ["Guia", "Seguidor"])
+        for c in (guia, seg):
+            c.carregar()
+            c.lua("WBOT_QROTA = {}; WBOT_QROTA[30962] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 2000, 0, 3}}" % (npc["tipo"], npc["tipo"]))
+            c.lua("WBOT_QROTA_NPC = {}; WBOT_QROTA_NPC[%d] = {'White Eagle', 1, 1030, 0}" % npc["tipo"])
+        guia.dar_quest(30962, marcar=False)
+        seg.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        guia.x = seg.x = 1000.0                          # teleporte dos dois para a vila
+        sim.rodar(w, 4)
+        r.checa(seg.lua("return WBOT.qProx == nil"), "acabou de chegar: nao vai ao NPC")
+        guia.x, seg.x = 3000.0, 2996.0                    # e a seguir para a cave
+        xs = []
+        for _ in range(100):
+            w.passo(0.2)
+            xs.append(seg.x)
+        r.checa(min(xs) > 2900 and 30962 not in seg.quests, "seguiu para a cave sem voltar (x %.0f..%.0f)" % (min(xs), max(xs)))
+        # ja estava indo ao NPC e o seguido foi embora: larga
+        guia.x, seg.x = 1000.0, 1002.0
+        sim.rodar(w, 14)
+        ia = seg.lua("return WBOT.qProx ~= nil") or 30962 in seg.quests
+        r.checa(ia, "os dois parados na vila: vai pegar")
+        if 30962 in seg.quests:
+            del seg.quests[30962]
+        seg.lua("WBOT.follow.q = {tent = {}, pos = {1, %f, %f}}; WBOT.qProx = {npc = {1, 1030, 0, 'White Eagle', %d}, ate = WBOT_Agora() + 90, falas = 0, proxFalar = WBOT_Agora() + 60, tentou = {}, alvo = 30962, sync = true, follow = true}" % (seg.x, seg.y, npc["tipo"]))
+        guia.x = seg.x + 400
+        sim.rodar(w, 3)
+        r.checa(seg.lua("return WBOT.qProx == nil"), "o seguido foi embora: larga a ida")
+        checa_erros(r, [seg])
+    finally:
+        w.fechar()
+    return r
+
+
 def follow_mesmas_quests():
     """v2.94 (pedido do usuario): no Follow, com "Take leader's quests, deliver when he delivers", quem segue pega no
     NPC a mesma quest que o seguido pegou e so entrega depois que ele entregar. Sem a caixa nao pega nada."""
@@ -2920,6 +2964,418 @@ def vigia_pega_loop():
     return r
 
 
+def cave_sozinho_desiste():
+    """v3.11 (Char40, 30/12: 58 mortes sozinho na entrada da Rattan Cave): 3 mortes sem avancar e sem ninguem na cave =
+    desiste. No time do painel segue o lider; com alguem do time na cave nao desiste; sem time e sem Follow, para."""
+    r = Relatorio("Cave run: 3 mortes sozinho = desiste da cave")
+    for caso in ("painel", "junto", "sozinho", "hunt"):
+        w, mobs = _rc_mundo(311)
+        try:
+            cfg = {"WBotCaveRun": "5B", "WBotBoss5": "1001", "WBotMontar": "0", "WBotRev": "1", "WBotTMemOn": "0", "WBotVolta": "20"}
+            if caso == "hunt":
+                cfg.update({"WBotCavePonto": "1", "WBotQPonto": "1,-300,-800"})
+            c = w.add_char("Caido", x=43, y=-447, campos=dict(CAMPOS, ebVolta="20"), cfg=cfg, hp=3000)
+            c.cena, c.vel = 5, 8
+            cs = [c]
+            if caso in ("painel", "junto"):
+                g = w.add_char("Guia", x=-700, y=-385, campos=CAMPOS, cfg={"WBotTMemOn": "0"})
+                g.cena = 1
+                if caso == "junto":
+                    g.cena, g.x, g.y = 5, 45, -449
+                cs.append(g)
+                w.formar_time("Guia", ["Guia", "Caido"])
+                if caso == "painel":
+                    _pt_arquivos(w, [("7", "TEAM 1", "Guia", "segue", ["Guia", "Caido"])], {})
+            for k in cs:
+                k.carregar()
+            w.grade = grade_da_cave(c.L, 5)
+            c.lua("SIM_MSGS = {}; local m0 = uiClientMsg; uiClientMsg = function(t) table.insert(SIM_MSGS, tostring(t)); return m0 and m0(t) end")
+            c.lua("WBOT_LigarDesligar()")
+            sim.rodar(w, 6)
+            r.checa(c.L.eval("WBOT.caveRun ~= nil"), caso + ": comeca a cave")
+            for n in range(3):
+                r.checa(c.L.eval("WBOT.caveRun ~= nil"), "%s: morte %d ainda na cave" % (caso, n + 1))
+                c.morto, c.hp = True, 0
+                sim.rodar(w, 1)
+                c.morto, c.hp, c.x, c.y, c.destino = False, c.maxhp // 2, 61, -454, None
+                sim.rodar(w, 4)
+            sim.rodar(w, 5)
+            run, lig = bool(c.L.eval("WBOT.caveRun ~= nil")), bool(c.L.eval("WBOT.ligado"))
+            msg = " | ".join(str(v) for v in c.L.globals().SIM_MSGS.values() if "giving up" in str(v))
+            if caso == "painel":
+                r.checa(not run and lig and _pt_segue(c) == "Guia" and "Following Guia" in msg, "painel: larga a cave e segue o lider (%s) %s" % (_pt_segue(c), msg))
+            elif caso == "junto":
+                r.checa(run and lig and msg == "", "com alguem do time na cave: continua %s" % msg)
+            elif caso == "sozinho":
+                r.checa(not run and not lig and "Stopped" in msg, "sem time e sem Follow: para (%s)" % msg)
+            else:
+                r.checa(not run and lig and c.L.eval("WBOT.huntIr ~= nil"), "com Hunt point after cave: vai ao ponto")
+            checa_erros(r, cs)
+        finally:
+            w.fechar()
+    return r
+
+
+def volta_da_queda_sem_cave():
+    """v3.11 (Char40, 30/12 15:10): seguia o lider com um modo de cave marcado na aba, caiu e voltou fazendo a cave
+    sozinho. Quem caiu seguindo volta seguindo; quem caiu na cave volta para a cave. Vale tambem para o -wbotr."""
+    r = Relatorio("Volta da queda: quem seguia nao comeca a cave marcada")
+    for cave in (False, True):
+        w = sim.Mundo(3112 + cave)
+        try:
+            cfg = {"WBotTMemOn": "0", "WBotMontar": "0"}
+            g = w.add_char("Guia", x=0, campos=CAMPOS, cfg=dict(cfg))
+            c = w.add_char("Caido", x=4, campos=CAMPOS, cfg=dict(cfg, WBotCaveRun="5B", WBotBoss5="1001", WBotFollow="1", WBotFollowAlvo="1", WBotFollowWaitOn="0"))
+            w.formar_time("Guia", ["Guia", "Caido"])
+            g.carregar()
+            c.carregar()
+            if not cave:
+                c.lua("WBOT_RELIGAR = {segue = true}")
+            else:
+                c.lua("WBOT_LigarDesligar()")
+            sim.rodar(w, 14)
+            rot = "na cave" if cave else "seguindo"
+            r.checa(bool(c.L.eval("WBOT.ligado")) and bool(c.L.eval("WBOT.caveRun ~= nil")) == cave, rot + ": estado antes")
+            vivo = str(c.lua("return WBOT_GetCfg('WBotVivo')"))
+            r.checa(vivo.endswith("x") == (not cave), "%s: grava no estado (%s)" % (rot, vivo))
+            src = open(sim.BUNDLE, "rb").read().decode("latin-1")
+            for como in ("-wbotr", "queda"):
+                if como == "queda":
+                    c.carregar()                     # client novo: parado, so com o cfg
+                    r.checa(not c.L.eval("WBOT.ligado"), rot + ": client novo comeca parado")
+                    c.lua("WBOT_RELIGAR = {recon = true, semCave = %s}" % ("false" if cave else "true"))
+                else:
+                    c.L.eval("function(s) SIM_CARREGAR(s, '@' .. WBOT_CFG_DIR .. 'frm_wbot.lua') end")(src)
+                sim.rodar(w, 6)
+                r.checa(bool(c.L.eval("WBOT.ligado")) and bool(c.L.eval("WBOT.caveRun ~= nil")) == cave, "%s: depois de %s volta igual" % (rot, como))
+            if not cave:
+                g.destino = (1, 60, 20)
+                sim.rodar(w, 25)
+                r.checa(sim.dist((c.x, c.y), (g.x, g.y)) <= 12, "seguindo: acompanha o lider (%.0f)" % sim.dist((c.x, c.y), (g.x, g.y)))
+            checa_erros(r, [g, c])
+        finally:
+            w.fechar()
+    return r
+
+
+def pocoes_loja_do_mesmo_mapa():
+    """v3.11 (Char6, 30/12 16:48, mundo 2 em 1400,1716): a conta soma a volta; loja do mapa em que se caca vem antes."""
+    r = Relatorio("Pocoes: loja do mesmo mapa primeiro (ida e volta)")
+    w = sim.Mundo(3113)
+    try:
+        c = w.add_char("Pocao", x=1400, y=1716, campos=CAMPOS, cfg={"WBotTMemOn": "0"})
+        c.cena, c.nivel = 17, 62
+        c.carregar()
+        c.lua("WBOT_FollowScItens = function() return {{nome = 'Guild Token', tecla = 'F8', dst = {1, 241, -478}}} end; WBOT_EmStoneCity = function() return false end")
+        c.lua("SIM_LOG = ''; WBOT_Log = function(t) SIM_LOG = SIM_LOG .. t end")
+        ver = lambda: [c.L.eval("(function() local e = WBOT_PotEscolherLoja(WBOT_Agora(), {'Healing Potion'}); return e and e.loja[%d] end)()" % i) for i in (3, 4, 5)]
+        c.lua("WBOT.ligado = true; WBOT.ini = {17, 1400, 1716}")
+        v = ver()
+        r.checa(v == [17, 1437, 1384], "cacando no mundo 2: compra no mundo 2 (%s)" % v)
+        r.checa("back" in str(c.L.globals().SIM_LOG) and "other map" in str(c.L.globals().SIM_LOG), "o log mostra ida e volta")
+        c.cena, c.x, c.y = 1, 2157, -500
+        c.lua("WBOT.ini = {1, 2157, -500}")
+        v = ver()
+        r.checa(v == [1, 2157, -574], "no mundo 1, ao lado da loja: a do lado (%s)" % v)
+        c.lua("WBOT.ligado = false")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def quest_flower_faerie_so_com_amigo():
+    """v3.12 (print do usuario): quests da Flower Faerie so em time com alguem da lista de amigos; scenario so com a caixa
+    marcada; as que cobram ouro nunca; quest de outro NPC nao muda."""
+    r = Relatorio("Quests da Flower Faerie: so em time com amigo")
+    w = sim.Mundo(3121)
+    try:
+        c = w.add_char("Eu", campos=CAMPOS, cfg={"WBotTMemOn": "0", "WBotQPxO": "1", "WBotQPxE": "1", "WBotQPxS": "0", "WBotQPxM": "0"})
+        a = w.add_char("Amiga", x=3, campos=CAMPOS, cfg={"WBotTMemOn": "0"})
+        c.nivel = 70
+        for k in (c, a):
+            k.carregar()
+        c.lua("""AMI, REL = {}, {}; EV_CONNECTION_FRIEND = 1
+            uiConnectionGetConnectionList = function() local t = {} for i in ipairs(AMI) do table.insert(t, i) end return t end
+            uiConnectionGetConnectionInfoByEvId = function(i) return AMI[i], 50, 1, 1, true, 0, 0 end
+            uiRelationGetMyInfo = function() local t = {} for _, n in ipairs(REL) do table.insert(t, {Name = n, Relation = 1, Online = true}) end return t end""")
+
+        def pega(ami, rel=(), time=True):
+            for k in (c, a):
+                k.time, k.lider = (["Eu", "Amiga"], "Eu") if time else (None, None)
+            c.lua("AMI, REL = {%s}, {%s}; WBOT.qAmigo = nil; WBOT.qZonaCache = nil" % (",".join("'%s'" % n for n in ami), ",".join("'%s'" % n for n in rel)))
+            return [q for q in (2536, 2537, 2568, 2569, 2571, 2944, 2945, 2946) if c.L.eval("WBOT_QSoAmigo(%d) == nil" % q)]
+        r.checa(pega(["Amiga"], ["Amiga"], time=False) == [], "sozinho: nenhuma")
+        r.checa(pega(["Outro"]) == [], "em time sem amigo: nenhuma")
+        r.checa(pega(["Amiga"]) == [2536, 2537, 2571], "amigo sem Close Friend: as que pedem a relacao ficam fora")
+        r.checa(pega(["Amiga"], ["Amiga"]) == [2536, 2537, 2568, 2569, 2571], "Close Friend no time: libera; as pagas nunca")
+        ok = lambda q: bool(c.L.eval("WBOT_QProxTipoOk(%d, nil, true)" % q))
+        r.checa(ok(2568) and not ok(2536) and not ok(2537), "Scenario desmarcado: 2536/2537 fora, 2568 pega")
+        c.lua("WBOT_SetCfg('WBotQPxS', '1')")
+        r.checa(ok(2536), "Scenario marcado: 2536 entra")
+        c.lua("WBOT.qAmigoVez = {[2536] = true}")
+        r.checa(not ok(2536) and ok(2537), "cada uma so uma vez")
+        a.fora = True
+        c.lua("WBOT.qAmigo = nil")
+        r.checa(not ok(2568), "amigo offline: nao pega")
+        r.checa(c.L.eval("WBOT_QSoAmigo(553) == nil"), "outros NPCs nao mudam")
+        pega(["Amiga"], time=False)
+        lv = c.L.eval("""(function() local n = 0; for id, q in pairs(WBOT_QROTA) do if (q[7] == 8408 or q[8] == 8408) and WBOT_QProxTipoOk(id) then n = n + 1 end end return n end)()""")
+        r.checa(lv == 0, "quest route sozinho: nenhuma da Flower Faerie")
+        checa_erros(r, [c, a])
+    finally:
+        w.fechar()
+    return r
+
+
+def quest_diarias_moon():
+    """v3.15 (pedido do usuario): caixa das diarias de Moon Dragon Village: pega no Bulletin Board as que faltam hoje, faz
+    todas, entrega, para; nao pega outra quest do quadro; quadro que nao oferece; nivel baixo; dia novo."""
+    r = Relatorio("Quest: diarias de Moon Dragon Village")
+    ALV = {1436: ("Find Wicked Treasure", 4968, "Ruffian", 1500, 1395), 1437: ("Find Astrology Scroll 3", 4976, "Fighting Disciple", 1510, 1360),
+           1438: ("Find lost Ancient Book", 4980, "Fat Badmash", 1430, 1330), 1439: ("Find Lost Jade Hairpin", 4990, "Veins Silver Fox", 1420, 1400),
+           1440: ("Find Lost Flying Falchion", 4999, "Evil Apprentice", 1470, 1320)}
+    for caso in ("todas", "uma ja feita"):
+        w = sim.Mundo(3150)
+        try:
+            for q, (n, t, m, x, y) in ALV.items():
+                if caso == "todas" or q != 1438:
+                    w.add_quest_matar(q, n, t, m, 17, x, y, 2, npc_entrega=("Bulletin Board", 17, 1459, 1370))
+                w.add_grupo(3, t, m, 17, x, y, raio=4, hp=120)
+            w.add_quest_matar(1446, "Find Lost Goods", 4968, "Ruffian", 17, 1500, 1395, 2, npc_entrega=("Bulletin Board", 17, 1459, 1370))
+            w.npcs[0]["tipo"] = 5013
+            c = w.add_char("Eu", cena=17, x=1449.0, y=1345.0, campos=CAMPOS, hp=90000, dano=200, cfg={"WBotTMemOn": "0"})
+            c.nivel = 70
+            c.carregar()
+            c.lua("HOJE = '2026-12-30'; WBOT_DiaHoje = function() return HOJE, '10:00', true end")
+            if caso == "todas":
+                c.nivel = 40
+                c.lua("WBOT_QBotao('moon')")
+                r.checa(not c.L.eval("WBOT.ligado") and "level 61" in str(c.L.eval("SIM_WIDGET('lbEstado')._texto")), "nivel 40: nao liga e diz por que")
+                c.nivel = 70
+            c.lua("WBOT_QBotao('moon')")
+            r.checa(bool(c.L.eval("WBOT.ligado and WBOT.modoQuest")) and str(c.L.eval("SIM_WIDGET('btQDia')._texto")) == "Stop", "%s: Start dailies liga sem quest marcada; o botao vira Stop" % caso)
+            pegas, entregou, outra = 0, None, False
+            for _ in range(500):
+                sim.rodar(w, 1)
+                pegas = max(pegas, len(c.quests))
+                outra = outra or 1446 in c.quests
+                if entregou is None and c.entregues:
+                    entregou = all(k["feito"] >= 2 for k in c.quests.values())
+                if not c.L.eval("WBOT.ligado"):
+                    break
+            quer = sorted(k for k in ALV if caso == "todas" or k != 1438)
+            r.checa(sorted(c.feitas) == quer, "%s: fez %s em %.0f s" % (caso, sorted(c.feitas), w.t))
+            r.checa(pegas == len(quer) and entregou and not outra, "%s: pegou as %d antes, entregou so no fim, nao pegou a outra do quadro" % (caso, pegas))
+            r.checa(not c.L.eval("WBOT.ligado"), "%s: acabou = para" % caso)
+            dia = str(c.L.eval("WBOT_GetCfg('WBotQMoonDia')"))
+            r.checa(dia == "2026-12-30;" + ",".join(map(str, quer)), "%s: guarda as de hoje (%s)" % (caso, dia))
+            c.lua("WBOT_QDesenhar(); WBOT_QBotao('moon')")
+            r.checa(not c.L.eval("WBOT.ligado"), "%s: de novo no mesmo dia: nao sai (%s)" % (caso, c.L.eval("SIM_WIDGET('lbQMoonSt')._texto")))
+            c.lua("HOJE = '2026-12-31'; WBOT.moonNao = nil")
+            r.checa(c.L.eval("(function() WBOT.qPorRota = 'moon'; local n = table.getn(WBOT_MoonFaltam(WBOT_Agora())); WBOT.qPorRota = nil return n end)()") == 5, "%s: dia novo: 5 de novo" % caso)
+            r.checa(c.L.eval("WBOT_QObjBloqueado(1436) == nil"), "a 1436 nao conta como item do chao")
+            checa_erros(r, [c])
+        finally:
+            w.fechar()
+    return r
+
+
+def quest_botao_por_tipo():
+    """v3.24 (usuario, 01/01/2027, print da aba Quest): um botao para cada tipo de quest; cada um faz so as dele."""
+    r = Relatorio("Quest: um botao Start para cada tipo")
+    w = sim.Mundo(3240)
+    try:
+        g = ("Elder", 1, 20, 0)
+        w.add_quest_matar(30971, "Mine", 8971, "Grey Wolf", 1, 60, 0, 2, npc_entrega=g)
+        w.add_quest_matar(30972, "Fight again", 8972, "Stone Bear", 1, -60, 0, 2, npc_entrega=g)
+        w.quests[30972]["repete"] = True
+        w.add_quest_matar(30973, "New one", 8973, "River Boar", 1, 0, 60, 2, npc_entrega=g)
+        for t, n, x, y in ((8971, "Grey Wolf", 60, 0), (8972, "Stone Bear", -60, 0), (8973, "River Boar", 0, 60)):
+            w.add_grupo(4, t, n, 1, x, y, raio=5, hp=120)
+        c = w.add_char("Eu", x=10.0, campos=CAMPOS, hp=90000, dano=200, cfg={"WBotTMemOn": "0", "WBotQSel": "30971"})
+        c.nivel = 10
+        c.carregar()
+        e = w.npcs[0]
+        c.lua("""WBOT_QROTA = {[30973] = {5, 1, 99, 0, 900, {}, %d, %d, {1, 0, 60, 2}}}; WBOT_QROTA_NPC = {[%d] = {'Elder', 1, 20, 0}}; WBOT_QUNICA = {}
+            WBOT_ZONAS = {{1, 1, -200, 200, 200, -200, 1, 60, 'Zone'}}; WBOT_QREPETE = {[30972] = {%d, 'Elder', 1, 20, 0}}
+            MSG = ''; uiClientMsg = function(t) MSG = tostring(t) end""" % ((e["tipo"],) * 4))
+        bt = lambda: tuple(str(c.L.eval("SIM_WIDGET('%s')._texto" % b)) for b in ("btQLigar", "btQDia", "btQNovas", "btQRepete"))
+        rep = str(c.L.eval("WBOT_QModo()"))
+        c.lua("WBOT_QDesenhar()")
+        r.checa(bt() == ("Start my quests", "Start dailies", "Start route", "Start reputation") and rep == "minhas", "4 botoes (%s)" % (bt(),))
+        # nada para fazer = nao liga e diz por que (antes ligava o bot normal)
+        for tipo, txt in (("minhas", "check a quest"), ("rota", "at least one type"), ("rep", "take one first"), ("moon", "level 61")):
+            c.lua("MSG = ''; WBOT_QBotao('%s')" % tipo)
+            r.checa(not c.L.eval("WBOT.ligado") and txt in str(c.L.eval("MSG")), "%s sem nada: avisa no chat (%s)" % (tipo, c.L.eval("MSG")))
+        # minhas: so a marcada, mesmo com Common marcado
+        c.dar_quest(30971); c.dar_quest(30972)
+        c.lua("WBOT_SetCfg('WBotQPxO', '1'); WBOT_SetCfg('WBotQRota', '1'); WBOT_SetCfg('WBotQSel', '30971'); WBOT_QBotao('minhas')")
+        r.checa(bt()[0] == "Stop" and bt()[2] == "Start route", "so o botao ligado vira Stop (%s)" % (bt(),))
+        for _ in range(90):
+            sim.rodar(w, 1)
+            if not c.L.eval("WBOT.ligado"):
+                break
+        r.checa(c.entregues and [q for _, q in c.entregues] == [30971] and not c.L.eval("WBOT.ligado") and not c.aceitas, "My quests: faz so a marcada e para (%s, %s)" % (c.entregues, c.aceitas))
+        r.checa(bt()[0] == "Start my quests", "acabou: o botao volta")
+        # reputacao: repete
+        c.lua("WBOT_QBotao('rep')")
+        r.checa(bt()[3] == "Stop" and bt()[0] == "Start my quests", "reputation liga sem marcar na lista")
+        sim.rodar(w, 150)
+        n = len([1 for _, q in c.entregues if q == 30972])
+        r.checa(n >= 2 and 30973 not in [q for _, q in c.aceitas], "Reputation: entregou %d vezes e pegou de novo, so ela (%s)" % (n, c.aceitas))
+        # perdeu a quest (o aceite falhou): vai pegar de novo
+        c.quests.pop(30972, None)
+        c.lua("WBOT.qReaceitar = nil")
+        k = len(c.aceitas)
+        sim.rodar(w, 40)
+        r.checa(len(c.aceitas) > k and c.aceitas[-1][1] == 30972, "sem a quest: volta ao NPC e pega (%s)" % c.aceitas[-2:])
+        # clicar em outro tipo troca
+        c.lua("WBOT_QBotao('rota')")
+        r.checa(bt()[2] == "Stop" and bt()[3] == "Start reputation" and c.L.eval("WBOT.ligado"), "outro botao troca de tipo (%s)" % (bt(),))
+        c.quests.pop(30972, None)
+        sim.rodar(w, 90)
+        r.checa(30973 in c.feitas, "Start route: pegou, fez e entregou a nova (%s)" % sorted(c.feitas))
+        # volta da queda / -wbotr no mesmo tipo
+        c.lua("if WBOT.ligado then WBOT_Desligar() end")
+        c.dar_quest(30972)
+        c.lua("WBOT_RELIGAR = {quest = true, rota = 'rep'}")
+        sim.rodar(w, 3)
+        r.checa(str(c.L.eval("WBOT.ligado and WBOT_QModo()")) == "rep", "-wbotr: continua em reputation (%s)" % c.L.eval("WBOT_QModo()"))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def time_lider_nao_espera_desmarcada():
+    """v3.24 (log do Char34, 01/01 02:48): o lider com uma quest pronta e DESMARCADA ficava em "Team: waiting Char38 to finish
+    quest 85" a cada Start, cacando em volta, sem ir a quest marcada."""
+    r = Relatorio("Time no modo Quest: nao espera por quest desmarcada")
+    w = sim.Mundo(3241)
+    try:
+        g = ("Elder", 1, 20, 0)
+        w.add_quest_matar(30981, "Checked", 8981, "Grey Wolf", 1, 90, 0, 2, npc_entrega=g)
+        w.add_quest_matar(30985, "Not checked", 8985, "River Boar", 1, -90, 0, 2, npc_entrega=g)
+        w.add_grupo(5, 8981, "Grey Wolf", 1, 90, 0, raio=5, hp=120)
+        w.add_grupo(5, 8985, "River Boar", 1, -90, 0, raio=5, hp=120)
+        l, m = [w.add_char(n, x=3.0 * i, campos=CAMPOS, hp=90000, dano=150, cfg={"WBotTMemOn": "0", "WBotQSel": "30981"}) for i, n in enumerate(("Lider", "Membro"))]
+        for c in (l, m):
+            c.carregar()
+            c.dar_quest(30981)
+        l.dar_quest(30985, feito=2)
+        m.dar_quest(30985)
+        for c in (l, m):
+            c.lua("WBOT.qSel = {[30981] = true}; WBOT_QSalvarSelG()")
+        w.formar_time("Lider", ["Lider", "Membro"])
+        m.lua("WBOT_QBotao('minhas')")
+        l.lua("WBOT_QBotao('minhas')")
+        sim.rodar(w, 60)
+        r.checa(30981 in l.feitas or l.x > 60, "o lider foi fazer a marcada (%s, x=%.0f, %s)" % (sorted(l.feitas), l.x, l.L.eval("SIM_WIDGET('lbEstado')._texto")))
+        r.checa(30985 not in l.feitas, "a desmarcada fica como esta")
+        checa_erros(r, [l, m])
+    finally:
+        w.fechar()
+    return r
+
+
+def quest_npc_bloqueado():
+    """v3.12 (pedido do usuario): lista de NPCs bloqueados na aba Quest: pelo alvo ou pela rota em andamento; X tira."""
+    r = Relatorio("Quest: NPCs bloqueados (Block target / Block route)")
+    w = sim.Mundo(3122)
+    try:
+        c = w.add_char("Eu", campos=CAMPOS, cfg={"WBotTMemOn": "0", "WBotQPxO": "1", "WBotQPxE": "1", "WBotQPxS": "1", "WBotQPxM": "1"})
+        c.nivel = 40
+        c.carregar()
+        L = c.L
+        L.execute("SIM_M = ''; uiClientMsg = function(t) SIM_M = tostring(t) end; ALVO = {0}; uiUserGetTargetInfo = function() return ALVO[1], ALVO[2], 1, 0, 0, 0, 0, 'x', 100, 100 end")
+        vis = lambda n: bool(L.eval("SIM_WIDGET('%s'):getVisible()" % n))
+        ok = lambda q: bool(L.eval("WBOT_QProxTipoOk(%d, nil, true)" % q))
+        L.execute("WBOT_QDesenhar()")
+        r.checa(vis("lbQBlVazio") and not vis("lbQBl1") and not vis("btQBlMais"), "comeca vazia")
+        L.execute("WBOT_QBloqAlvo()")
+        r.checa("select the NPC" in L.eval("SIM_M"), "sem alvo: avisa")
+        n = L.eval("(function() for id, q in pairs(WBOT_QROTA) do if q[7] == 5478 and q[8] == 5478 and WBOT_QProxTipoOk(id) then return id end end end)()")
+        r.checa(n is not None and ok(n), "Hunter Zhang tem quest liberada (%s)" % n)
+        npc = L.eval("WBOT_QROTA_NPC[5478]")
+        c.x, c.y = npc[3], npc[4]
+        L.execute("ALVO = {77, 'Hunter Zhang (right-click me)'}; WBOT_QBloqAlvo()")
+        r.checa(L.eval("WBOT_GetCfg('WBotQBloq')") == "5478~Hunter Zhang", "guarda o tipo e o nome (%s)" % L.eval("WBOT_GetCfg('WBotQBloq')"))
+        r.checa(not ok(n) and "blocked by you" in L.eval("WBOT_QProxMotivo(%d)" % n) and L.eval("WBOT_QDadorLoc(%d) == nil" % n), "rota, time e Follow nao pegam mais")
+        r.checa(vis("lbQBl1") and vis("btQBl1") and not vis("lbQBlVazio") and str(L.eval("SIM_WIDGET('lbQBl1')._texto")) == "Hunter Zhang", "aparece na lista")
+        L.execute("WBOT_QBloqAlvo()")
+        r.checa("already" in L.eval("SIM_M"), "nao repete")
+        L.execute("ALVO = {78, 'Timber Wild Wolf'}; WBOT_QBloqAlvo()")
+        r.checa("not a quest NPC" in L.eval("SIM_M"), "monstro nao entra")
+        L.execute("WBOT_QBloqTirar(1)")
+        r.checa(ok(n) and vis("lbQBlVazio"), "X desbloqueia")
+        # rota em andamento
+        L.execute("WBOT_QBloqRota()")
+        r.checa("not going" in L.eval("SIM_M"), "parado: avisa")
+        L.execute("WBOT.ligado, WBOT.modoQuest = true, true; WBOT.qProx = {npc = {1, 500, 500, 'Hunter Zhang', 5478}, alvo = %d, ate = 1e9, falas = 0, tentou = {}}; WBOT_QBloqRota()" % n)
+        r.checa(L.eval("WBOT.qProx == nil") and not ok(n) and L.eval("WBOT.rotaPular[%d] ~= nil" % n), "indo pegar: larga a ida e bloqueia o NPC")
+        L.execute("WBOT_QLista = function() return {{553, 'Drive Away'}} end; WBOT.qSel = {[553] = true}; WBOT.qAtual = 553; WBOT_QBloqRota()")
+        r.checa(L.eval("WBOT.qSel[553] == nil and WBOT.qAtual == nil") and "Drive Away" in L.eval("SIM_M"), "fazendo a quest: desmarca")
+        for i in range(6):
+            L.execute("WBOT_QBloqPor(%d, 'Npc%d')" % (90001 + i, i))
+        r.checa(vis("btQBlMais"), "mais de 5: botao More")
+        L.execute("WBOT_QBloqMais()")
+        r.checa(str(L.eval("SIM_WIDGET('lbQBl1')._texto")) == "Npc4", "2a pagina")
+        L.execute("WBOT.ligado, WBOT.modoQuest = false, false")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def cave_servidor_cheio():
+    """v3.13 (Char, 30/12: "Scenario just reached maximum amount limit"): pede mais rapido, so com o jeito que abre o
+    dialogo; o time que segue pede junto e, quando um entra, todos entram na mesma cave."""
+    r = Relatorio("Cave cheia: pede rapido e o time inteiro tenta")
+    for caso in ("sozinho", "time", "membro primeiro"):
+        w, mobs = _rc_mundo(3130)
+        try:
+            e = w.add_npc(404, "Ancient Rattan", 1, -211, -825)
+            e["entrada"], e["cave_do_time"] = (5, 43, -447), True
+            e["cheia_ate"] = 60 if caso != "membro primeiro" else 9999
+            e["vagas"] = 1
+            cfg = {"WBotTMemOn": "0", "WBotMontar": "0"}
+            c = w.add_char("Lider", x=-209, y=-823, campos=CAMPOS, cfg=dict(cfg, WBotCaveRun="5B", WBotBoss5="1001"), hp=3000)
+            cs = [c]
+            if caso != "sozinho":
+                for i, n in enumerate(("Ana", "Beto")):
+                    cs.append(w.add_char(n, x=-208 - i, y=-822, campos=CAMPOS, cfg=dict(cfg, WBotFollow="1", WBotFollowAlvo="1", WBotFollowWaitOn="0"), hp=3000))
+                w.formar_time("Lider", [k.nome for k in cs])
+            for k in cs:
+                k.vel = 9
+                k.carregar()
+            w.grade = grade_da_cave(c.L, 5)
+            for k in cs[1:]:
+                k.lua("WBOT_LigarDesligar()")
+            c.lua("WBOT_LigarDesligar()")
+            sim.rodar(w, 55)
+            P = e.get("pedidos", [])
+            por = {k.nome: [t for t, n in P if n == k.nome] for k in cs}
+            for n, ts in por.items():
+                dt = min([b - a for a, b in zip(ts, ts[1:])] or [0])
+                r.checa(len(ts) >= 25 and dt >= 1.0, "%s: %s fez %d pedidos em 55 s (menor intervalo %.1f)" % (caso, n, len(ts), dt))
+            r.checa(all(k.cena == 1 for k in cs), caso + ": ninguem entrou ainda (cheia)")
+            if caso == "membro primeiro":
+                # abre vaga so para a Ana
+                cs[1].cena, cs[1].x, cs[1].y, cs[1].destino = 5, 43, -447, None
+                e["cheia_ate"], e["vagas"] = 0, 0
+            t0 = w.t
+            while w.t < t0 + 45 and not all(k.cena == 5 for k in cs):
+                w.passo(0.2)
+            r.checa(all(k.cena == 5 for k in cs), "%s: abriu uma vaga: todos dentro em %.0f s (%s)" % (caso, w.t - t0, [k.cena for k in cs]))
+            sim.rodar(w, 20)
+            r.checa(all(k.cena == 5 for k in cs) and c.L.eval("WBOT.qRota ~= nil"), caso + ": ficam dentro e a rota comeca")
+            checa_erros(r, cs)
+        finally:
+            w.fechar()
+    return r
+
+
 def recarga_wbotr():
     """-wbotr: carregar o WBOT de novo no mesmo client (dofile de novo) e seguir funcionando, sem erro nem embrulho
     chamando embrulho (v1.37 congelava o client)."""
@@ -3338,6 +3794,39 @@ def reset_cave_time():
     return r
 
 
+def reset_cave_quem_segue():
+    """v2.282 (log do time do Char11, 29/12): so o lider com a caixa "Reset cave"; os outros em Follow (um deles em cadeia),
+    sem a caixa: todos saem do time e voltam, duas voltas."""
+    r = Relatorio("Reset cave: quem segue obedece sem a caixa")
+    w = sim.Mundo(282)
+    try:
+        l = _reset_char(w, "Lider")
+        seg = [_reset_char(w, n, caixa="0", run=False) for n in ("Segue", "Cadeia")]
+        w.formar_time("Lider", ["Lider", "Segue", "Cadeia"])
+        for c, alvo in zip(seg, ("Lider", "Segue")):
+            c.lua("WBOT_SetCfg('WBotFollow', '1'); for i = 1, 4 do local _, _, _, _, _, _, n = uiTeamGetMemberInfo(i); "
+                  "if n == '%s' then WBOT_SetCfg('WBotFollowAlvo', tostring(i)) end end; WBOT_LigarDesligar()" % alvo)
+        for volta in (1, 2):
+            for c in [l] + seg:
+                c.cena, c.x, c.y, c.destino = 4, 105.0, -195.0, None
+            l.lua("WBOT.caveFim = {[4] = WBOT_Agora() + 9999}")
+            sim.rodar(w, 5)
+            if volta == 1:
+                r.checa([c.L.eval("WBOT.follow and WBOT.follow.nome") for c in seg] == ["Lider", "Segue"], "seguindo em cadeia")
+            w.saidas_time, w.convites = [], []
+            for c in [l] + seg:
+                _fora(c)
+            sim.rodar(w, 25)
+            r.checa(set(s[1] for s in w.saidas_time) >= {"Cadeia", "Segue"} and w.convites, "volta %d: todos sairam e foram convidados (%s)" % (volta, w.saidas_time))
+            r.checa(l.time == ["Lider", "Segue", "Cadeia"], "volta %d: time de volta (%s)" % (volta, l.time))
+            r.checa(all(c.L.eval("WBOT.reset == nil") for c in [l] + seg), "volta %d: reset terminou" % volta)
+        r.checa(all(c.L.eval("WBOT.ligado") is True for c in [l] + seg), "bot ligado em todos")
+        checa_erros(r, [l] + seg)
+    finally:
+        w.fechar()
+    return r
+
+
 def reset_cave_recusas():
     """v2.49: membro com a caixa desmarcada nao sai do time; convite de outra pessoa nao e aceito; sem o patch novo o
     lider nao fica preso para sempre (para e avisa) e nao entra de novo na cave."""
@@ -3429,6 +3918,62 @@ WBOT_SetCfg('WBotLoot', '1'); WBOT_LootCarregar()
 """
 
 
+LUA_IDS_CRUS = """
+function SIM_IDS_CRUS()
+	local vistos, r = {}, {}
+	local function ver(t, nome, f)
+		if vistos[t] or f > 5 then return end
+		vistos[t] = true
+		for k, v in SIM_PAIRS(t) do
+			if type(k) == "number" and k >= 16777216 then table.insert(r, nome) break end
+			if type(v) == "table" then ver(v, nome .. "." .. tostring(k), f + 1) end
+		end
+	end
+	ver(WBOT, "WBOT", 0)
+	return table.concat(r, " ")
+end
+"""
+
+
+def ids_grandes_sem_travar():
+    """v3.25 (Char40 01/01 09:28, Char26, Char29, Char39: client travado com o processador em 95%): a precisao da conta muda no
+    client e o id grande entra duas vezes na tabela; o pairs nao acaba. Nenhuma tabela do WBOT guarda id como numero."""
+    r = Relatorio("Ids grandes: nenhuma tabela com id cru (client travado)")
+    w = sim.Mundo(325)
+    w.renascer = 20
+    try:
+        cs = [w.add_char(n, x=float(i), y=0.0, campos=CAMPOS, dano=60, hp=90000,
+                         cfg={} if i == 0 else {"WBotFollow": "1", "WBotFollowAlvo": "1"}) for i, n in enumerate(["Um", "Dois"])]
+        w.formar_time("Um", ["Um", "Dois"])
+        w.add_grupo(8, 8976, "Grey Wolf", 1, 12, 0, raio=8, hp=240, agressivo=15.0)
+        for c in cs:
+            c.carregar()
+            c.L.globals()["SIM_CORPO"] = lambda i, w=w: any(m.id == int(i) and not m.vivo for m in w.mobs.values())
+            c.lua(LUA_CORPOS)
+            c.lua(LUA_IDS_CRUS)
+            c.lua("WBOT_LigarDesligar()")
+        crus = set()
+        for _ in range(12):
+            sim.rodar(w, 5)
+            for c in cs:
+                crus |= set(str(c.lua("return SIM_IDS_CRUS()")).split())
+        r.checa(not crus, "nenhum id cru como chave (%s)" % (", ".join(sorted(crus)) or "-"))
+        r.checa(int(cs[0].L.eval("SIM_N")) > 3, "lutou e abriu corpos (%d)" % int(cs[0].L.eval("SIM_N")))
+        # a tabela de id: le, apaga percorrendo, e o id volta como veio (numero)
+        v = cs[0].lua("""
+local t = WBOT_TabId()
+for i = 1, 20 do t[704777000 + i * 7] = i end
+t[704777007] = nil
+local n, soma = 0, 0
+for _, e in ipairs(WBOT_IdLista(t)) do n = n + 1; soma = soma + e[2]; if type(e[1]) == "number" then t[e[1]] = nil end end
+return n .. " " .. soma .. " " .. table.getn(WBOT_IdLista(t)) .. " " .. tostring(t[704777014])""")
+        r.checa(v == "19 209 0 nil", "WBOT_TabId/WBOT_IdLista (%s)" % v)
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+
 def loot_todo_corpo():
     """v2.276 (Char34, 28/12 16:29:32): o ultimo mob da quest morria e o bot saia andando sem abrir o corpo; com varios mobs
     batendo so o ultimo alvo era lembrado; no time cada um so abria o corpo do proprio alvo."""
@@ -3513,7 +4058,7 @@ def bestiario():
         sim.rodar(w, 120)
         c.lua("WBOT_BestGravar(WBOT.relogio, true)")
         mortes = int(c.L.eval("(WBOT_BestEstado().mobs['Wild Wolf'] or {kills = 0}).kills"))
-        corpos = int(c.L.eval("(function() local n = 0 for _ in pairs(SIM_CORPOS) do n = n + 1 end return n end)()"))
+        corpos = int(c.L.eval("(function() local n = 0 for _ in SIM_PAIRS(SIM_CORPOS) do n = n + 1 end return n end)()"))
         r.checa(mortes >= 4, "mortes contadas %d (matou %d)" % (mortes, c.mortes))
         r.checa(corpos >= 3, "corpos abertos %d" % corpos)
         gn = int(c.L.eval("WBOT_BestEstado().mobs['Wild Wolf'].gn"))
@@ -4511,6 +5056,9 @@ def caverun_bosses_snake():
         try:
             w.renascer = 9999
             mobs = {t: w.add_mob(t, n, 2, x + 1, y, hp=600, dano=5, agressivo=0) for t, (n, x, y) in boss.items()}
+            dupla = [w.add_mob(t, n, 2, x, y, hp=100, dano=2, agressivo=0) for t, n, x, y in (
+                (144, "Elite Jungle Boa", 325, -130), (144, "Elite Jungle Boa", 327, -122),
+                (150, "Elite Ghost Fire", 135, 54), (151, "Elite Vampire Ghost", 139, 59))]
             # um mob no caminho da entrada, parado: nao pode ser puxado
             parado = w.add_mob(171, "Elite Jungle Boa", 2, 440, -141, hp=500, dano=5, agressivo=0)
             w.portas = [(mobs[158], ((185, -11), (205, -11))), (mobs[157], ((50, 164), (68, 164)))]
@@ -4540,6 +5088,8 @@ def caverun_bosses_snake():
             r.checa(saiu is not None, "%s: saiu da cave em %s s" % (escolha, "%.0f" % saiu if saiu else "nunca (%.0f,%.0f) %s" % (
                 c.x, c.y, c.L.eval("SIM_WIDGET('lbEstado')._texto"))))
             r.checa(parado.hp == 500, "%s: nao puxou o mob parado no caminho" % escolha)
+            quer = {"1000": [True] * 4, "0100": [False, False, True, True], "1111": [False] * 4}[escolha]
+            r.checa([m.vivo for m in dupla] == quer, "%s: duplas do caminho de volta (v3.26): vivos %s" % (escolha, [m.vivo for m in dupla]))
             r.checa(w.batidas <= 3, "%s: %d batidas na parede" % (escolha, w.batidas))
             checa_erros(r, [c])
         finally:
@@ -5150,7 +5700,7 @@ def menu_do_time():
         f = [e for e in raiz.iter("Form") if e.get("Name") == "frmWBotTm%d" % i][0]
         bts = [b for b in f if b.get("Name", "").startswith("btTm%d_" % i)]
         fim = max(int(b.get("Location").split(",")[1]) + int(b.get("Location").split(",")[3]) for b in bts)
-        r.checa(len(bts) == 15 and [b.get("Text") for b in bts] == ["Come", "Attack", "Follow", "Mount", "Start", "Hold", "Back", "Mail", "Sell", "Reset"] + (["Reset team", "", "Free", "Dice", "Lead"] if i == 0 else [""] * 5) and fim <= 74, "XML membro %d: 15 botoes, altura %d" % (i, fim))
+        r.checa(len(bts) == 15 and [b.get("Text") for b in bts] == ["Come", "Attack", "Follow", "Mount", "Start", "Hold", "Back", "Mail", "Sell", "Reset"] + (["Reset team", "", "Free", "Dice", "Lead"] if i == 0 else ["Leader"] + [""] * 4) and fim <= 74, "XML membro %d: 15 botoes, altura %d" % (i, fim))
     return r
 
 
@@ -5412,6 +5962,161 @@ def encantar_campos():
     finally:
         w.fechar()
     return r
+
+LUA_ARMAS = """
+    EV_EQUIP_PART_MAINTRUMP = 30; SIM_NV = 22; CORPO = nil; BAG = {}; IT = {}; TIROU = 0; STARTS = {}; SO_CORPO = false
+    NOMES = {[552] = 'Sky Thunder Chain Simitar', [551] = 'Purple Crystal Chain Simitar', [561] = 'Sky Iron Dagger', [562] = 'Green Rock Dagger', [570] = 'Hasty Shoes'}
+    -- arma: id, tipo, nivel, maximo, nivel para usar, cor, +, tipo do item
+    function ARMA(o, cid, lv, mx, need, cor, mais, tp, up)
+        IT[o] = {TableId = cid, Level = lv, MaxUpdateLevel = mx, EquipNeedLevel = need, Color = cor or 2, SmithingLevel = mais or 0,
+            Type = tp or 1, UpdateLevel = up or lv, WeaponNimbus = 0, GemmyAttribId1 = 0, GemmyAttribId2 = 0, Bind = 1, n = 0}
+    end
+    function NABOLSA(o) for i, x in ipairs(BAG) do if x == o then return i end end end
+    local g = uiGetMyInfo
+    SIM_NP = 10
+    uiGetMyInfo = function(k) if k == 'Np' then return SIM_NP, 10 elseif k == 'Exp' then return SIM_NV end; return g(k) end
+    uiItemGetCurEquipItemByPart = function(p) if p == 30 and CORPO then return CORPO, IT[CORPO].TableId end; return 0, 0 end
+    uiItemGetEquipedItemInfoByObjectId = function(o) if CORPO == o then return IT[o] end end
+    uiItemGetBagItemInfoByObjectId = function(o) if NABOLSA(o) then return IT[o] end end
+    uiItemGetItemClassInfoByTableIndex = function(c) return {Name = NOMES[c] or ('Item ' .. tostring(c)), Icon = 'i', Type = (c == 570) and 2 or 1} end
+    uiItemGetItemBagCount = function() return 1 end
+    uiItemGetItemBagInfoByIndex = function() return 4, 10 end
+    uiItemGetItemInfoByCoord = function(b, l, c) local o = BAG[l * 10 + c + 1]; if o then return o, IT[o].TableId end end
+    uiItemUnequip = function(p) if CORPO then TIROU = TIROU + 1; table.insert(BAG, CORPO); CORPO = nil end end
+    uiItemEquipItemByPart = function(o, p) local i = NABOLSA(o); if i then table.remove(BAG, i); if CORPO then table.insert(BAG, CORPO) end; CORPO = o end end
+    -- como no jogo: item no maximo dele nao responde; no corpo tambem nao
+    uiItemUpdate_GetItemInfo = function(o) local v = IT[o]; if v and NABOLSA(o) and v.Level < v.MaxUpdateLevel then return NOMES[v.TableId], 'i', v.Level, v.n, 100 end end
+    uiItemUpdate_CheckUpdateWeaponItem = function(o) return IT[o] ~= nil end
+    -- cada energia cheia sobe 2 niveis, sem passar do maximo nem do personagem; ali a barra enche ate 99
+    uiItemUpdate_ItemUpdateStart = function(o)
+        table.insert(STARTS, o); WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_BEGIN')
+        local v = IT[o]
+        local l = math.min(v.Level + 2, v.MaxUpdateLevel, SIM_NV)
+        if l == v.Level then v.n = 99 end
+        v.Level, v.UpdateLevel, SIM_NP = l, l, 0
+        WBOT.enc.rodandoDesde = WBOT_Agora() - 60
+        WBOT_EncEvento('CEV_ITEM_UPTATE_WEAPON_END') end
+"""
+
+
+def encantar_prioridade():
+    """v3.10 (usuario: "esta encantando armas aleatorias dentro da bolsa; so depois de encantar no nivel maximo o item que esta
+    encantando, do level atual do personagem")."""
+    r = Relatorio("Encantar: a bolsa so depois do nivel maximo da minha arma")
+    w = sim.Mundo(400)
+    try:
+        c = w.add_char("Enc", campos=CAMPOS, cfg={"WBotEnc": "1", "WBotEncCheia": "1", "WBotEncBag": "1", "WBotVendeK": "1:0"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        c.lua(LUA_ARMAS + """
+            WBOT_VENDE_O = {[551] = 1, [552] = 1, [561] = 1, [562] = 1}; WBOT_VENDE_N = WBOT_VENDE_O
+            WBOT_GuardProtege = function() return false end
+            ARMA(1, 552, 12, 30, 20); CORPO = 1
+            ARMA(2, 562, 1, 30, 20); ARMA(3, 551, 1, 20, 10); ARMA(4, 561, 1, 20, 10, 0); ARMA(5, 551, 20, 20, 10, 3, 6)
+            BAG = {4, 2, 3, 5}""")
+        def esc():
+            return c.lua("local a, b, e, s = WBOT_EncEscolher(WBOT_Agora(), true); return a or (e and ('espera ' .. e)) or 'nada'")
+        r.checa(esc() == 1, "arma 12/30 no level 22: ela primeiro (%s)" % esc())
+        c.lua("WBOT.enc.cheios = {[1] = WBOT_Agora() + 600}")
+        r.checa(esc() == "espera 1", "ela parada por um tempo (bolsa cheia, o jogo cortou): espera, nao pega a bolsa (%s)" % esc())
+        c.lua("WBOT.enc.cheios = {}")
+        # energia enchendo sempre
+        for _ in range(14):
+            c.lua("SIM_NP = 10; WBOT.enc.proxCheia = 0; WBOT.enc.pausaAte = 0; WBOT.enc.prox = 0")
+            sim.rodar(w, 14)
+        s = [int(x) for x in c.L.globals().STARTS.values()]
+        r.checa(s[:5] == [1] * 5 and 1 not in s[5:], "a minha ate 22/30 antes de qualquer outra (%s)" % s)
+        r.checa(len(s) > 6 and s[5] == 3 and set(s[5:]) == {3}, "depois a da bolsa do mesmo tipo, uma so ate o fim (%s)" % s)
+        r.checa(4 not in s and 5 not in s, "nunca a marcada para vender nem a que ja esta no maximo")
+        r.checa(c.L.eval("CORPO") == 1, "a minha arma no corpo no fim (%s)" % c.L.eval("CORPO"))
+        # tudo no maximo: nao tira a arma a toa
+        c.lua("IT[3].Level, IT[3].UpdateLevel, IT[2].Level = 20, 20, 22; WBOT_SetCfg('WBotEncBagOid', ''); TIROU = 0; STARTS = {}")
+        for _ in range(5):
+            c.lua("SIM_NP = 10; WBOT.enc.proxCheia = 0; WBOT.enc.pausaAte = 0; WBOT.enc.prox = 0")
+            sim.rodar(w, 14)
+        s = [int(x) for x in c.L.globals().STARTS.values()]
+        r.checa(s == [1] and c.L.eval("TIROU") <= 2, "sobra de energia: enche a barra da minha uma vez e para (%s, tirou %s)" % (s, c.L.eval("TIROU")))
+        c.lua("SIM_NV = 24; WBOT.enc.pausaAte = 0")
+        r.checa(esc() == 1, "subiu de level: volta a minha arma (%s)" % esc())
+        c.lua("IT[1].Level = 30")
+        r.checa(esc() == 2, "a minha 30/30: nem tenta (%s)" % esc())
+        c.lua("ARMA(6, 570, 39, 50, 5, 1, 0, 2, 18); SIM_NV = 47; table.insert(BAG, 6)")
+        e = [c.lua("local a = WBOT_EncEstado(6); return a")]
+        c.lua("SIM_NV = 40")
+        e.append(c.lua("local a = WBOT_EncEstado(6); return a"))
+        r.checa(e == ["falta", "cap"], "talisma assistente: sobe de 2 em 2 ate o level do personagem (%s)" % e)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def arma_trocada_na_mao():
+    """v3.10: o jogador trocou de arma na mao: depois de encantar volta a nova, nao a antiga; sem arma na mao, o bot pega
+    outra do mesmo tipo antes de qualquer uma, e isso nao vira a arma dele."""
+    r = Relatorio("Arma trocada pelo jogador: o Enhance segue a nova")
+    w = sim.Mundo(401)
+    try:
+        c = w.add_char("Troca", campos=CAMPOS, cfg={"WBotEnc": "1", "WBotEncCheia": "1"})
+        c.carregar()
+        c.lua(LUA_ARMAS + "SIM_NP = 0; ARMA(1, 552, 12, 30, 20); ARMA(2, 562, 10, 30, 20); ARMA(3, 551, 5, 20, 10); CORPO = 1; BAG = {2}"
+              "; WBOT_SetCfg('WBotEncOid', '1'); WBOT_SetCfg('WBotEncCls', '552'); WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        r.checa(c.lua("return WBOT_GetCfg('WBotEqFix1Cls')") == "552", "a arma do corpo e a fixa")
+        c.lua("uiItemEquipItemByPart(2, 30)")
+        sim.rodar(w, 5)
+        r.checa(c.lua("return WBOT_GetCfg('WBotEqFix1Cls') .. '/' .. WBOT_GetCfg('WBotEncCls')") == "562/562",
+                "trocou na mao: a fixa e o campo do Enhance passam para a nova (%s)" % c.lua("return WBOT_GetCfg('WBotEqFix1Cls') .. '/' .. WBOT_GetCfg('WBotEncCls')"))
+        c.lua("SIM_NP = 10")
+        sim.rodar(w, 40)
+        s = [int(x) for x in c.L.globals().STARTS.values()]
+        r.checa(s == [2] and c.L.eval("CORPO") == 2, "encantou a nova e ela voltou ao corpo (%s, %s)" % (s, c.L.eval("CORPO")))
+        # a arma sumiu: a do mesmo tipo (Dagger) antes da outra
+        c.lua("ARMA(7, 561, 1, 20, 10); CORPO = nil; BAG = {1, 7}")
+        sim.rodar(w, 5)
+        r.checa(c.L.eval("CORPO") == 7, "sem arma: pega a do mesmo tipo (%s)" % c.L.eval("CORPO"))
+        r.checa(c.lua("return WBOT_GetCfg('WBotArmaCls')") == "562", "e a dele continua sendo a outra")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def bolsa_vende_armas():
+    """v3.10 (usuario: "deve vender as weapons no painel, como armors, belts; se ela for encantada por qualquer level que seja, o
+    bot nao pode vender mesmo que seja weapon white")."""
+    r = Relatorio("Auto sell: vende armas sem encantamento")
+    w = sim.Mundo(402)
+    try:
+        w.add_item(551, "Purple Crystal Chain Simitar", 1)
+        w.add_item(570, "Hasty Shoes", 2)
+        w.add_npc(9500, "Grocer", 1, 60, 0)["func"] = ["shop"]
+        c = w.add_char("Vendedor", campos=CAMPOS, cfg={"WBotVendeK": "1:0,1:1,0:0"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        for cor in (0, 0, 0, 0, 0, 1, 2):
+            c.dar_item(551, cor=cor)
+        c.dar_item(570, cor=0)
+        c.lua("""local g = uiItemGetBagItemInfoByObjectId; EXTRA = {}
+            uiItemGetBagItemInfoByObjectId = function(o) local v = g(o); if v == nil then return nil end
+                v.Level, v.UpdateLevel, v.WeaponNimbus, v.SmithingLevel, v.GemmyAttribId1, v.GemmyAttribId2, v.MaxUpdateLevel = 1, 1, 0, 0, 0, 0, 20
+                for k, x in pairs(EXTRA[o] or {}) do v[k] = x end
+                return v end
+            local l = WBOT_BolsaItens()
+            EXTRA[l[2].oid] = {Level = 2, UpdateLevel = 2}; EXTRA[l[3].oid] = {WeaponNimbus = 5}; EXTRA[l[4].oid] = {SmithingLevel = 1}
+            NOENC = l[5].oid; WBOT_SetCfg('WBotEncOid', tostring(NOENC)); WBOT_SetCfg('WBotEncCls', '551')
+            WBOT_BolsaIrVenderClique()""")
+        sim.rodar(w, 60)
+        r.checa(sorted((v[1], v[2]) for v in c.vendidos) == [(551, 0), (551, 1)], "vendeu a branca e a verde nunca encantadas (%s)" % c.vendidos)
+        sobra = sorted((v["cid"], v["cor"]) for v in c.bolsa.values())
+        r.checa(sobra == [(551, 0)] * 4 + [(551, 2), (570, 0)], "ficaram: nivel 2, com energia, +1, a do Enhance, a azul e o talisma (%s)" % sobra)
+        pq = c.lua("return WBOT_BolsaPorque((WBOT_BolsaItens()))")
+        r.checa("3 enhanced weapon" in pq, "o log diz por que (%s)" % pq)
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
 
 def encantar_cacando():
     """v2.139 (logs Char11/Char12/Char9: "unequipping to enhance" e 1 s depois "Equipping the enhanced item again", 30+
@@ -5699,7 +6404,7 @@ def caverun_quest_continua():
             154: "Elite Golden Horn Boa", 155: "Elite Captain of Snake Head", 156: "Dicephalous Snake", 158: "Avatar of Snake Demon"}
     cheio = {146: 6, 147: 6, 148: 6, 149: 6, 154: 0, 155: 0, 156: 1, 158: 1}
     #         titulo, x, y, contadores, porta fechada, ponto esperado, nao pode ir a
-    casos = [("depois do teleporte, porta aberta", 196, -43, cheio, False, (55, 121), (117, -139)),
+    casos = [("depois do teleporte, porta aberta", 196, -43, cheio, False, (137, 57), (117, -139)),
              ("depois do teleporte, porta fechada", 196, -43, cheio, True, (117, -139), None),
              ("no meio da espiral", 78, -112, {**cheio, 147: 6, 148: 4, 149: 3, 158: 0}, True, None, (237, -143))]
     for tit, x, y, cont, fechada, alvo, evita in casos:
@@ -5739,7 +6444,7 @@ def caverun_quest_continua():
                 r.checa(feitos >= 5 and novo, "%s: Stop/Start nao repete ponto feito: %s (era %s; %d feitos)" % (tit, q(), antes, feitos))
                 sim.rodar(w, 90)
                 log = open(c.L.eval("WBOT_CFG_DIR") + "wbot_follow_Char30.txt", encoding="latin-1").read()
-                r.checa("starting at point" in log and bool(c.L.eval("WBOT_KILL_INST.feito[18] == true and WBOT_KILL_INST.feito[17] == true")),
+                r.checa("starting at point" in log and bool(c.L.eval("WBOT_KILL_INST.feito[20] == true and WBOT_KILL_INST.feito[19] == true")),
                         "%s: buscou os pontos que ficaram para tras" % tit)
                 r.linhas.append("       " + " | ".join(l[22:].strip()[:90] for l in log.splitlines() if "CAVE quest" in l or "Going to" in l))
                 c.lua("WBOT_KillGravar(WBOT_Agora(), 'Char30', 1)")
@@ -6568,10 +7273,11 @@ def _quest_guilda(qual):
     import re as _re
     r = Relatorio("Cave run: Snake Cave pela lista da quest de guilda (%d)" % (qual + 1))
     PEDE = {146: 6, 147: 6, 148: 6, 149: 6, 154: 6, 155: 6, 156: 1, 158: 1}
-    NOME = {144: "Elite Jungle Boa", 146: "Elite Jungle King Boa ", 147: "Elite Servant of Snake Head", 148: "Elite Snake Captor",
+    NOME = {144: "Elite Jungle Boa", 150: "Elite Ghost Fire", 151: "Elite Vampire Ghost", 146: "Elite Jungle King Boa ", 147: "Elite Servant of Snake Head", 148: "Elite Snake Captor",
             149: "Elite Snake Head", 154: "Elite Golden Horn Boa", 155: "Elite Captain of Snake Head", 156: "Dicephalous Snake",
             158: "Avatar of Snake Demon ", 157: "Ghost Wind Tao", 159: "Soul of Snake Demon"}
-    SPAWN = {144: [(379, -87), (361, -97), (329, -66), (317, -107), (325, -130), (150, -218), (51, -204), (165, -93), (82, -187), (103, -121)],
+    SPAWN = {144: [(379, -87), (361, -97), (329, -66), (317, -107), (325, -130), (327, -122), (364, -128), (367, -113), (150, -218), (51, -204), (165, -93), (82, -187), (103, -121)],
+             150: [(135, 54), (111, 74), (30, 74)], 151: [(139, 59), (68, 114), (29, 71)],
              146: [(370, -123), (416, -72), (421, -76), (314, -62), (318, -47), (300, -43), (319, -104), (324, -74), (329, -148), (319, -184), (380, -207)],
              147: [(236, -141), (236, -145), (199, -172), (200, -176), (196, -168), (58, -208), (49, -166), (44, -172), (43, -102), (167, -183), (199, -77), (201, -79)],
              148: [(239, -143), (44, -163), (172, -97), (158, -160), (98, -122), (142, -148), (201, -44), (208, -45)],
@@ -6590,6 +7296,7 @@ def _quest_guilda(qual):
             for t, pts in SPAWN.items():
                 for x, y in pts:
                     m = w.add_mob(t, NOME[t], 2, x, y, hp=300, dano=2, agressivo=0)
+                    m.sx, m.sy = x, y
                     mobs.append(m)
                     chefe[t] = m
             w.portas = [(chefe[158], ((185, -11), (205, -11))), (chefe[157], ((50, 164), (68, 164)))]
@@ -6650,7 +7357,11 @@ def _quest_guilda(qual):
             onde = ["%s %d %.0f,%.0f %s" % (c.nome, c.cena, c.x, c.y, c.L.eval("SIM_WIDGET('lbEstado')._texto")) for c in cs]
             r.checa(fim is not None, "%s: todos completaram em %s s (falta %s) %s" % (titulo, "%.0f" % fim if fim else "-", falta if not fim else "nada", "" if fim else onde))
             r.checa(saiu is not None, "%s: saiu da cave em %s s" % (titulo, "%.0f" % saiu if saiu else "-"))
-            fora = [t for t in ordem if t not in PEDE and t not in (157, 159)]
+            # v3.26: mobs no caminho de volta de quem morre (Char37): morrem sempre, mesmo fora da lista
+            LIMPA = {(325, -130), (327, -122), (364, -128), (367, -113), (135, 54), (139, 59), (68, 114)}
+            sobrou = [(m.tipo, m.sx, m.sy) for m in mobs if (m.sx, m.sy) in LIMPA and m.vivo]
+            r.checa(not sobrou, "%s: caminho de volta limpo (sobrou %s)" % (titulo, sobrou))
+            fora = [m.tipo for m in mobs if not m.vivo and m.tipo not in PEDE and m.tipo not in (157, 159) and (m.sx, m.sy) not in LIMPA]
             r.checa(not fora, "%s: so matou os da lista (+ Ghost Wind Tao e Soul, passagem): %s" % (titulo, {NOME[t].strip(): ordem.count(t) for t in sorted(set(ordem))}))
             r.checa(w.batidas <= 400, "%s: %d batidas na parede" % (titulo, w.batidas))
             checa_erros(r, cs)
@@ -6805,6 +7516,105 @@ def follow_teleporte_dentro_da_cave():
     return r
 
 
+def snake_altar_ghost():
+    """v2.287 (log do Char11, 29/12 11:03): no altar do Ghost Wind Tao o Elite Vampire Ghost (atira de 15 passos) batia no time
+    e ninguem revidava (regra da parede valendo na cave inteira). E o Char40 (02:56) nunca saia do ponto 48,115."""
+    r = Relatorio("Snake Cave: altar do Ghost Wind Tao com quem atira de longe")
+    for caso in ("time", "sozinho", "antes"):
+        w = sim.Mundo(2870)
+        try:
+            w.renascer, w.escala_mob = 9999, 20
+            atira = []
+            for x, y in ((68, 114), (48, 115)):
+                m = w.add_mob(151, "Elite Vampire Ghost", 2, x, y, hp=900, dano=12, agressivo=15)
+                m.alcance = 15.0
+                atira.append(m)
+            longe = [w.add_mob(152, "Elite Cacodaemon", 2, x, y, hp=900, dano=10, agressivo=5) for x, y in ((61, 143), (57, 144))]
+            cv = {"tipo": 157, "nome": "Ghost Wind Tao", "espera": 6}
+            w.add_npc(157, "Ghost Wind Tao", 2, 59, 117)["conversa"] = cv
+            nomes = (("Tank", "EV_PARTY_FM"),) if caso == "sozinho" else (("Tank", "EV_PARTY_FM"), ("Dois", "EV_PARTY_QC"), ("Tres", "EV_PARTY_XQ"))
+            for i, (n, cl) in enumerate(nomes):
+                cfg = {"WBotMontar": "0"}
+                cfg.update({"WBotCaveRun": "2B", "WBotBoss2": "0010"} if i == 0 else {"WBotFollow": "1", "WBotFollowAlvo": "1"})
+                c = w.add_char(n, classe=cl, x=60 + i, y=92, campos=CAMPOS, cfg=cfg)
+                c.cena, c.vel = 2, 8
+                c.maxhp = c.hp = 3000
+                c.carregar()
+                c.lua("WBOT_CAVE_BOSSES[2][3].passa = nil")   # v3.26: comeca no altar; aqui so interessa a luta dele
+                if caso == "antes":
+                    c.lua("WBOT_ParedeLimite = function() return 210 end; WBOT_FALAR_SEM_ALVO = 9999")
+            if len(nomes) > 1:
+                w.formar_time("Tank", [n for n, _ in nomes])
+            tk = w.chars["Tank"]
+            w.grade = grade_da_cave(tk.L, 2)
+            for c in w.chars.values():
+                c.lua("WBOT_LigarDesligar()")
+            falou = None
+            while w.t < (50 if caso == "antes" else 110) and not (cv.get("mob") and not cv["mob"].vivo):
+                w.passo(0.2)
+                if falou is None and w.conversas:
+                    falou = w.t
+            vivos = [m for m in atira if m.vivo]
+            fim = bool(cv.get("mob") and not cv["mob"].vivo)
+            if caso == "antes":
+                r.checa(len(vivos) > 0, "(antes: %d dos 2 que atiram continuavam vivos aos %.0f s, conversa %s, hp %s)" % (len(vivos), w.t, falou, tk.hp))
+            else:
+                r.checa(not vivos, "%s: mata quem atira de longe" % caso)
+                r.checa(falou is not None and falou < (80 if caso == "sozinho" else 45), "%s: conversa com o Ghost aos %s s" % (caso, falou))
+                r.checa(fim, "%s: Ghost morto aos %.0f s (hp %s)" % (caso, w.t, tk.hp))
+            checa_erros(r, list(w.chars.values()))
+        finally:
+            w.fechar()
+    # 112,201 (11:07, onde o Char11 morreu): o Elite Captain of Snake Head atira de 11,7 passos
+    for caso in ("agora",):
+        w = sim.Mundo(2872)
+        try:
+            w.renascer, w.escala_mob = 9999, 20
+            m = w.add_mob(155, "Elite Captain of Snake Head", 2, 110, 213, hp=1500, dano=30, agressivo=16)
+            m.alcance = 15.0
+            for i, (n, cl) in enumerate((("Tank", "EV_PARTY_FM"), ("Dois", "EV_PARTY_QC"))):
+                cfg = {"WBotMontar": "0"}
+                cfg.update({"WBotCaveRun": "2G"} if i == 0 else {"WBotFollow": "1", "WBotFollowAlvo": "1"})
+                c = w.add_char(n, classe=cl, x=112, y=201 - i, campos=CAMPOS, cfg=cfg)
+                c.cena, c.vel = 2, 8
+                c.maxhp = c.hp = 1500
+                c.carregar()
+                c.lua('WBOT_KILL["2G"].pontos = {{112, 212, m = {155}}}')
+            w.formar_time("Tank", ["Tank", "Dois"])
+            tk = w.chars["Tank"]
+            w.grade = grade_da_cave(tk.L, 2)
+            for c in w.chars.values():
+                c.lua("WBOT_LigarDesligar()")
+            while w.t < 45 and m.vivo and not tk.morto:
+                w.passo(0.2)
+            if True:
+                r.checa(not m.vivo and not tk.morto, "112,201: mata o Captain que atira em %.0f s (tank com %d)" % (w.t, tk.hp))
+            checa_erros(r, list(w.chars.values()))
+        finally:
+            w.fechar()
+    # espiral: alvo recusado nao segura o ponto (la a regra continua valendo)
+    w = sim.Mundo(2871)
+    try:
+        w.renascer, w.escala_mob = 9999, 20
+        m = w.add_mob(144, "Elite Jungle Boa", 2, 93, -168, hp=900, dano=1, agressivo=0)
+        m.vel = 0.001
+        c = w.add_char("Ponto", classe="EV_PARTY_FM", x=83, y=-183, campos=CAMPOS, cfg={"WBotCaveRun": "2B", "WBotBoss2": "0100", "WBotMontar": "0"})
+        c.cena, c.vel = 2, 9
+        c.carregar()
+        c.lua("""local o = WBOT_CaveRotaDireta
+            WBOT_CAVE_ROTA[2] = {{83, -183, 1, 3}, {79, -109, 1, 3}}; WBOT_CAVE_ROTA[2].direto = true
+            WBOT_CaveVarSync = function() end; WBOT_CaveVarAplicar = function() end""")
+        w.grade = grade_da_cave(c.L, 2)
+        c.lua("WBOT_LigarDesligar()")
+        while w.t < 40 and sim.dist((c.x, c.y), (79, -109)) > 5:
+            w.passo(0.2)
+        r.checa(w.t < 40, "espiral: o alvo atras da parede nao prende o ponto (%.0f s, %.0f,%.0f, %s)" % (w.t, c.x, c.y, c.L.eval("SIM_WIDGET('lbEstado')._texto")))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
 def caverun_espiral_time():
     """v2.279 (print do Char11 em 83,-183): a tamer acerta de longe a cobra do outro lado da parede, a vida cai e o time todo
     fica parado contra a parede ate ela morrer. Bloqueio e spawns reais do trecho."""
@@ -6874,7 +7684,7 @@ def caverun_espiral_time():
             w.t += 0.2
             for c in (a, b):
                 c.alvo = boa.id
-                c.lua("WBOT.relogio = %f; WBOT_FollowGravar(WBOT_Agora())" % w.t)
+                c.lua("WBOT.relogio = %f; WBOT.ultAtacar = WBOT_Agora(); WBOT_FollowGravar(WBOT_Agora())" % w.t)
             a.lua("WBOT_FollowLerLuta(WBOT_Agora(), 'Longe'); WBOT_FOLLOW_VISTOS.Longe = {seq='1', quando=WBOT_Agora(), alvo=%d}" % boa.id)
             b.lua("WBOT_FollowLerLuta(WBOT_Agora(), 'Perto')")
             res.append((bool(a.lua("return WBOT_ParedeCorta(WBOT_Agora(), %d, 'Elite Jungle Boa', %d)" % (boa.id, boa.hp))),
@@ -7009,6 +7819,98 @@ def caverun_ida_transport_fay():
             checa_erros(r, [c])
         finally:
             w.fechar()
+    return r
+
+
+def bolsa_libera_pouco():
+    """v3.17 (Char6/Char12/Char16 30/12: a cada 4 min largavam a caca para vender 1 item, com a bolsa cheia do que nada
+    vende): a ida liberou pouco = a proxima so em 15 min, com aviso."""
+    r = Relatorio("Bolsa cheia: a ida liberou pouco = espera 15 min")
+    w = sim.Mundo(3171)
+    try:
+        w.add_item(101, "White Robe", 3)
+        loja = w.add_npc(9500, "Grocer", 1, 30, 0)
+        loja["func"] = ["shop"]
+        c = w.add_char("Cheio", x=0, y=0, campos=CAMPOS, cfg={"WBotVendeK": "3:0"})
+        c.carregar()
+        c.lua(w.lua_bolsa_dados())
+        c.dar_item(101, cor=0)
+        for _ in range(9):
+            c.dar_item(101, cor=2)
+        c.lua("SIM_M = ''; uiClientMsg = function(t) SIM_M = SIM_M .. tostring(t) .. '|' end; WBOT_LigarDesligar()")
+        sim.rodar(w, 60)
+        r.checa(len(c.vendidos) == 1 and c.L.eval("WBOT.bolsa == nil"), "vendeu o unico marcado e voltou (%d)" % len(c.vendidos))
+        f = c.L.eval("(WBOT.bolsaSemAte or 0) - WBOT_Agora()")
+        r.checa(f > 700, "proxima ida so em %d s" % f)
+        r.checa("free slot" in c.L.eval("SIM_M"), "avisou no chat")
+        c.dar_item(101, cor=0)
+        sim.rodar(w, 60)
+        r.checa(len(c.vendidos) == 1, "encheu de novo: nao larga a caca")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def world2_rotas():
+    """v3.17 (usuario: "muitos erros em world2 ... manda em rotas erradas"): dados reais: chao, estacoes, NPCs e lojas do
+    mapa 17. Plano velho largado, ilhas fora, distancia andando, pocao so do nivel 85+."""
+    r = Relatorio("World2: rotas, lojas e ilhas")
+    w = sim.Mundo(3170)
+    try:
+        c = w.add_char("Cris", cena=17, x=1451.0, y=1337.0, campos=CAMPOS, cfg={"WBotTMemOn": "0", "WBotQPxO": "1", "WBotQPxE": "1", "WBotMontar": "0"})
+        c.nivel = 61
+        c.carregar()
+        L = c.L
+        L.execute("WBOT_MeuNivel = function() return 61 end")
+        for i in (57, 70, 71, 72, 89, 94, 95):
+            r.checa(L.eval("WBOT_TerrPedaco(17, WBOT_ESTACOES[%d][2], WBOT_ESTACOES[%d][3]) == WBOT_TerrPedaco(17, 1451, 1337)" % (i, i)), "estacao %d no continente" % i)
+        chega = lambda x, y: bool(L.eval("WBOT_Alcanca(17, 1451, 1337, 17, %d, %d)" % (x, y)))  # noqa: E731
+        r.checa(chega(1444, 1384) and chega(1156, 1929) and chega(1773, 1042), "vila, Simen Mountain e Black Iron: chega")
+        r.checa(not chega(614, 1260) and not chega(467, 388) and not chega(-156, 1016), "Peace, Birdie e Cloud Island: nao chega")
+        r.checa(L.eval("WBOT_Alcanca(1, 178, -516, 17, 1444, 1384)") and not L.eval("WBOT_Alcanca(1, 178, -516, 17, 614, 1260)"), "de Stone City: a vila sim, a ilha nao")
+        r.checa(L.eval("WBOT_Alcanca(17, 592, 1203, 17, 614, 1260)"), "quem ja esta na ilha anda nela")
+        d = L.eval("(WBOT_DistAndando(17, 1451, 1337, 1773, 1042))")
+        r.checa(d > 470, "Moon Dragon -> Black Iron andando: %d (reta 437)" % d)
+        for f in ("shop", "bank", "mail"):
+            n = L.eval("(function() local n = WBOT_BolsaNpc('%s'); if n then return n[1] .. ' ' .. n[2] .. ',' .. n[3] .. ' ' .. n[4] end end)()" % f)
+            r.checa(n is None or n.startswith("17 1") , "%s mais perto fica no continente (%s)" % (f, n))
+        # quest route: nenhuma quest de ilha
+        ruins = L.eval("""(function() local t = {}; WBOT_MeuNivel = function() return 75 end
+            for id, q in pairs(WBOT_QROTA) do local a, e = WBOT_QROTA_NPC[q[7]], WBOT_QROTA_NPC[q[8]]
+              if a and e and a[2] == 17 and WBOT_RotaQChega(17, 1451, 1337, a, e, q[9]) and a[3] < 1000 then table.insert(t, id .. '=' .. a[1]) end end
+            WBOT_MeuNivel = function() return 61 end return table.concat(t, ', ') end)()""")
+        r.checa(ruins == "", "nenhuma quest das ilhas (%s)" % ruins)
+        # o caso do log: plano feito em Rattan (54 -> 13), Stop, chegou em Moon Dragon, Start
+        w.add_estacao(57, 2071, "Transport Fay", 17, 1449, 1338)
+        pedidos = []
+        L.globals()["SIM_PEDIU"] = lambda ce, x, y: pedidos.append((ce, int(x), int(y)))
+        L.execute("local o = WBOT_Andar; WBOT_Andar = function(f, ce, x, y, h) SIM_PEDIU(ce, x, y); return o(f, ce, x, y, h) end")
+        L.execute("ALVO = {17, 1500, 1395, 'Ruffian'}; WBOT.follow = {ruim = {}, qDest = '17:1500:1395', tele = {de = 54, para = 13, ini = 0, cIni = 1}, planoProx = 0}")
+        L.execute("WBOT_QIr(WBOT_Agora(), ALVO)")
+        r.checa(L.eval("WBOT.follow.tele == nil"), "trocou de mapa: larga o plano velho")
+        L.execute("WBOT.follow.tele = {de = 54, para = 13, ini = 0}; WBOT.follow.qDest = '17:1500:1395'; WBOT_LigarDesligar()")
+        r.checa(L.eval("WBOT.follow.tele == nil and WBOT.follow.qDest == nil"), "Start: comeca sem plano velho")
+        L.execute("WBOT_LigarDesligar()")
+        r.checa(all(p[0] == 17 for p in pedidos), "nenhum pedido para outro mapa (%s)" % pedidos[:3])
+        # de um mapa aberto para outro: nunca "andando"
+        r.checa(L.eval("(function() WBOT.viagemQuest = true; local p = WBOT_FollowPlano(17, 1451, 1337, 1, -211, -825, 61, {}, 0, 30); WBOT.viagemQuest = nil; return p and p.direto == nil and p.de end)()") == 57,
+                "de Moon Dragon para o mapa 1: pela Fay 57")
+        # pocao
+        L.execute("SIM_M = ''; uiClientMsg = function(t) SIM_M = SIM_M .. tostring(t) .. '|' end")
+        L.execute("WBOT_PotIr(WBOT_Agora(), {'Fighting Healing Potion'}, true)")
+        r.checa("85+" in L.eval("SIM_M") and L.eval("WBOT.bolsa == nil"), "Fighting Healing Potion: diz onde vende (%s)" % L.eval("SIM_M")[:90])
+        L.execute("WBOT_PotIr(WBOT_Agora(), {'Healing Potion'}, true)")
+        loja = L.eval("WBOT.bolsa and (WBOT.bolsa.pot.npc[1] .. ' ' .. WBOT.bolsa.pot.npc[2] .. ',' .. WBOT.bolsa.pot.npc[3])")
+        r.checa(loja == "17 1437,1384", "Healing Potion: o Apothecary da vila (%s)" % loja)
+        L.execute("WBOT.bolsa = nil")
+        import time as _t
+        t0 = _t.process_time()
+        L.execute("WBOT.viagemQuest = true; for i = 1, 10 do WBOT_FollowPlano(17, 1300 + i * 32, 1400, 17, 1156, 1929, 61, {}, 0, 30) end; WBOT.viagemQuest = nil")
+        r.checa((_t.process_time() - t0) / 10 < 0.15, "cada conta de viagem: %.0f ms" % ((_t.process_time() - t0) * 100))
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
     return r
 
 
@@ -7793,6 +8695,60 @@ def rc_cave_cheia_e_bosses():
             checa_erros(r, [c])
         finally:
             w.fechar()
+    return r
+
+
+def cave_recarga_continua():
+    """v2.284 (log do Char11, 29/12 02:41): -wbotr no meio da cave com o 1o boss morto: segue para o proximo, nao volta;
+    recarga com tudo feito = sai; Stop/Start tambem continua; cave nova = comeca do zero."""
+    r = Relatorio("Cave run: -wbotr no meio da cave continua de onde estava")
+    w, mobs = _rc_mundo(284)
+    try:
+        c = w.add_char("Char11", x=43, y=-447, campos=CAMPOS, cfg={"WBotCaveRun": "5B", "WBotBoss5": "1001", "WBotMontar": "0"}, hp=3000)
+        c.cena, c.vel = 5, 14
+        c.carregar()
+        w.grade = grade_da_cave(c.L, 5)
+        src = open(sim.BUNDLE, "rb").read().decode("latin-1")
+
+        def recarrega():
+            c.L.eval("function(s) SIM_CARREGAR(s, '@' .. WBOT_CFG_DIR .. 'frm_wbot.lua') end")(src)
+        c.lua("WBOT_LigarDesligar()")
+        maca = [m for m in mobs if m.tipo == 351][0]
+        while w.t < 300 and maca.vivo:
+            w.passo(0.2)
+        r.checa(not maca.vivo, "1o boss morto (%d s)" % w.t)
+        while w.t < 400 and c.y < maca.y + 90:
+            w.passo(0.2)
+        y0 = c.y
+        for k, nome in enumerate(("-wbotr", "Stop/Start")):
+            if k == 0:
+                recarrega()
+            else:
+                c.lua("WBOT_LigarDesligar()")
+                sim.rodar(w, 2)
+                c.lua("WBOT_LigarDesligar()")
+            ymin = c.y
+            for _ in range(75):
+                w.passo(0.2)
+                ymin = min(ymin, c.y)
+            r.checa(ymin > y0 - 12 and bool(c.L.eval("WBOT.ligado")), "%s: nao volta ao boss morto (y %.0f, minimo %.0f, boss %.0f)" % (nome, y0, ymin, maca.y))
+            y0 = c.y
+        tao = [m for m in mobs if m.tipo == 94][0]
+        while w.t < 700 and tao.vivo:
+            w.passo(0.2)
+        r.checa(not tao.vivo, "2o boss morto (%d s)" % w.t)
+        while w.t < 760 and c.cena == 5 and not c.L.eval("WBOT.caveFim ~= nil and WBOT.caveFim[5] ~= nil"):
+            w.passo(0.2)
+        recarrega()
+        t0 = w.t
+        while w.t < t0 + 60 and c.cena == 5:
+            w.passo(0.2)
+        r.checa(c.cena == 1, "recarga com tudo feito: sai da cave (%d s)" % (w.t - t0))
+        sim.rodar(w, 2)
+        r.checa(bool(c.L.eval("WBOT_ROTA_MEM == nil")), "fora da cave: esquece")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
     return r
 
 
@@ -9958,7 +10914,156 @@ def lider_reset_team():
     return r
 
 
+def _mt_entrar(c):
+    """entra no jogo: client novo (Lua novo, mesmos arquivos), sem time a nao ser que o jogo o tenha mantido"""
+    c.desligado = c.fora = False
+    c.armado = 0
+    c.carregar()
+    c.lua("SIM_EV = {}; local e0 = uiSendTestEvent; uiSendTestEvent = function(e) table.insert(SIM_EV, e); return e0(e) end")
+
+
+def _mt_sair(w, c, tira=True):
+    """client fechado; tira = o jogo o tira do time (quem sobra sozinho fica sem time)"""
+    c.desligado = c.fora = True
+    if tira and c.time:
+        resto = [n for n in c.time if n != c.nome]
+        lid = c.lider if c.lider != c.nome else resto[0]
+        c.time = c.lider = None
+        for n in resto:
+            w.chars[n].time, w.chars[n].lider = (resto, lid) if len(resto) > 1 else (None, None)
+
+
+def _mt_mundo(semente, nomes=("Char30", "Ana", "Beto"), cfg=None):
+    w = sim.Mundo(semente)
+    cs = [w.add_char(n, x=3 * i, campos=CAMPOS, cfg=dict(cfg or {})) for i, n in enumerate(nomes)]
+    for c in cs:
+        _mt_entrar(c)
+    w.formar_time(nomes[0], list(nomes))
+    sim.rodar(w, 45)
+    return w, cs
+
+
+def _mt_free(c):
+    return [e for e in c.L.globals().SIM_EV.values() if str(e).startswith("WBOTF")]
+
+
+def memoria_time_login():
+    """v2.283 (pedido do usuario): todos fecham o jogo e entram de novo em horas diferentes: cada um so e chamado depois de
+    30 s online, o lider guardado chama e poe Free. Fechar um a um nao encolhe a memoria."""
+    r = Relatorio("Memoria de time: todos entram de novo")
+    w, (l, a, b) = _mt_mundo(2830)
+    try:
+        r.checa("Char30;" in str(l.lua("return WBOT_GetCfg('WBotTMem_')")) and "Ana" in str(b.lua("return WBOT_GetCfg('WBotTMem_')")),
+                "time guardado (%s)" % b.lua("return WBOT_GetCfg('WBotTMem_')"))
+        for c in (l, a, b):                    # o lider fecha primeiro; 40 s entre um e outro
+            _mt_sair(w, c)
+            sim.rodar(w, 40)
+        r.checa(not w.convites, "ninguem foi chamado ao fechar (%s)" % w.convites)
+        t0 = w.t
+        _mt_entrar(a)
+        sim.rodar(w, 50)
+        r.checa(a.time is None and not w.convites, "membro sozinho espera o lider")
+        _mt_entrar(l)
+        tl = w.t
+        sim.rodar(w, 15)
+        _mt_entrar(b)
+        tb = w.t
+        sim.rodar(w, 60)
+        ca = [t for t, _, n in w.convites if n == "Ana"]
+        cb = [t for t, _, n in w.convites if n == "Beto"]
+        r.checa(ca and ca[0] - tl >= 30 and set(q for _, q, _ in w.convites) == {"Char30"}, "Ana chamada pelo Char30 %.0f s depois de ele entrar" % (ca[0] - tl if ca else -1))
+        r.checa(cb and 30 <= cb[0] - tb <= 45, "Beto chamado %.0f s depois de entrar" % (cb[0] - tb if cb else -1))
+        r.checa(l.time and sorted(l.time) == ["Char30", "Ana", "Beto"] and l.lider == "Char30", "time de volta (%s, lider %s)" % (l.time, l.lider))
+        r.checa(_mt_free(l) and set(_mt_free(l)) == {"WBOTF1"} and not _mt_free(a), "lider pos o Pick Mode em Free (%s)" % _mt_free(l))
+        n = len(w.convites)
+        r.checa(n <= 3, "sem convite a mais (%d)" % n)
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    # caixa desmarcada em um: esse fica de fora
+    w, (l, a, b) = _mt_mundo(2831)
+    try:
+        b.lua("WBOT_SetCfg('WBotTMemOn', '0')")
+        for c in (l, a, b):
+            _mt_sair(w, c)
+        for c in (l, a, b):
+            _mt_entrar(c)
+        sim.rodar(w, 70)
+        r.checa(l.time and sorted(l.time) == ["Char30", "Ana"] and b.time is None, "caixa desmarcada: Beto fica de fora (%s)" % l.time)
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    return r
+
+
+def memoria_time_outro_time():
+    """v2.283: quem volta e e chamado por outra pessoa nos 30 s, ou ja estava noutro time, fica la; o lider noutro time nao
+    chama ninguem."""
+    r = Relatorio("Memoria de time: outro time tem preferencia")
+    w, (l, a, b) = _mt_mundo(2832)
+    try:
+        x = w.add_char("Amigo", x=9, campos=CAMPOS)
+        x.carregar()
+        x.desligado = True                     # outra pessoa: sem o WBOT nesta pasta
+        _mt_sair(w, a)
+        sim.rodar(w, 8)
+        _mt_entrar(a)
+        sim.rodar(w, 12)
+        w.formar_time("Amigo", ["Amigo", "Ana"])      # aceitou na mao dentro dos 30 s
+        sim.rodar(w, 90)
+        r.checa(a.time == ["Amigo", "Ana"] and not [c for c in w.convites if c[2] == "Ana"], "Ana fica no time do Amigo, sem convite (%s)" % w.convites)
+        r.checa(";" in str(a.lua("return WBOT_GetCfg('WBotTMem_')")) and "Beto" in str(a.lua("return WBOT_GetCfg('WBotTMem_')")), "a memoria dela continua a do time antigo")
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    w, (l, a, b) = _mt_mundo(2833)
+    try:
+        x = w.add_char("Amigo", x=9, campos=CAMPOS)
+        x.carregar()
+        x.desligado = True
+        for c in (l, a, b):
+            _mt_sair(w, c)
+        for c in (l, a, b):
+            _mt_entrar(c)
+        w.formar_time("Char30", ["Char30", "Amigo"])        # o lider ja entrou noutro time (e e o capitao dele)
+        sim.rodar(w, 90)
+        r.checa(l.time == ["Char30", "Amigo"] and not w.convites, "lider noutro time: nao chama ninguem (%s)" % w.convites)
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    return r
+
+
+def memoria_time_saiu_e_caiu():
+    """v2.283: saiu do time na mao = nao e chamado ate entrar de novo no jogo; caiu e o jogo tirou do time = 30 s depois de
+    voltar o capitao chama (mesmo que o -wbotr tenha recarregado o bot dele no meio)."""
+    r = Relatorio("Memoria de time: saiu na mao e caiu")
+    w, (l, a, b) = _mt_mundo(2834, cfg={"WBotFollowWaitOn": "0"})
+    try:
+        a.lua("uiSendTestEvent('WBOTL')")
+        sim.rodar(w, 60)
+        r.checa(a.time is None and not w.convites, "saiu na mao: ninguem chama (%s)" % w.convites)
+        r.checa(a.L.eval("WBOT_TMEM.saiu") is True, "marcado como saida do jogador")
+        a.lua("WBOT.tmemCarga = nil")                 # como o -wbotr: WBOT novo, WBOT_TMEM fica
+        sim.rodar(w, 60)
+        r.checa(a.time is None and not w.convites, "recarregar o bot nao conta como entrar no jogo")
+        _mt_sair(w, b)                                # sobra o lider sozinho
+        sim.rodar(w, 40)
+        r.checa(l.L.eval("WBOT_TMEM.saiu") is not True, "lider que ficou sozinho nao conta como saida")
+        t0 = w.t
+        _mt_entrar(b)
+        sim.rodar(w, 50)
+        cb = [t for t, q, n in w.convites if n == "Beto"]
+        r.checa(cb and cb[0] - t0 >= 30 and b.time and l.lider == "Char30", "Beto caiu e voltou: chamado %.0f s depois (%s)" % (cb[0] - t0 if cb else -1, b.time))
+        r.checa(a.time is None, "Ana continua fora")
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    return r
+
+
 import cen_fila  # noqa: E402
+import cen_painel  # noqa: E402
 
 
 def cartao_no_jogo():
@@ -10006,6 +11111,7 @@ def cartao_no_jogo():
         sim.rodar(w, 12)
         t = open(arq, encoding="latin-1").read()
         r.checa("membro\tFada" in t and "item\t8" not in t, "item tirado some; o ultimo time fica")
+        r.checa("\navisos\t" in t and L.eval("D.av == nil or type(D.av.livres) == 'number'"), "linha de avisos do painel (%s)" % [x for x in t.split("\n") if x.startswith("avisos")])
         # sem arma (encantando) nao grava
         a.lua("WBOT.enc = WBOT.enc or {}; WBOT.enc.rodando = true; EQ[3] = nil; WBOT_CartaoTick(WBOT.relogio + 100)")
         r.checa("item\t5" in open(arq, encoding="latin-1").read(), "encantando: o cartao continua com a arma")
@@ -10062,6 +11168,13 @@ def gear_vestir():
         "recusa": (28, [(5, 551, AZ, 5, 0, 10)], [(-1, 594, AZ, 0, 0, 25)]),
         "desligado": (28, [(5, 551, AZ, 5, 0, 10)], [(-1, 594, AZ, 0, 0, 25)]),
         "luta": (28, [(5, 551, AZ, 5, 0, 10)], [(-1, 594, AZ, 0, 0, 25)]),
+        # v3.6 (print do usuario): azul nivel 1 no corpo x branca nivel 10 na bolsa
+        "arma": (40, [(5, 550, AZ, 0, 0, 1)], [(-1, 550, BR, 0, 0, 10)]),
+        "arma livre": (40, [(5, 550, AZ, 0, 0, 1)], [(-1, 550, BR, 0, 0, 10)]),
+        "arma gema": (40, [(5, 550, AZ, 0, 7, 1)], [(-1, 550, BR, 0, 0, 10)]),
+        # v3.10 (usuario: trocava por arma de outras magias): so com a caixa, e so do mesmo tipo
+        "arma sem a caixa": (40, [(5, 550, AZ, 0, 0, 1)], [(-1, 550, BR, 0, 0, 10)]),
+        "arma outro tipo": (40, [(5, 551, AZ, 0, 0, 1)], [(-1, 561, AZ, 6, 0, 20)]),
     }
     for caso, (nivel, veste, bolsa) in casos.items():
         w = sim.Mundo(2770)
@@ -10107,6 +11220,10 @@ def gear_vestir():
             """ % (linhas, "true" if caso == "recusa" else "false", "0" if caso == "desligado" else ""))
             if caso == "luta":
                 c.lua("WBOT_EmBatalha = function() return true end")
+            if caso.startswith("arma") and caso != "arma sem a caixa":
+                c.lua("WBOT_SetCfg('WBotVesteArma', '1')")
+            if caso == "arma livre":
+                c.lua("for _, x in ipairs(BAG) do INFO[x.oid].Bind = 0 end")
             sim.rodar(w, 40)
             bota = c.lua("return EQ[58] and EQ[58][2] or 0")
             n = c.lua("return VEZES")
@@ -10120,6 +11237,16 @@ def gear_vestir():
                 c.lua("WBOT_SetCfg('WBotVesteAte', '60'); WBOT.vest = nil")
                 sim.rodar(w, 15)
                 r.checa(c.lua("return EQ[58][2]") == 594, "com 'replace up to level' 60, troca")
+            elif caso == "arma":
+                r.checa(c.lua("return INFO[EQ[55][1]].Level") == 10 and n == 1, "arma: veste a mais forte agora, branca nivel 10 (%s vezes)" % n)
+                c.lua("for _, x in ipairs(BAG) do INFO[x.oid].Level = 10 end; WBOT.vest = nil")
+                sim.rodar(w, 20)
+                r.checa(c.lua("return INFO[EQ[55][1]].Color") == 2 and c.lua("return VEZES") == 2, "a azul chegou ao nivel 10: volta para ela, uma vez")
+                c.lua("INFO[EQ[55][1]].SmithingLevel = 0; for _, x in ipairs(BAG) do INFO[x.oid].SmithingLevel = 6 end; WBOT.vest = nil")
+                sim.rodar(w, 20)
+                r.checa(c.lua("return INFO[EQ[55][1]].SmithingLevel") == 6, "branca +6 passa a azul +0")
+            elif caso in ("arma livre", "arma gema", "arma sem a caixa", "arma outro tipo"):
+                r.checa(n == 0, "%s: nao troca sozinho" % caso)
             elif caso == "mais":
                 r.checa(bota == 592 and n == 0, "peca +5 nunca e trocada sozinha")
             elif caso == "recusa":
@@ -10276,6 +11403,7 @@ def gear_entrega():
         c1 = [(x[1], x[2], x[4]) for x in w.cartas]
         r.checa(sorted(x for x in c1 if x[0] == "Tem") == [("Tem", "Guarda", 593), ("Tem", "Guarda", 594)], "quem tem manda ao guardador so o que alguem precisa (%s)" % c1)
         r.checa(("Guarda", "Alto", 594) in c1 and ("Guarda", "Baixo", 593) in c1, "o guardador manda cada bota a quem pode usar")
+        r.checa(cs["Tem"].lua("WBOT_GearAtualizar(WBOT_Agora()); local n = 0; for _, P in pairs(WBOT.gearTodos) do n = n + table.getn(P.correio) end; return n") == 0, "cartas ja buscadas nao aparecem mais como a caminho")
         r.checa(cs["Alto"].lua("return EQ[58][2]") == 594 and cs["Baixo"].lua("return EQ[58][2]") == 593, "os dois buscaram e vestiram (%s, %s)" % (cs["Alto"].lua("return EQ[58][2]"), cs["Baixo"].lua("return EQ[58][2]")))
         n = len(w.cartas)
         sim.rodar(w, 260)
@@ -10291,6 +11419,48 @@ def gear_entrega():
         o = cs["Guarda"].dar_item(593, cor=1)
         r.checa(bool(cs["Guarda"].lua("WBOT.guardProt = nil; return WBOT_GuardProtege({oid = %d})" % o)), "guardador: Auto sell nao vende equipamento livre")
         checa_erros(r, list(cs.values()))
+    finally:
+        w.fechar()
+    return r
+
+
+def gear_correio_a_caminho():
+    """v2.285: a peca que esta no correio aparece com o botao Collect (ou Send, ainda com o guardador)."""
+    r = Relatorio("Gear: peca no correio aparece com o botao certo")
+    w = sim.Mundo(2850)
+    try:
+        c = w.add_char("Alto", classe="EV_PARTY_QC", campos=CAMPOS)
+        c.carregar()
+        d = str(c.L.eval("WBOT_CFG_DIR"))
+        for a in ("wbot_gear_o.lua", "wbot_gear_n.lua"):
+            shutil.copyfile(os.path.join(AQUI, "..", "cyclo", a), os.path.join(d, a))
+        c.lua(r"""
+        WLOGIN_MUNDO_ATUAL = "RL"
+        local function P(n) return {arq = "wbot_gear_RL_" .. n .. ".txt", nome = n, mundo = "RL", nivel = 27, chave = "assassino", hora = os.time(),
+          veste = {[8] = {oid = "1", cid = 592, nome = "Old", cor = 2, plus = 0, niv = 5, ident = 1}}, bolsa = {}, gemas = {}} end
+        TODOS = {Alto = P("Alto"), Guarda = P("Guarda")}
+        TODOS.Guarda.veste[8].cid = 594; TODOS.Guarda.veste[8].cor = 3
+        function WBOT_GearLerTodos() WBOT.gearTodos = TODOS; return TODOS end
+        function ENVIO(de, para, seg)
+          local f = io.open(WBOT_GuardEnviosArq(), "a")
+          f:write(string.format("%d\t%s\t%s\t594\t2\t0\tX\t25\n", os.time() - seg, de, para)); f:close()
+        end
+        function VE()
+          WBOT_GearAtualizar(WBOT_Agora())
+          for _, f in ipairs(TODOS.Alto.fazer) do if f.l.nome == "Boots" then return f.bt .. "|" .. f.sol end end
+          return "nada"
+        end""")
+        r.checa(c.lua("return VE()").startswith("Where|") or c.lua("return VE()") == "nada", "sem carta: %s" % c.lua("return VE()"))
+        c.lua("ENVIO('Tem', 'Guarda', 50)")
+        v = c.lua("return VE()")
+        r.checa(v.startswith("Send|") and "in the mail to Guarda" in v, "a caminho do guardador: %s" % v)
+        c.lua("ENVIO('Guarda', 'Alto', 20)")
+        v = c.lua("return VE()")
+        r.checa(v.startswith("Collect|") and "arrived by mail" in v, "o guardador mandou adiante: %s" % v)
+        c.lua("TODOS.Alto.hora = os.time() - 9000")
+        v = c.lua("WBOT_GearAtualizar(1); for _, f in ipairs(TODOS.Alto.fazer) do if f.l.nome == 'Boots' then return tostring(f.bt) .. f.sol end end")
+        r.checa(v.startswith("nil") and "(offline)" in v, "personagem fora do jogo: sem botao (%s)" % v)
+        checa_erros(r, [c])
     finally:
         w.fechar()
     return r
@@ -10433,7 +11603,7 @@ def gear_relatorio():
         sim.rodar(w, 25)
         fs = sorted(f for f in os.listdir(w.dir) if f.startswith("wbot_gear_") and f.endswith(".txt") and "lista" not in f)
         r.checa(len(fs) == 3, "um arquivo por personagem e mundo (%s)" % fs)
-        cru = open(os.path.join(w.dir, "wbot_gearraw_Fada.txt"), encoding="latin-1").read()
+        cru = open(os.path.join(w.dir, "wbot_gearraw_Fada@Ruby_Lotus.txt"), encoding="latin-1").read()
         r.checa("ColorActive=" in cru and "UpdateLevel=" in cru and "bag oid=" in cru, "todos os campos gravados para conferir")
         a.lua("WBOT_Alternar(); WBOT_Pagina('gear')")
         tx = lambda n, q=a: str(q.L.eval("SIM_WIDGET('%s')._texto or ''" % n))  # noqa: E731
@@ -10454,20 +11624,50 @@ def gear_relatorio():
         r.checa("EMPTY: Sky Thunder Belt" in lin("Assa", "Belt") or "EMPTY: Purple Crystal Belt" in lin("Assa", "Belt"), "cinto vazio: %s" % lin("Assa", "Belt"))
         r.checa(robe.startswith("ident|") and "NOT IDENTIFIED (Blue Identify Gem)" in robe, "robe nao identificada: diz a gema")
         r.checa("(bound?)" not in bota, "peca livre da Fada sem ?")
-        k = int(a.L.eval("(function() local _, i = LIN('Assa', 'Boots') return i end)()"))
-        a.lua("WBOT_GearParteClique(%d)" % k)
-        r.checa("LOW LEVEL" in tx("lbGrD1") and "Fada" in tx("lbGrD2"), "clique na parte: %s / %s" % (tx("lbGrD1"), tx("lbGrD2")))
-        r.checa(vis("lbGrR%d" % k) and not vis("lbGrB%d" % k), "linha com problema em amarelo")
+        # v2.285: so o que ha para arrumar, com o botao que resolve
+        def fazer(q=a):
+            return {tx("lbGrT%d" % i, q).split(":")[0]: (i, tx("lbGrT%d" % i, q), tx("lbGrS%d" % i, q), tx("btGrF%d" % i, q) if vis("btGrF%d" % i, q) else "")
+                    for i in range(1, 9) if vis("lbGrT%d" % i, q)}
+        F = fazer()
+        r.checa(F["Boots"][3] == "Send" and "spare in the bag of Fada" in F["Boots"][2], "bota: quem tem e Send %s" % (F["Boots"],))
+        r.checa(F["Robe"][3] == "Wear" and F["Robe"][0] == 1, "robe da propria bolsa: Wear, em primeiro %s" % (F["Robe"],))
+        r.checa(F["Belt"][3] == "Where" and "EMPTY" in F["Belt"][1], "cinto vazio: Where %s" % (F["Belt"],))
+        r.checa("Weapon" not in F and "to fix" in tx("btGr1") and vis("btGrMais"), "o que esta certo nao aparece; %s" % tx("btGr1"))
+        a.lua("WBOT_GearFazerClique(%d)" % F["Boots"][0])
+        r.checa("Set as keeper" in tx("lbGrD1"), "Send sem guardador: diz o que falta (%s)" % tx("lbGrD1"))
+        a.lua("WBOT_GuardGravar(WBOT.gearMundo, 'Assa', true)")
+        b.lua("IDAS = 0; function WBOT_EntregaAgora() IDAS = IDAS + 1 end")
+        a.lua("WBOT_GearFazerClique(%d)" % F["Boots"][0])
+        b.lua("function WBOT_EmBatalha() return true end")
+        sim.rodar(w, 5)
+        r.checa(b.lua("return IDAS") == 0, "Fada em luta: espera")
+        b.lua("function WBOT_EmBatalha() return false end")
+        sim.rodar(w, 5)
+        r.checa(b.lua("return IDAS") == 1, "Send: a Fada vai ao correio, com o bot parado, uma vez (%s)" % b.lua("return IDAS"))
+        a.lua("WBOT_CYC = nil; WBOT_GearFazerClique(%d)" % F["Belt"][0])
+        r.checa(vis("wbCyc") and "Belt" in tx("ebCyBusca"), "Where abre a Cyclopedia procurando (%s)" % tx("ebCyBusca"))
+        a.lua("WBOT_Pagina('gear')")
+        # Wear pedido por outro client (a Fada pede a Assa), com o bot parado
+        a.lua("VESTIU = nil; function uiItemEquipItemByPart(o, p) VESTIU = p; local x = EQ[p]; EQ[p] = {o, 576}; for i, v in ipairs(BAG) do if v.oid == o then BAG[i] = {oid = x[1], cid = x[2], bag = 0, l = 0, c = 0} end end end")
+        b.lua("WBOT_Alternar(); WBOT_Pagina('gear')")
+        k = [i for i in range(1, 16) if "Assa" in tx("btGr%d" % i, b)][0]
+        b.lua("WBOT_GearLinhaClique(%d)" % k)
+        G = fazer(b)
+        r.checa(G["Robe"][3] == "Wear", "a Fada ve o mesmo da Assa")
+        b.lua("WBOT_GearFazerClique(%d)" % G["Robe"][0])
+        sim.rodar(w, 8)
+        r.checa(a.lua("return VESTIU") == 50 and a.lua("return EQ[50][2]") == 576, "Wear: a Assa vestiu (parte %s)" % a.lua("return VESTIU"))
+        r.checa(not a.lua("return WBOT.ligado"), "e o bot dela continua parado")
         a.lua("WBOT_GearMundoClique()")
         r.checa("White Horse" in tx("btGrMundo") and "Alta 40" in tx("btGr1") and not vis("btGr2"), "troca de mundo: %s" % tx("btGr1"))
         a.lua("WBOT_GearMundoClique(); WBOT_GearSalvarHtml()")
         h = open(os.path.join(w.dir, "wbot_report_Ruby_Lotus__NEW_.html"), encoding="latin-1").read()
         r.checa("Fada" in h and "LOW LEVEL" in h and "White Horse" not in h, "relatorio HTML (%d bytes)" % len(h))
-        # filtro: so quem tem problema
-        a.lua("for _, P in pairs(WBOT.gearTodos) do if P.nome == 'Fada' then P.ok = P.total end end; WBOT_SetCfg('WBotGearProb', '1'); WBOT_GearDesenhar()")
-        r.checa("Assa" in tx("btGr1") and not vis("btGr2"), "Only with problems")
+        # quem nao tem nada a arrumar vai para o fim da lista
+        a.lua("for _, P in pairs(WBOT.gearTodos) do if P.nome == 'Assa' then P.fazer = {} end end; WBOT_GearDesenhar()")
+        r.checa("Fada" in tx("btGr1") and tx("btGr2").endswith("ok"), "quem esta certo vai para o fim (%s | %s)" % (tx("btGr1"), tx("btGr2")))
         # item trocado aparece sozinho; peca tirada pelo bot nao grava
-        a.lua("WBOT_SetCfg('WBotGearProb', '0'); EQ[58] = nil; WBOT_SetCfg('WBotPeca', '1')")
+        a.lua("EQ[58] = nil; WBOT_SetCfg('WBotPeca', '1')")
         sim.rodar(w, 7)
         arq = os.path.join(w.dir, "wbot_gear_Ruby_Lotus__NEW__Assa.txt")
         r.checa("\ne\t8\t" in open(arq, encoding="latin-1").read(), "bota tirada pelo destravamento: arquivo nao muda")
@@ -10559,5 +11759,712 @@ def janela_guilda_botoes():
     return r
 
 
-TODOS = cen_login.TODOS + cen_fila.TODOS + [caverun_espiral_time, gear_entrega, accept_perdido, gear_guardador, gear_vestir, gear_relatorio, destrava_montando, janela_guilda_botoes, pocoes_no_meio_do_descanso, cartao_no_jogo, lider_reset_team, destrava_posicao, destrava_pausas_e_bolsa_cheia, guilda_para_no_limite_do_lider, loot_todo_corpo, guilda_membro_sem_guilda, guilda_forte_ajuda, contador_do_dia, cave_lider_espera_time_depois_de_morrer, fay_membro_fora_da_cena, cave_mode_sem_tecla, follow_dois_teleportes, bolsa_nao_vende_pocao_em_uso, bolsa_no_reputation, bolsa_na_porta_da_cave, hunt_point_da_demesne, guilda_cadeia_e_mao, reset_sem_resposta_e_mao, mana_descanso, mana_intensidade_solo, mana_intensidade, mana_fay, janela_follow_esconde, hh_boss_que_esquiva_sozinho, follow_sai_da_hh_pela_porta, hh_time_mao, hh_time_fa_yuan, hh_time_young, hh_time_green, hh_time_moon, hh_time_reviveu, hh_time_entrada, hh_boss_bate_no_time, hh_salao_sem_puxar_zaton, reset_segunda_vez, hh_boss_so_com_o_time, hh_lider_volta_ajudar, hh_chegada_longe_do_boss, hh_termina_sem_arrastar, hh_boss_com_cura_e_marcados, guilda_pega_na_mao_e_preso, caverun_quest_continua, cave_fight_back_nao_larga, descanso_senta, follow_teleporte_dentro_da_cave, ordem_vem, ordem_segura, ordem_reset, ordem_ataca_recua, ordem_follow_mount_start, ordem_mail_sell, ordem_todos, hunt_point_teleporte, guilda_sai_da_demesne, hh_rotas_astar, hh_bosses_escolhidos, guilda_e_reputacao, cave_hunt_point, luta_rapida_e_loot_depois, volta_sem_lutar, fight_back_opcoes, token_antes_do_charm, time_lider_cai_e_volta, cave_monta_so_mais7, guilda_seguidor_versao_antiga, hh_guilda_todos, rc_guilda_todos, bv_quests_sozinho, bv_quests_time, bv_quests_metade, rc_guilda_metade, rc_cave_cheia_e_bosses, rc_ciclo_guilda, rc_ida_a_entrada, rc_ida_seguindo, rc_atalho, hh_guilda_misturado, guilda_hh_duas_quests, guilda_ciclo_time, guilda_sozinho_e_sem_repetir, time_membro_por_conta_propria, caverun_modo_economico, caverun_ida_transport_fay, caverun_espiral_sem_parede, caverun_espiral_corpo_pendente, alvo_solto_como_no_jogo, caverun_quest_guilda_zero, caverun_quest_guilda_meio, follow_montaria_lenta, follow_defende_opcoes, caverun_conversa_bosses, caverun_bosses_snake, astar_snake_cave, astar_snake_follow, menu_do_time, leilao_mercado_por_char, follow_hh_trilha_e_defesa, hell_print_damage_apps, hell_print_stele_e_pedra, hell_print_coletar, conjunto_protegido, bestiario_time_sem_duplicar, mob_passivo_nao_ataca, fay_ida_travada, encantar_v2200, encantar_longo_e_quest, pocoes_stop_na_ida, fay_cura_pela_rota_da_cave, fay_ataca_mob_comum, fay_fora_da_area_do_boss, follow_defesa_sem_puxar, cave_mode_fay_revive, guarda_volta_ao_ponto, encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, bestiario_por_mundo, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_quest_perto_antes_da_longe, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
+def _sem_fada(casos):
+    """v2.288 (usuario): time sem fada reconhece e compra pocao antes de entrar na cave, depois de terminar, depois de 2
+    mortes ou de 3 min sem encher a vida; com fada nada muda; Cave mode sem fada = cada um revive sozinho."""
+    r = Relatorio("Time sem fada: pocao (%s)" % ", ".join(casos))
+    for caso in casos:
+        LOJA = (-30, -200) if caso == "na frente" else (-160, -195)
+        w = _guilda_mundo(2880)
+        try:
+            w.add_item(363, "Healing Potion (lvl 5)", 20, contavel=True, mx=99, init=5)
+            loja = w.add_npc(9600, "Apothecary", 1, *LOJA)
+            loja["func"], loja["loja"] = ["shop"], [(363, 10)]
+            boa = w.add_mob(146, "Elite Jungle King Boa", 2, 462, -207, hp=200 if caso in ("antes", "com fada", "termina", "sem dinheiro", "na frente") else 90000, dano=1, agressivo=0)
+            w.add_mob(146, "Elite Jungle King Boa", 2, 468 if caso == "seguidor morre 2x" else 463, -207, hp=200 if boa.maxhp == 200 else 90000, dano=1, agressivo=0)
+            base = {"WBotPotQtd": "20", "WBotRev": "1", "WBotCaveMode": "1", "WBotVolta": "90", "WBotCvHpOn": "1", "WBotCvHp": "60"}
+            seg = dict(base, WBotFollow="1", WBotFollowAlvo="1", WBotFollowWaitOn="0")
+            g = _guilda_char(w, "Guia", dict(base, WBotCaveRun="2G"), token=False, x=-172.0, y=-215.0)
+            a = _guilda_char(w, "SegA", seg, token=False, x=-174.0, y=-215.0)
+            cs, nomes = [g, a], ["Guia", "SegA"]
+            fada = None
+            if caso not in ("antes", "na frente"):
+                fada = _guilda_char(w, "Fada", seg, token=False, x=-176.0, y=-215.0, classe="EV_PARTY_BH")
+                cs, nomes = cs + [fada], nomes + ["Fada"]
+            w.formar_time("Guia", nomes)
+            n0 = {"antes": 4, "com fada": 4, "termina": 4, "sem dinheiro": 4, "2 mortes com pocao": 15, "acaba depois": 15}.get(caso, 5)
+            for c in cs:
+                c.lua(w.lua_bolsa_dados())
+                c.lua("WBOT_POT_ITEM_O = {[363]={'Healing Potion',1,1}}; WBOT_POT_LOJA_O = {{9600,'Apothecary',1,%d,%d,{363}}};"
+                      "WBOT_POT_ITEM_N, WBOT_POT_LOJA_N = WBOT_POT_ITEM_O, WBOT_POT_LOJA_O" % LOJA)
+                c.dinheiro = 5 if caso == "sem dinheiro" else 5000; c.dar_item(363, n=20 if caso == "na frente" and c is g else 4 if caso == "na frente" else n0)
+                c.lua("SIM_CAMPO('ebPotQtd', '20'); local b = SIM_WIDGET('btShortcut5'); b._dados = {EV_UI_SHORTCUT_TYPE_KEY = 'EV_SHORTCUT_OBJECT_ITEM', "
+                      "EV_UI_SHORTCUT_CLASSID_KEY = 363, EV_UI_SHORTCUT_OBJECTID_KEY = 999}")
+                c.renasce = (471.0, -206.0)
+            for c in cs:
+                if not (caso == "lider na mao" and c is g):
+                    c.lua("WBOT_LigarDesligar()")
+            tem = lambda c: sum(v["n"] for v in c.bolsa.values() if v["cid"] == 363)
+            if caso == "lider na mao":
+                for c in cs:
+                    c.cena, c.x, c.y = 2, 468.0, -208.0
+            caiu, mortes, t2, entradas, ant, log = None, 0, None, 0, 1, []
+            quem = a if caso in ("seguidor morre 2x", "lider na mao") else g
+            fim = 330 if caso == "3 minutos" else 300
+            saiu, sozinho, hp0 = None, 0, boa.hp
+            while w.t < fim and (g.L.eval("WBOT.ligado") or caso == "lider na mao"):
+                w.passo(0.2)
+                if g.cena == 2 and a.cena == 1 and entradas == 1:
+                    sozinho += 0.2
+                    r.checa(boa.hp == hp0, "") if boa.hp != hp0 else None
+                if quem.cena != ant:
+                    log.append((round(w.t), quem.cena, tem(quem)))
+                    entradas += quem.cena == 2
+                    ant = quem.cena
+                if fada and caso != "com fada" and caiu is None and all(c.cena == 2 for c in cs):
+                    caiu, fada.fora = w.t, True
+                if caiu and caso in ("2 mortes", "2 mortes com pocao", "acaba depois", "seguidor morre 2x", "lider na mao") and mortes < 2 and w.t > caiu + 66 + 25 * mortes and not quem.morto and quem.cena == 2:
+                    quem.morto, quem.hp, quem.destino = True, 0, None
+                    mortes += 1
+                if caiu and caso == "seguidor morre 2x" and mortes == 2 and w.t > caiu + 100:
+                    for m in w.mobs.values():          # a luta em curso acaba; a outra cobra continua la
+                        if m.aggro and m.dano_de and sum(k.vivo for k in w.mobs.values()) == 2:
+                            m.hp = min(m.hp, 50)
+                if mortes == 2 and t2 is None and not quem.morto and w.t > caiu + 100:
+                    t2 = w.t                           # v3.14: 15 de 20 pocoes: nao sai; a pocao acaba depois = sai
+                    if caso == "acaba depois":
+                        for v in a.bolsa.values():
+                            if v["cid"] == 363:
+                                v["n"] = 5
+                if caso == "2 mortes com pocao" and t2 and w.t > t2 + 25:
+                    for c in cs:                       # no simulador a vida nao enche sozinha
+                        c.hp = c.maxhp
+                    for m in w.mobs.values():
+                        m.hp = min(m.hp, 50)
+                if caso == "3 minutos" and saiu is None:
+                    g.hp = int(g.maxhp * 0.4)
+                if caiu and saiu is None and quem.cena == 1:
+                    saiu = w.t
+                if saiu and w.t > saiu + 90:
+                    break
+            st = str(g.L.eval("SIM_WIDGET('lbEstado')._texto"))
+            info = "%s | compras %s %s | %s" % (log, [(round(z[0]), z[2]) for z in g.comprados], [(round(z[0]), z[2]) for z in a.comprados], st)
+            if caso == "antes":
+                r.checa(log and log[0][2] >= 20 and tem(a) >= 20, "antes de entrar os dois compraram ate 20 (%s)" % info)
+                r.checa(entradas == 1 and not g.L.eval("WBOT.ligado"), "fez a cave uma vez e terminou")
+            elif caso == "na frente":
+                r.checa(log and log[0][0] < 15 and a.comprados and a.comprados[0][0] > log[0][0], "o lider entrou enquanto o outro comprava (%s)" % info)
+                r.checa(sozinho > 5 and tem(a) >= 18 and not g.L.eval("WBOT.ligado"), "esperou la dentro %.0f s sem comecar; o outro entrou com as pocoes e fizeram a cave" % sozinho)
+            elif caso == "com fada":
+                r.checa(not g.comprados and not a.comprados and entradas == 1, "com fada no time: nada muda (%s)" % info)
+            elif caso == "sem dinheiro":
+                r.checa(tem(g) == 4 and len(log) <= 4 and not g.L.eval("WBOT.ligado"), "loja nao vendeu: nao fica preso, termina (%s)" % info)
+            elif caso == "termina":
+                r.checa(tem(g) >= 20 and tem(a) >= 20 and entradas == 1 and saiu, "a fada caiu na cave: terminou, e so depois comprou (%s)" % info)
+            elif caso == "2 mortes com pocao":
+                r.checa(entradas == 1 and saiu and t2 and saiu > t2 + 25, "2 mortes com 15 de 20: nao saiu, terminou a cave (%s)" % info)
+                r.checa(tem(g) >= 20 and tem(a) >= 20, "e no fim os dois completaram")
+            elif caso == "acaba depois":
+                r.checa(saiu and t2 and saiu > t2 and entradas == 2 and tem(g) == 20 and tem(a) == 20, "a pocao de quem segue baixou da metade depois: o time saiu, completou e voltou (%s)" % info)
+            elif caso == "lider na mao":
+                r.checa(tem(a) == 20 and saiu and saiu > caiu + 85 and not g.comprados, "lider na mao: quem segue sai depois da 2a morte e compra (%s)" % info)
+            else:
+                r.checa(saiu is not None and tem(g) == 20 and tem(a) == 20, "%s: o time saiu e cada um completou 20 (%s)" % (caso, info))
+                r.checa(entradas == 2, "%s: voltou para a cave (%d entradas)" % (caso, entradas))
+                if caso == "3 minutos":
+                    r.checa(saiu and saiu - caiu > 200, "3 minutos: so saiu %.0f s depois da queda (60 + 180)" % ((saiu or 0) - caiu))
+                else:
+                    r.checa(saiu and saiu > caiu + 88 and quem.mortes_char == 2, "%s: so depois da 2a morte, revivendo sozinho no Cave mode" % caso)
+            checa_erros(r, cs)
+        finally:
+            w.fechar()
+    return r
+
+
+def sem_fada_na_frente(): return _sem_fada(("na frente",))
+def sem_fada_antes(): return _sem_fada(("antes", "com fada"))
+def sem_fada_termina(): return _sem_fada(("termina", "sem dinheiro"))
+def sem_fada_duas_mortes(): return _sem_fada(("2 mortes",))
+def sem_fada_mortes_com_pocao(): return _sem_fada(("2 mortes com pocao",))
+def sem_fada_acaba_depois(): return _sem_fada(("acaba depois",))
+def sem_fada_seguidor(): return _sem_fada(("seguidor morre 2x",))
+def sem_fada_tres_minutos(): return _sem_fada(("3 minutos",))
+def sem_fada_lider_na_mao(): return _sem_fada(("lider na mao",))
+
+def sem_fada_preso_na_cave():
+    """v3.22 (Char, 31/12): quem segue ficou na cave pedindo pocao e nao sai para comprar (Hold, ou preso): o lider
+    entrava e saia a cada minuto, sem fim."""
+    r = Relatorio("Time sem fada: seguidor preso na cave nao faz o lider entrar e sair")
+    for caso in ("hold", "preso"):
+        w = _guilda_mundo(3220)
+        try:
+            w.add_item(363, "Healing Potion (lvl 5)", 20, contavel=True, mx=99, init=5)
+            w.add_mob(146, "Elite Jungle King Boa", 2, 440, -207, hp=90000, dano=1, agressivo=0)
+            base = {"WBotPotQtd": "20", "WBotEsperaTime": "0"}
+            g = _guilda_char(w, "Guia", dict(base, WBotCaveRun="2G"), token=False, x=-172.0, y=-215.0)
+            a = _guilda_char(w, "SegA", dict(base, WBotFollow="1", WBotFollowAlvo="1", WBotFollowWaitOn="0"), token=False, x=-174.0, y=-215.0)
+            w.formar_time("Guia", ["Guia", "SegA"])
+            for c, n in ((g, 20), (a, 4)):
+                c.lua(w.lua_bolsa_dados())
+                c.lua("WBOT_POT_ITEM_O = {[363]={'Healing Potion',1,1}}; WBOT_POT_LOJA_O = {}; WBOT_POT_ITEM_N, WBOT_POT_LOJA_N = WBOT_POT_ITEM_O, {}")
+                c.dar_item(363, n=n)
+                c.lua("SIM_CAMPO('ebPotQtd', '20'); local b = SIM_WIDGET('btShortcut5'); b._dados = {EV_UI_SHORTCUT_TYPE_KEY = 'EV_SHORTCUT_OBJECT_ITEM', "
+                      "EV_UI_SHORTCUT_CLASSID_KEY = 363, EV_UI_SHORTCUT_OBJECTID_KEY = 999}")
+            a.cena, a.x, a.y = 2, 468.0, -208.0
+            for c in (g, a):
+                c.lua("WBOT_LigarDesligar()")
+            if caso == "hold":
+                a.lua("WBOT.segura = {c = 2, x = 468, y = -208, de = 'Guia', ini = WBOT.ini}")
+            ent, ant, t0 = 0, 1, None
+            while w.t < 330:
+                w.passo(0.2)
+                a.hp = int(a.maxhp * 0.4)
+                a.cena, a.x, a.y, a.destino = 2, 468.0, -208.0, None      # nao sai de la
+                if caso == "preso":
+                    a.lua("WBOT_SfS().pedido = 'HP took more than 3 minutes to fill'")
+                if g.cena != ant:
+                    ent += g.cena == 2
+                    ant = g.cena
+                    t0 = w.t
+            st = "%s | %s" % (g.L.eval("SIM_WIDGET('lbEstado')._texto"), g.L.eval("WBOT.ligado"))
+            r.checa(ent <= (1 if caso == "hold" else 2) and "Cave done" in st, "%s: o lider entrou %d vez(es) em 5 min e terminou a cave (desde %s s) %s" % (caso, ent, t0, st))
+            if caso == "hold":
+                r.checa(a.L.eval("WBOT_SfS().pedido == nil"), "hold: parado com pouca vida nao pede para sair")
+            checa_erros(r, [g, a])
+        finally:
+            w.fechar()
+    return r
+
+
+def _pt_arquivos(w, times, ativo):
+    """wbot_times.txt (painel) e wbot_time_ativo.txt (WBOT.bat). times = [(id, nome, lider, acao, [personagens])];
+    ativo = {personagem: (id, chama, acao)}"""
+    import time as _t
+    agora = w.__dict__.setdefault("pt_base", int(_t.time()))
+    with open(os.path.join(w.dir, "wbot_times.txt"), "w") as f:
+        for i, (ident, nome, lider, acao, ps) in enumerate(times):
+            f.write("T\t%s\t%s\t%d\t%s\t%s\n" % (ident, nome, i + 1, lider, acao))
+            for p in ps:
+                f.write("M\tc%s\t\t%s\n" % (p, p))
+    with open(os.path.join(w.dir, "wbot_time_ativo.txt"), "w") as f:
+        for p, (ident, chama, acao) in ativo.items():
+            f.write("\t%s\t%s\t%d\t%d\n" % (p, ident, agora + chama, agora + acao))
+
+
+def _pt_segue(c):
+    return c.lua("return WBOT_FollowLigado() and WBOT.ligado and WBOT.followPessoa and WBOT.followPessoa.nome or 'nao'")
+
+
+def time_do_painel():
+    """v3.4 (pedido do usuario: montar o time dentro do jogo): os personagens que o painel mandou entrar se juntam com o
+    lider escolhido, em Free, e seguem ele; o lider fica parado. Vale sem Team memory e sem nunca terem sido do mesmo time."""
+    r = Relatorio("Time do painel: monta no jogo, lider certo, Free, seguir")
+    w = sim.Mundo(3401)
+    try:
+        l, a, b = [w.add_char(n, x=4 * i, campos=CAMPOS, cfg={"WBotTMemOn": "0"}) for i, n in enumerate(("Char30", "Ana", "Beto"))]
+        _pt_arquivos(w, [("7", "TEAM 1", "Char30", "segue", ["Ana", "Char30", "Beto"])], {n: ("7", 0, 0) for n in ("Char30", "Ana", "Beto")})
+        l.desligado = b.desligado = l.fora = b.fora = True
+        _mt_entrar(a)
+        sim.rodar(w, 25)
+        r.checa(a.time is None and not w.convites and not a.lua("return WBOT.ligado"), "membro sozinho espera o lider, parado")
+        _mt_entrar(l)
+        t0 = w.t
+        sim.rodar(w, 25)
+        c = [t for t, q, n in w.convites if n == "Ana" and q == "Char30"]
+        r.checa(c and 10 <= c[0] - t0 <= 20 and a.time and l.lider == "Char30", "o lider chama %.0f s depois de entrar" % (c[0] - t0 if c else -1))
+        r.checa(_pt_segue(a) == "Char30" and not l.lua("return WBOT.ligado"), "membro segue o lider; o lider fica parado (%s)" % _pt_segue(a))
+        _mt_entrar(b)
+        sim.rodar(w, 30)
+        r.checa(l.time and sorted(l.time) == ["Char30", "Ana", "Beto"] and _pt_segue(b) == "Char30", "quem entra depois tambem (%s, %s)" % (l.time, _pt_segue(b)))
+        r.checa(_mt_free(l) and set(_mt_free(l)) == {"WBOTF1"} and not _mt_free(a), "Pick Mode Free (%s)" % _mt_free(l))
+        # o jogador muda o bot de um: "Complete team" nao mexe nele; quem saiu na mao volta a ser chamado
+        a.lua("WBOT_SetCfg('WBotFollow', '0'); WBOT_FollowCarregar()")
+        b.time = b.lider = None
+        l.time = a.time = ["Char30", "Ana"]
+        n = len(w.convites)
+        sim.rodar(w, 45)
+        r.checa(b.time is None and len(w.convites) == n, "saiu na mao: ninguem chama")
+        _pt_arquivos(w, [("7", "TEAM 1", "Char30", "segue", ["Ana", "Char30", "Beto"])], {n: ("7", 60, 0) for n in ("Char30", "Ana", "Beto")})
+        sim.rodar(w, 35)
+        r.checa(b.time and len(b.time) == 3, "clique novo no painel: volta para o time (%s)" % b.time)
+        r.checa(a.lua("return WBOT_FollowLigado()") is not True, "o Follow que o jogador desligou continua desligado")
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    return r
+
+
+def time_do_painel_sem_clique():
+    """v3.7 (pedido do usuario): quem esta num time do painel se junta mesmo sem ter entrado pelo ENTER TEAM; "Form team" refaz."""
+    r = Relatorio("Time do painel: sem clique, e Form team")
+    w = sim.Mundo(3701)
+    try:
+        l, a, b = [w.add_char(n, x=4 * i, campos=CAMPOS, cfg={"WBotTMemOn": "0"}) for i, n in enumerate(("Char30", "Ana", "Beto"))]
+        T = [("7", "TEAM 1", "Char30", "segue", ["Ana", "Char30", "Beto"])]
+        _pt_arquivos(w, T, {})
+        for c in (l, a, b):
+            _mt_entrar(c)
+        sim.rodar(w, 60)
+        r.checa(l.time and sorted(l.time) == ["Char30", "Ana", "Beto"] and l.lider == "Char30", "ninguem clicou: o time se forma ao logar (%s)" % l.time)
+        r.checa(_pt_segue(a) == "nao" and not a.lua("return WBOT.ligado"), "e o bot de cada um fica como estava")
+        # outro capitao, sem clique: a lideranca nao e mexida
+        for c in (l, a, b):
+            c.lider = "Ana"
+        sim.rodar(w, 20)
+        r.checa(l.lider == "Ana", "sem clique a lideranca fica com quem esta")
+        # todos saem; ninguem e chamado ate o botao
+        for c in (l, a, b):
+            c.time = c.lider = None
+        n = len(w.convites)
+        sim.rodar(w, 60)
+        r.checa(l.time is None and len(w.convites) == n, "sairam do time: ninguem e chamado sozinho")
+        for c in (l, a, b):
+            _pt_recarrega(c)
+        sim.rodar(w, 25)
+        r.checa(l.time is None, "-wbotr nao conta como login")
+        _pt_arquivos(w, T, {n: ("7", int(w.t), 0) for n in ("Char30", "Ana", "Beto")})
+        _pt_zero(w)
+        sim.rodar(w, 60)
+        r.checa(l.time and len(l.time) == 3 and l.lider == "Char30", "Form team: todos de volta (%s, lider %s)" % (l.time, l.lider))
+        r.checa(_pt_segue(a) == "nao", "sem mexer no bot")
+        # espalhados: Ana e Beto num time, Char30 com alguem de fora
+        z = w.add_char("Zeca", x=20, campos=CAMPOS)
+        _mt_entrar(z)
+        for c in (l, a, b, z):
+            c.time = c.lider = None
+        w.formar_time("Ana", ["Ana", "Beto"])
+        w.formar_time("Zeca", ["Zeca", "Char30"])
+        sim.rodar(w, 20)
+        r.checa(len(l.time) == 2 and len(a.time) == 2, "noutro time: fica, sem clique")
+        _pt_arquivos(w, T, {n: ("7", int(w.t) + 500, 0) for n in ("Char30", "Ana", "Beto")})
+        _pt_zero(w)
+        sim.rodar(w, 90)
+        r.checa(l.time and sorted(l.time) == ["Char30", "Ana", "Beto"] and l.lider == "Char30", "Form team junta quem estava em times diferentes (%s, lider %s)" % (l.time, l.lider))
+        # Enter alone
+        for c in (l, a, b):
+            c.time = c.lider = None
+            _mt_sair(w, c)
+        _pt_arquivos(w, T, {"Beto": ("-", int(w.t) + 900, 0)})
+        _pt_zero(w)
+        for c in (l, a, b):
+            _mt_entrar(c)
+        sim.rodar(w, 60)
+        r.checa(l.time and sorted(l.time) == ["Char30", "Ana"] and b.time is None, "Enter alone fica sem time (%s, %s)" % (l.time, b.time))
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    return r
+
+
+def mundos_separados():
+    """v3.8 (pedido do usuario): o mesmo nome em dois mundos: cfg e arquivos separados; login na mao acha o mundo."""
+    import time as _t
+    r = Relatorio("Mundos: cfg e arquivos separados para o mesmo nome")
+    w = sim.Mundo(3801)
+    p = lambda n: os.path.join(w.dir, n)
+    try:
+        a = w.add_char("Char30", x=0, campos=CAMPOS, cfg={"WBotEntraMundo": "Ruby Lotus (NEW)", "WBotLoot": "1", "WBotQPonto": "1,5,5", "WBotQSel": "12"})
+        a.carregar()
+        a.lua('WLOGIN_MUNDO_ATUAL = "Ruby Lotus (NEW)"')
+        a.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 5)
+        r.checa(os.path.exists(p("wbot_Char30@Ruby_Lotus.cfg")) and os.path.exists(p("wbot_luta_Char30@Ruby_Lotus.txt")), "arquivos com o mundo (%s)" % [x for x in os.listdir(w.dir) if "Char30" in x])
+        r.checa(a.lua("return WBOT_GetCfg('WBotQPonto')") == "1,5,5" and a.lua("return WBOT_GetCfg('WBotLoot')") == "1", "no mundo dele: comeca com o cfg de antes, inteiro")
+        # outro client, outro mundo, mesmo nome
+        b = w.add_char("Char30_", x=0, campos=CAMPOS)
+        b.carregar()
+        b.lua('local r = uiGetMyInfo; uiGetMyInfo = function(k) if k == "Role" then return "Char30", 1 end return r(k) end; WLOGIN_MUNDO_ATUAL = "White Horse"')
+        sim.rodar(w, 4)
+        r.checa(b.lua("return WBOT_GetCfg('WBotLoot')") == "1" and b.lua("return WBOT_CFG.v.WBotQPonto") is None and b.lua("return WBOT_CFG.v.WBotQSel") is None,
+                "noutro mundo: ficam as opcoes, saem o ponto de caca e as quests")
+        b.lua("WBOT_SetCfg('WBotLoot', '0')")
+        sim.rodar(w, 3)
+        r.checa(a.lua("return WBOT_GetCfg('WBotLoot')") == "1" and "WBotLoot=0" in open(p("wbot_Char30@White_Horse.cfg")).read(), "mudar num mundo nao muda no outro")
+        r.checa(b.lua("return WBOT_FollowArq('Ana')") != a.lua("return WBOT_FollowArq('Ana')"), "arquivos do time tambem")
+        # login na mao: o mundo vem do WBOT.bat; parado e velho nao vale; dois mundos com o mesmo nome = pela ficha
+        c = w.add_char("Char16", x=5, campos=CAMPOS, cfg={"WBotLoot": "1"})
+        open(p("wbot_no_jogo.txt"), "w").write("H\t%d\nF\t\tAlguem\tWhite Horse\n" % (_t.time() - 300))
+        c.carregar()
+        sim.rodar(w, 4)
+        r.checa(c.lua("return WBOT_CFG.dono") == "Char16", "arquivo velho nao vale")
+        c.lua('WCONTA = {ficha = "F2"}')
+        open(p("wbot_no_jogo.txt"), "w").write("H\t%d\nF\tF1\tAlguem\tWhite Horse\nF\tF2\tAlguem\tRuby Lotus (NEW)\n" % _t.time())
+        sim.rodar(w, 5)
+        r.checa(c.lua("return WBOT_CFG.dono") == "Char16@Ruby_Lotus" and c.lua("return WBOT_GetCfg('WBotLoot')") == "1", "achou o mundo pela ficha e trocou de cfg (%s)" % c.lua("return WBOT_CFG.dono"))
+        checa_erros(r, [a, b, c])
+    finally:
+        w.fechar()
+    return r
+
+
+def rotina_encanta():
+    """v3.8: tarefas Enhance / Warehouse / Keeper da lista "On start"."""
+    r = Relatorio("On start: tarefa Enhance, Warehouse separada")
+    w, (l, a, b), entrar = _rot_mundo(3802, [("wh", 1), ("enc", 1)])
+    try:
+        for c in (l, a, b):
+            entrar(c)
+            c.lua("""ENC = 0; WBOT_EncForcar = function(m) if m == "team list" then ENC = ENC + 1; WBOT.enc.forcar, WBOT.enc.forcarIni, ENCT = true, 1, WBOT.relogio end end
+                     WBOT_EncTick = function() if ENCT and WBOT.relogio - ENCT > 12 then WBOT.enc.forcar, ENCT = nil, nil end end""")
+        sim.rodar(w, 190)
+        n = [c.lua("return ENC") for c in (l, a, b)]
+        r.checa(n == [1, 1, 1], "cada um encanta uma vez (%s)" % n)
+        r.checa("List done" in _rot_txt(w), "a lista acaba depois de todos (%s)" % _rot_txt(w))
+        checa_erros(r, [l, a, b])
+    finally:
+        w.fechar()
+    return r
+
+
+def _pt_zero(w):
+    """acao "0" (so o botao Form team)"""
+    arq = os.path.join(w.dir, "wbot_time_ativo.txt")
+    ls = [l.split("\t") for l in open(arq).read().splitlines()]
+    open(arq, "w").write("".join("\t".join(l[:4] + ["0"]) + "\n" for l in ls))
+
+
+def _pt_recarrega(c):
+    """-wbotr: o mesmo Lua do jogo carrega o arquivo de novo"""
+    src = open(sim.BUNDLE, "rb").read().decode("latin-1")
+    c.L.globals().SIM_CARREGAR(src, "@" + os.path.join(c.mundo.dir, "frm_wbot.lua").replace("\\", "/"))
+
+
+def time_troca_lider_na_mao():
+    """v3.18 (usuario: "quero mudar manualmente o lider mas nao consigo, nem pelo jogo e nem pelo painel"; log do Char30 30/12
+    11:59: o bot de quem recebeu a lideranca a devolvia ao lider do painel em 4 s)."""
+    r = Relatorio("Time do painel: trocar o lider na mao, pelo painel e pelo botao Leader")
+    w = sim.Mundo(3180)
+    try:
+        cs = l, a, b = [w.add_char(n, x=4 * i, campos=CAMPOS, cfg={"WBotTMemOn": "0"}) for i, n in enumerate(("Char30", "Ana", "Beto"))]
+        time = [("7", "TEAM 1", "Char30", "segue", ["Ana", "Char30", "Beto"])]
+        _pt_arquivos(w, time, {n: ("7", 0, 0) for n in ("Char30", "Ana", "Beto")})
+        for c in cs:
+            _mt_entrar(c)
+        sim.rodar(w, 35)
+        r.checa(l.lider == "Char30" and _pt_segue(a) == "Char30", "o painel monta com o Char30")
+        for c in cs:                       # o jogador passa a lideranca pelo menu do jogo
+            c.lider = "Ana"
+        sim.rodar(w, 25)
+        r.checa(l.lider == "Ana", "trocou no jogo: fica (%s)" % l.lider)
+        _mt_entrar(a)
+        sim.rodar(w, 25)
+        r.checa(l.lider == "Ana", "e continua depois do -wbotr (%s)" % l.lider)
+        a.lua("WBOT_SetCfg('WBotFollow', '0'); WBOT_FollowCarregar()")
+        # clique no lider do painel, com o time no jogo
+        arq = os.path.join(w.dir, "wbot_times.txt")
+        import time as _t
+
+        def painel(quem):
+            t = open(arq).read().split("\n")
+            t[0] = "T\t7\tTEAM 1\t1\t%s\tsegue\t%d" % (quem, int(_t.time()))
+            open(arq, "w").write("\n".join(t))
+        painel("Beto")
+        sim.rodar(w, 15)
+        r.checa(l.lider == "Beto", "clique no painel: muda no jogo (%s)" % l.lider)
+        r.checa(_pt_segue(b) == "nao" and not b.lua("return WBOT.ligado"), "o novo lider para de seguir")
+        r.checa(l.lua("return WBOT.ligado") is not True and _pt_segue(l) == "nao", "o antigo, parado, continua parado")
+        # botao Leader do menu ao lado do retrato
+        i = next(k for k in (1, 2, 3, 4) if b.lua("local _,_,_,_,_,_,n = uiTeamGetMemberInfo(%d); return n" % k) == "Char30")
+        l.lua("WBOT.tmNome = WBOT.tmNome or {}; for k = 1, 4 do local _,_,_,_,_,_,n = uiTeamGetMemberInfo(k); WBOT.tmNome[k] = n end; WBOT_TmClique(1, 11)")
+        sim.rodar(w, 3)
+        r.checa(b.lider == "Beto", "quem nao e lider nao passa")
+        b.lua("WBOT.tmNome = WBOT.tmNome or {}; WBOT.tmNome[%d] = 'Char30'; WBOT_TmClique(%d, 11)" % (i, i))
+        sim.rodar(w, 25)
+        r.checa(b.lider == "Char30", "botao Leader: passa e fica (%s)" % b.lider)
+        # v3.20: a lider atual entrou por "Enter alone" (id "-"): fora do time do painel, mas o clique em Leader vale
+        at = os.path.join(w.dir, "wbot_time_ativo.txt")
+        agora = int(_t.time())
+        for c in cs:
+            c.lider = "Ana"
+        L_ = [x for x in open(at).read().split("\n") if x and "\tAna\t" not in x]
+        open(at, "w").write("\n".join(L_ + ["\tAna\t-\t%d\t0" % (agora + 5)]) + "\n")
+        t = open(arq).read().split("\n")
+        t[0] = "T\t7\tTEAM 1\t1\tBeto\tsegue\t%d" % (agora - 50)
+        open(arq, "w").write("\n".join(t))
+        _mt_entrar(a)
+        sim.rodar(w, 20)
+        r.checa(a.lider == "Ana" and a.lua("return WBOT_PTLer(WBOT_Agora()) == nil"), "Enter alone depois do clique: continua sozinha")
+        t[0] = "T\t7\tTEAM 1\t1\tBeto\tsegue\t%d" % (agora + 10)
+        open(arq, "w").write("\n".join(t))
+        sim.rodar(w, 15)
+        r.checa(a.lider == "Beto", "clique em Leader depois do Enter alone: passa (%s)" % a.lider)
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+
+def time_do_painel_lider_e_acao():
+    r = Relatorio("Time do painel: troca o lider, so montar, memoria antiga nao atrapalha")
+    w, (l, a, b) = _mt_mundo(3402)             # Char30 lidera e a memoria dos tres diz Char30
+    try:
+        r.checa(l.lider == "Char30", "comeca com o Char30")
+        _pt_arquivos(w, [("9", "Farm", "Ana", "nada", ["Char30", "Ana", "Beto"])], {n: ("9", 0, 0) for n in ("Char30", "Ana", "Beto")})
+        sim.rodar(w, 25)
+        r.checa(l.lider == "Ana" and a.lider == "Ana", "lideranca passa para a lider do painel (%s)" % l.lider)
+        r.checa(_pt_segue(l) == "nao" and _pt_segue(b) == "nao", "'only form the team': o bot de cada um fica como estava")
+        n = len([e for e in l.L.globals().SIM_EV.values() if str(e).startswith("WBOTZ")])
+        r.checa(1 <= n <= 3, "pedido uma vez (%d)" % n)
+    finally:
+        w.fechar()
+    # time do painel com outras pessoas que a memoria
+    w = sim.Mundo(3403)
+    try:
+        cs = [w.add_char(n, x=3 * i, campos=CAMPOS) for i, n in enumerate(("Char30", "Ana", "Beto", "Caio"))]
+        for c in cs:
+            _mt_entrar(c)
+        w.formar_time("Char30", ["Char30", "Ana"])
+        sim.rodar(w, 45)
+        for c in cs:
+            _mt_sair(w, c)
+        _pt_arquivos(w, [("1", "A", "Caio", "segue", ["Caio", "Ana"]), ("2", "B", "Beto", "segue", ["Beto", "Char30"])],
+                     {"Caio": ("1", 0, 0), "Ana": ("1", 0, 0), "Beto": ("2", 0, 0), "Char30": ("2", 0, 0)})
+        for c in cs:
+            _mt_entrar(c)
+        sim.rodar(w, 45)
+        l, a, b, d = cs
+        r.checa(a.time and sorted(a.time) == ["Ana", "Caio"] and a.lider == "Caio" and l.time and sorted(l.time) == ["Char30", "Beto"] and l.lider == "Beto",
+                "dois times do painel ao mesmo tempo (%s / %s)" % (a.time, l.time))
+        r.checa(_pt_segue(a) == "Caio" and _pt_segue(l) == "Beto", "cada um segue o seu lider (%s, %s)" % (_pt_segue(a), _pt_segue(l)))
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+def _rot_lista(w, ident, tarefas):
+    """acrescenta a lista "On start" ao time do wbot_times.txt"""
+    arq = os.path.join(w.dir, "wbot_times.txt")
+    t = open(arq).read().split("\n")
+    i = next(k for k, l in enumerate(t) if l.startswith("T\t%s\t" % ident)) + 1
+    while i < len(t) and t[i].startswith("M\t"):
+        i += 1
+    t[i:i] = ["R\t%s\t%d" % x for x in tarefas]
+    open(arq, "w").write("\n".join(t))
+
+
+def _rot_txt(w, nome="Char30"):
+    try:
+        l = open(os.path.join(w.dir, "wbot_rot_%s.txt" % nome)).read().split("\n")
+        return l[1] if len(l) > 1 else ""
+    except OSError:
+        return ""
+
+
+def _rot_cmd(w, cmd, n):
+    import time as _t
+    with open(os.path.join(w.dir, "wbot_rotcmd_7.txt"), "w") as f:
+        f.write("%d\t%s\n" % (int(_t.time()) + n, cmd))
+
+
+# caves e quest de guilda de mentira: 15 s por volta (as de verdade tem cenarios proprios)
+_ROT_CAVE = """
+FEITO = {}
+WBOT_CaveRun = function(agora)
+  local r = WBOT.caveRun
+  if r.t0 == nil then r.t0 = agora; table.insert(FEITO, r.nome .. "/" .. r.modoNome .. "/" .. (WBOT_GetCfg("WBotGqPega") or "") .. (WBOT_GetCfg("WBotGqRepu") or "") .. (WBOT_GetCfg("WBotCaveReset") or "")) end
+  WBOT_Estado("cave")
+  if agora - r.t0 > 15 then
+    r.voltas, r.t0 = r.voltas + 1, agora
+    if r.kill then WBOT_Desligar("Guild quest: daily limit") elseif r.rotN and r.voltas >= r.rotN then WBOT_Desligar("Team list: runs done") end
+  end
+  return true
+end
+function DIA() return DIA_HOJE or "2026-12-30" end
+WBOT_DiaHoje = function() return DIA(), "10:00", true end
+"""
+
+
+def _rot_mundo(semente, tarefas, ponto=True):
+    w = sim.Mundo(semente)
+    w.add_item(101, "White Robe", 3)
+    w.add_item(202, "Blue ID", 100)
+    w.add_npc(9500, "Grocer", 1, 30, 0)["func"] = ["shop"]
+    w.add_npc(9501, "Warehouse Man", 1, 20, 0)["func"] = ["bank"]
+    cs = []
+    for i, n in enumerate(("Char30", "Ana", "Beto")):
+        c = w.add_char(n, x=4 * i, campos=CAMPOS, cfg={"WBotVendeK": "3:0", "WBotBolsaOn": "1", "WBotBancoOn": "1", "WBotBanco": "1:202", "WBotFollow": "1" if n == "Char30" else "0", **({"WBotQPonto": "1,80,0"} if ponto and n == "Char30" else {})})
+        cs.append(c)
+        c.desligado = c.fora = True
+    if ponto:
+        pass
+    _pt_arquivos(w, [("7", "TEAM 1", "Char30", "segue", ["Char30", "Ana", "Beto"])], {n: ("7", 0, 0) for n in ("Char30", "Ana", "Beto")})
+    _rot_lista(w, "7", tarefas)
+
+    def entrar(c, itens=(101, 202)):
+        _mt_entrar(c)
+        c.lua(w.lua_bolsa_dados())
+        c.lua(_ROT_CAVE)
+        for x in itens:
+            c.dar_item(x, cor=0) if x == 101 else c.dar_item(x)
+    return w, cs, entrar
+
+
+def recarga_janela_aberta():
+    """v3.15 (pedido do usuario): -wbotr com a janela aberta = continua aberta, na mesma aba, minimizada ou nao; fechada fica
+    fechada. O client so reaplica o XML (janela escondida, paginas escondidas) e nao roda o Lua de novo."""
+    r = Relatorio("-wbotr: a janela aberta continua aberta")
+    w = sim.Mundo(3151)
+    try:
+        c = w.add_char("Jan", campos=CAMPOS)
+        c.carregar()
+        src = open(sim.BUNDLE, "rb").read().decode("latin-1")
+        cam = os.path.join(w.dir, "frm_wbot.lua").replace("\\", "/")
+        c.L.globals().SRC_, c.L.globals().CAM_ = src, "@" + cam
+        c.lua("""WBOT_FORM_OBJ = uiGetglobal('layWorld.frmWBot'); CARGAS = 0
+            dofile = function() CARGAS = CARGAS + 1; SIM_CARREGAR(SRC_, CAM_) end
+            ENV_ = uiSendTestEvent
+            uiSendTestEvent = function(e) if e == 'WBOTR' then WBOT_FORM_OBJ:Hide(); for _, p in ipairs(WBOT_PAGINAS) do SIM_WIDGET(p[2]):Hide() end return end return ENV_(e) end""")
+        vis = lambda n: bool(c.L.eval("SIM_WIDGET('%s'):getVisible() == true" % n))
+        sim.rodar(w, 2)
+        c.lua("if not WBOT_Form():getVisible() then WBOT_Alternar() end; WBOT_Pagina('team')")
+        for passo in ("aberta", "minimizada", "fechada"):
+            if passo == "minimizada":
+                c.lua("WBOT_Minimizar()")
+            if passo == "fechada":
+                c.lua("WBOT_Minimizar(); WBOT_Alternar()")
+            n = c.lua("return CARGAS")
+            c.lua("WBOT_ActRecarregar()")
+            sim.rodar(w, 1.4)
+            if passo != "fechada":
+                r.checa(c.lua("return CARGAS") == n + 1 and vis("frmWBot"), "%s: recarregou e continua na tela em 1,4 s" % passo)
+            sim.rodar(w, 4)
+            r.checa(c.lua("return CARGAS") == n + 1, "%s: uma carga so" % passo)
+            if passo == "aberta":
+                r.checa(vis("wbTeam") and vis("btLigar") and not vis("wbQuest") and not vis("btMax"), "na mesma aba (Team)")
+            elif passo == "minimizada":
+                r.checa(not vis("wbTeam") and not vis("btLigar") and vis("lbEstadoMin"), "minimizada continua minimizada")
+                c.lua("WBOT_Minimizar()")
+                r.checa(vis("wbTeam") and vis("btLigar") and vis("lbFundo"), "e abre inteira no +")
+                c.lua("WBOT_Minimizar()")
+            else:
+                r.checa(not vis("frmWBot"), "fechada continua fechada")
+        import xml.etree.ElementTree as ET
+        f = [e for e in ET.parse(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "frm_wbot.xml")).iter("Form") if e.get("Name") == "frmWBot"][0]
+        esc = {e.get("Name") for e in f if e.get("Show") == "false"}
+        r.checa(not [n for n in c.L.eval("WBOT_CORPO").values() if n in esc and not n.startswith("wb")], "nenhum controle do corpo comeca escondido")
+        checa_erros(r, [c])
+    finally:
+        w.fechar()
+    return r
+
+
+def recarga_pelo_painel():
+    """v3.6: o pedido do painel recarrega como o -wbotr: ligado volta ligado, parado volta parado; um por vez; velho nao vale."""
+    import time as _t
+    r = Relatorio("Reload bot pelo painel")
+    w = sim.Mundo(3601)
+    try:
+        cs = [w.add_char(n, x=5 * i, campos=CAMPOS) for i, n in enumerate(("Lig", "Par", "Vel"))]
+        for c in cs:
+            c.carregar()
+            c.lua("REC = 0; WBOT_ActRecarregar = function() REC = REC + 1 end")
+        cs[0].lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 3)
+        agora = int(_t.time())
+        for n, t, d in (("Lig", agora, 0), ("Par", agora, 30), ("Vel", agora - 300, 0)):
+            open(os.path.join(w.dir, "wbot_recarga_%s.txt" % n), "w").write("%d\t%d\n" % (t, d))
+        sim.rodar(w, 6)
+        r.checa(cs[0].lua("return REC") == 1, "recarrega uma vez (%s)" % cs[0].lua("return REC"))
+        r.checa(cs[1].lua("return REC") == 0 and os.path.exists(os.path.join(w.dir, "wbot_recarga_Par.txt")), "o seguinte espera a vez")
+        r.checa(cs[2].lua("return REC") == 0 and not os.path.exists(os.path.join(w.dir, "wbot_recarga_Vel.txt")), "pedido velho nao vale")
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+
+def rotina_completa():
+    """v3.5 (pedido do usuario): lista "On start": cada um arruma os itens, faltando um os outros cacam no ponto do lider,
+    ele chega e a lista roda em ordem; o cfg do lider nao muda."""
+    r = Relatorio("On start: arruma, espera cacando, lista em ordem")
+    w, (l, a, b), entrar = _rot_mundo(3501, [("g2r", 1), ("c:5F", 2), ("sell", 1), ("hunt", 1)])
+    try:
+        entrar(l)
+        entrar(a)
+        sim.rodar(w, 60)
+        ordem = [v["cid"] for v in l.banco.values()], [v for v in l.vendidos]
+        r.checa(202 in ordem[0] and len(l.vendidos) == 1 and len(a.vendidos) == 1, "os que entraram guardam e vendem (%s, %d)" % (ordem[0], len(a.vendidos)))
+        sim.rodar(w, 45)
+        r.checa("Waiting for Beto (hunting)" in _rot_txt(w), "faltando um: %s" % _rot_txt(w))
+        r.checa(l.lua("return WBOT.ligado") is True and abs(l.x - 80) < 25, "o lider caca no ponto marcado (x %.0f)" % l.x)
+        r.checa(a.lua("return WBOT_FollowLigado() and WBOT.ligado"), "o membro vai junto, seguindo")
+        r.checa(l.lua("return table.getn(FEITO)") == 0, "nenhuma tarefa comecou sem ele")
+        entrar(b)
+        sim.rodar(w, 45)
+        for c in (l, a, b):
+            c.dar_item(101, cor=0)
+        sim.rodar(w, 30)
+        f = list(l.lua("return FEITO").values())
+        r.checa(len(b.vendidos) >= 1, "quem chegou arruma os itens antes (%d)" % len(b.vendidos))
+        r.checa(f[:1] == ["Snake Cave/Guild quest (kill list)/110"], "1a tarefa: guilda + reputacao (%s)" % f)
+        sim.rodar(w, 145)
+        f = list(l.lua("return FEITO").values())
+        r.checa(f[1:] == ["Rattan Cave/Full cave/001"], "2a: cave 2 vezes, com reset (%s)" % f)
+        r.checa([len(c.vendidos) for c in (l, a, b)] == [2, 2, 2], "3a: todos vendem os seus (%s)" % [len(c.vendidos) for c in (l, a, b)])
+        r.checa(_rot_txt(w) == "4/4 Hunt" and l.lua("return WBOT.ligado and WBOT.caveRun == nil"), "4a: caca (%s)" % _rot_txt(w))
+        disco = open([os.path.join(w.dir, x) for x in os.listdir(w.dir) if x == "wbot_Char30.cfg"][0]).read()
+        r.checa("WBotFollow=1" in disco and "WBotCaveRun=2G" not in disco and "WBotGqPega=1" not in disco, "o cfg do lider nao foi mexido")
+        # dia novo do servidor
+        l.lua("DIA_HOJE = '2026-12-31'")
+        sim.rodar(w, 60)
+        f = list(l.lua("return FEITO").values())
+        r.checa(len(f) >= 3 and f[2].startswith("Snake Cave"), "dia novo: comeca de novo (%s, %s)" % (f, _rot_txt(w)))
+        checa_erros(r, [l, a, b])
+        logs = open(os.path.join(w.dir, "wbot_follow_Char30.txt"), encoding="latin-1").read() if os.path.exists(os.path.join(w.dir, "wbot_follow_Char30.txt")) else ""
+        r.checa("TEAM list: error" not in logs, "sem erro na lista %s" % [x for x in logs.split("\n") if "TEAM list: error" in x][:2])
+    finally:
+        w.fechar()
+    return r
+
+
+def rotina_comandos():
+    r = Relatorio("On start: Stop pausa, Continue / Skip / Restart / Start now, -wbotr continua")
+    w, (l, a, b), entrar = _rot_mundo(3502, [("c:5F", 1), ("c:2F", 1), ("c:4F", 1)], ponto=False)
+    try:
+        entrar(l, ()); entrar(a, ())
+        sim.rodar(w, 60)
+        r.checa(_rot_txt(w) == "Waiting for Beto" and not l.lua("return WBOT.ligado"), "sem ponto marcado: espera parado (%s)" % _rot_txt(w))
+        _rot_cmd(w, "agora", 0)
+        sim.rodar(w, 8)
+        r.checa(_rot_txt(w).startswith("1/3 Rattan"), "Start now: comeca sem ele (%s)" % _rot_txt(w))
+        l.lua("WBOT_LigarDesligar()")
+        sim.rodar(w, 20)
+        r.checa(_rot_txt(w).startswith("Paused at 1/3") and not l.lua("return WBOT.ligado") and l.lua("return WBOT.cfgPor == nil"), "Stop do jogador pausa (%s)" % _rot_txt(w))
+        _rot_cmd(w, "segue", 1)
+        sim.rodar(w, 8)
+        r.checa(_rot_txt(w).startswith("1/3") and l.lua("return WBOT.caveRun and WBOT.caveRun.nome") == "Rattan Cave", "Continue: a mesma tarefa (%s)" % _rot_txt(w))
+        _rot_cmd(w, "pula", 2)
+        sim.rodar(w, 8)
+        r.checa(_rot_txt(w).startswith("2/3 Snake"), "Skip: a proxima (%s)" % _rot_txt(w))
+        # -wbotr no meio da 2a
+        l.lua("WBOT_CfgGravar()")
+        l.carregar()
+        l.lua(_ROT_CAVE)
+        sim.rodar(w, 16)
+        r.checa(_rot_txt(w).startswith("2/3 Snake") and l.lua("return WBOT.caveRun and WBOT.caveRun.nome") == "Snake Cave", "recarregou: continua na 2a (%s)" % _rot_txt(w))
+        sim.rodar(w, 60)
+        r.checa(_rot_txt(w) == "List done" and not l.lua("return WBOT.ligado"), "fim da lista: lider parado (%s)" % _rot_txt(w))
+        _rot_cmd(w, "zera", 3)
+        sim.rodar(w, 20)
+        r.checa(_rot_txt(w) == "Waiting for Beto" and l.lua("return WBOT.rot.passo") == 1, "Restart: do comeco, esperando de novo (%s)" % _rot_txt(w))
+        checa_erros(r, [l, a])
+    finally:
+        w.fechar()
+    return r
+
+
+def time_do_painel_em_varios():
+    """v3.23: o mesmo personagem salvo em dois times, os dois lideres online: vai so para o time que foi aberto, mesmo com o
+    clique de 3 dias atras; e troca quando o outro e aberto."""
+    r = Relatorio("Time do painel: personagem em dois times vai para o que foi aberto")
+    w = sim.Mundo(3230)
+    try:
+        cs = [w.add_char(n, x=3 * i, campos=CAMPOS, cfg={"WBotTMemOn": "0"}) for i, n in enumerate(("Char30", "Ana", "Beto"))]
+        l, a, b = cs
+        T = [("1", "TEAM 1", "Char30", "segue", ["Char30", "Beto", "Ana"]), ("2", "TEAM 2", "Ana", "segue", ["Ana", "Beto", "Char30"])]
+        _pt_arquivos(w, T, {"Char30": ("1", 0, 0), "Ana": ("2", -260000, -260000), "Beto": ("2", -260000, -260000)})
+        for c in cs:
+            _mt_entrar(c)
+        sim.rodar(w, 45)
+        r.checa(b.time and sorted(b.time) == ["Ana", "Beto"] and b.lider == "Ana" and not l.time, "os dois do TEAM 2 juntos, sem o do TEAM 1 (%s / %s)" % (b.time, l.time))
+        _pt_arquivos(w, T, {"Char30": ("1", 50, 50), "Ana": ("2", -260000, -260000), "Beto": ("1", 50, 50)})
+        sim.rodar(w, 60)
+        r.checa(b.time and "Char30" in b.time and b.lider == "Char30" and "Ana" not in b.time, "abriu o TEAM 1: passa para ele (%s)" % b.time)
+        checa_erros(r, cs)
+    finally:
+        w.fechar()
+    return r
+
+
+TODOS = cen_login.TODOS + cen_painel.TODOS + cen_fila.TODOS + [ids_grandes_sem_travar, quest_botao_por_tipo, time_lider_nao_espera_desmarcada, time_do_painel_em_varios, sem_fada_preso_na_cave, time_troca_lider_na_mao, follow_quest_de_passagem, world2_rotas, bolsa_libera_pouco, quest_diarias_moon, recarga_janela_aberta, sem_fada_mortes_com_pocao, sem_fada_acaba_depois, sem_fada_na_frente, cave_servidor_cheio, quest_npc_bloqueado, quest_flower_faerie_so_com_amigo, cave_sozinho_desiste, volta_da_queda_sem_cave, pocoes_loja_do_mesmo_mapa, encantar_prioridade, arma_trocada_na_mao, bolsa_vende_armas, recarga_pelo_painel, rotina_completa, rotina_comandos, time_do_painel, time_do_painel_sem_clique, mundos_separados, rotina_encanta, time_do_painel_lider_e_acao, sem_fada_antes, sem_fada_termina, sem_fada_duas_mortes, sem_fada_seguidor, sem_fada_tres_minutos, sem_fada_lider_na_mao, snake_altar_ghost, gear_correio_a_caminho, cave_recarga_continua, memoria_time_login, memoria_time_outro_time, memoria_time_saiu_e_caiu, caverun_espiral_time, gear_entrega, accept_perdido, gear_guardador, gear_vestir, gear_relatorio, destrava_montando, janela_guilda_botoes, pocoes_no_meio_do_descanso, cartao_no_jogo, lider_reset_team, destrava_posicao, destrava_pausas_e_bolsa_cheia, guilda_para_no_limite_do_lider, loot_todo_corpo, guilda_membro_sem_guilda, guilda_forte_ajuda, contador_do_dia, cave_lider_espera_time_depois_de_morrer, fay_membro_fora_da_cena, cave_mode_sem_tecla, follow_dois_teleportes, bolsa_nao_vende_pocao_em_uso, bolsa_no_reputation, bolsa_na_porta_da_cave, hunt_point_da_demesne, guilda_cadeia_e_mao, reset_sem_resposta_e_mao, mana_descanso, mana_intensidade_solo, mana_intensidade, mana_fay, janela_follow_esconde, hh_boss_que_esquiva_sozinho, follow_sai_da_hh_pela_porta, hh_time_mao, hh_time_fa_yuan, hh_time_young, hh_time_green, hh_time_moon, hh_time_reviveu, hh_time_entrada, hh_boss_bate_no_time, hh_salao_sem_puxar_zaton, reset_segunda_vez, hh_boss_so_com_o_time, hh_lider_volta_ajudar, hh_chegada_longe_do_boss, hh_termina_sem_arrastar, hh_boss_com_cura_e_marcados, guilda_pega_na_mao_e_preso, caverun_quest_continua, cave_fight_back_nao_larga, descanso_senta, follow_teleporte_dentro_da_cave, ordem_vem, ordem_segura, ordem_reset, ordem_ataca_recua, ordem_follow_mount_start, ordem_mail_sell, ordem_todos, hunt_point_teleporte, guilda_sai_da_demesne, hh_rotas_astar, hh_bosses_escolhidos, guilda_e_reputacao, cave_hunt_point, luta_rapida_e_loot_depois, volta_sem_lutar, fight_back_opcoes, token_antes_do_charm, time_lider_cai_e_volta, cave_monta_so_mais7, guilda_seguidor_versao_antiga, hh_guilda_todos, rc_guilda_todos, bv_quests_sozinho, bv_quests_time, bv_quests_metade, rc_guilda_metade, rc_cave_cheia_e_bosses, rc_ciclo_guilda, rc_ida_a_entrada, rc_ida_seguindo, rc_atalho, hh_guilda_misturado, guilda_hh_duas_quests, guilda_ciclo_time, guilda_sozinho_e_sem_repetir, time_membro_por_conta_propria, caverun_modo_economico, caverun_ida_transport_fay, caverun_espiral_sem_parede, caverun_espiral_corpo_pendente, alvo_solto_como_no_jogo, caverun_quest_guilda_zero, caverun_quest_guilda_meio, follow_montaria_lenta, follow_defende_opcoes, caverun_conversa_bosses, caverun_bosses_snake, astar_snake_cave, astar_snake_follow, menu_do_time, leilao_mercado_por_char, follow_hh_trilha_e_defesa, hell_print_damage_apps, hell_print_stele_e_pedra, hell_print_coletar, conjunto_protegido, bestiario_time_sem_duplicar, mob_passivo_nao_ataca, fay_ida_travada, encantar_v2200, encantar_longo_e_quest, pocoes_stop_na_ida, fay_cura_pela_rota_da_cave, fay_ataca_mob_comum, fay_fora_da_area_do_boss, follow_defesa_sem_puxar, cave_mode_fay_revive, guarda_volta_ao_ponto, encantar_seguindo_montado, pocoes_compra_e_atalho, follow_defende_time, sem_arma_na_luta, akg11_boss_e_follow, encantar_cacando, bolsa_time_vai_junto, encantar_campos, bolsa_nao_volta_ao_time, follow_bolsa_junto, quest_objetivos, time_espera_vence_com_intervalos, follow_busca_quest_longe, follow_cave_reta, follow_nao_puxa_depois, follow_pega_no_clique, follow_duelo_nanmu, quest_hp_minimo, fay_longe_e_montada, leilao_precos, cyclopedia, follow_entrega_no_clique, time_quest_reputacao, correio_caixa_wbot, bolsa_teste_mail, bolsa_cheia_vende, bolsa_nao_vende, bolsa_marca_depois, bolsa_botoes_ir, bolsa_independentes, bolsa_cheia_armazem_correio, follow_nao_monta_no_link, akg_entrega_travada_e_desequipar, rota_mapa_sem_caminho, time_guarda_encantando, quest_elite_wolf_king_ponto, follow_fay_cura_sem_efeito, follow_loot_e_entrega, save_importar, bestiario_por_char, bestiario_por_mundo, quest_lady_cristina_ignorada, quest_darkness_valley_ignorada, akgir06_spawn_e_encantar, follow_sai_da_cave, follow_sync_sit, rota_npc_fora_do_ponto, follow_mesmas_quests, time_espera_membro_lento, time_lider_entregou_membro_incompleto, encantar_item_sumido, quest_flowers_e_charm_ignoradas, time_membro_entrega_com_lider, quest_boss_disputado_pula, rota_cadeia_e_lote_perto, time_membro_so_quests_do_lider, time_membro_pega_teleporte, time_lider_espera_terminar, time_leitura_vazia_sem_vaivem, rota_mesmo_npc, time_quest_aceita_sem_marcar, rota_quest_perto_antes_da_longe, rota_lote_perto, quest_zona_ignorada, quest_diaria_muda_de_spawn, login_fila, volta_sem_caminho, loot_bot_parado, grade_bot_parado, bestiario, bestiario_players_e_cave, bestiario_arquivo_pela_metade, reset_cave_solo, reset_cave_time, reset_cave_quem_segue, reset_cave_recusas, quest_bc_mystic_key, solo_caca, time_quest_objetivo_completo, time_quest_montaria, time_membros_pegam_quest_do_lider, time_lider_espera_quests, membro_longe_alcanca_lider, fay_aliado_nao_vira_alvo, follow_anda_junto, follow_cave_longe, follow_stone_city, follow_item_moon_dragon,
          janela_abas_e_caves, interface2_teclas, caverun_falar_entrada, caverun_abrir_npc_sem_talk, caverun_abrir_npc_saida, cave_portao_ice_gate, caverun_escolher_bosses, caverun_speed_mob_atras_da_parede, montado_procura_alvo, cave_time_so_quem_roda, cave_time_ajuda_em_combate, coleta_pulada, vigia_pega_loop, recarga_wbotr]

@@ -50,6 +50,7 @@ class Mob:
         self.porta = False         # v2.38: portao (Ice Gate): o clique de abrir (interacao/pacote) quebra em PORTAO_TEMPO s
         self.abrindo = None        # (t, quem, x, y)
         self.tab = True            # v2.39: o TAB pega este mob (o Ice Gate no 003 nao)
+        self.alcance = 2.0         # v2.287: mob que atira de longe (Elite Vampire Ghost 15) fica onde esta
         self.area = None           # v2.158: ataque de area (raio) em volta dele e do alvo, a cada area_cada s
         self.area_dano = 0
         self.area_cada = 4.0
@@ -68,7 +69,7 @@ class Mundo:
         self.mobs = {}
         self.chars = {}
         self.times = {}            # nome do lider -> [nomes]
-        self.prox_id = 50000
+        self.prox_id = 704000000   # v3.25: ids grandes, como no jogo
         self.dir = tempfile.mkdtemp(prefix="wbot_sim_")
         self.renascer = 30.0
         self.quests = {}           # id -> dict (ver add_quest_matar)
@@ -266,6 +267,8 @@ class Mundo:
                 self.viradas.remove((tv, f))
                 f()
         for c in self.chars.values():
+            if getattr(c, 'desligado', False):      # v2.283: fora do jogo
+                continue
             c.mover(dt)
             mo = getattr(c, 'montando', None)              # v2.217
             if mo:
@@ -324,12 +327,12 @@ class Mundo:
                     m.aggro = None
                     continue
                 d = dist((c.x, c.y), (m.x, m.y))
-                if d > 2.0:
+                if d > m.alcance:
                     passo = min((m.vel or VEL_MOB) * dt, d - 1.5)
                     m.x += (c.x - m.x) / d * passo
                     m.y += (c.y - m.y) / d * passo
                     d = dist((c.x, c.y), (m.x, m.y))      # v2.32: alcancou quem anda = bate (como no jogo)
-                if d <= 2.0 and self.t >= m.prox_golpe:
+                if d <= m.alcance and self.t >= m.prox_golpe:
                     m.prox_golpe = self.t + 1.0
                     c.levar(m.dano, m)
                 if m.area and d <= 2.0 and self.t >= m.prox_area:   # v2.158: area em volta dele e do alvo (Fa-Yuan)
@@ -347,7 +350,8 @@ class Mundo:
                     with open(os.path.join(self.dir, "wbot_sit_%s.txt" % lp), "w") as f:
                         f.write("%d %d\n" % (self.sit_seq, 1 if c.sentado else 0))
         for c in self.chars.values():
-            c.lua_tick(dt)
+            if not getattr(c, 'desligado', False):
+                c.lua_tick(dt)
 
     def matar(self, m, quem):
         m.hp, m.morto_em = 0, self.t
@@ -1089,6 +1093,16 @@ class Personagem:
             if "RequestIntoEctype" in link:                # v2.205: entra na cave (perto do NPC de entrada)
                 for n in mundo.npcs:
                     if n.get("entrada") and n["cena"] == L_ref.cena and dist((L_ref.x, L_ref.y), (n["x"], n["y"])) <= 10:
+                        n.setdefault("pedidos", []).append((round(mundo.t, 1), L_ref.nome))
+                        do_time = n.get("cave_do_time") and any(mundo.chars[k].cena == n["entrada"][0] for k in (L_ref.time or []) if k != L_ref.nome and k in mundo.chars)
+                        if mundo.t < n.get("cheia_ate", 0) and not do_time:      # v3.13: limite de caves do servidor
+                            n["recusas"] = n.get("recusas", 0) + 1
+                            return
+                        if n.get("vagas") is not None and not do_time:           # v3.13: vagas novas (a do time nao gasta)
+                            if n["vagas"] <= 0:
+                                n["recusas"] = n.get("recusas", 0) + 1
+                                return
+                            n["vagas"] -= 1
                         if n.get("limite") is not None:        # v2.229: o servidor recusa depois de N entradas
                             if n["limite"] <= 0:
                                 n["recusas"] = n.get("recusas", 0) + 1
@@ -1456,6 +1470,8 @@ class Personagem:
             self.L.globals().SIM_TICK(dt * 1000.0)
         except Exception as e:      # erro fora de pcall = o OnUpdate do jogo pararia
             self.erros.append((round(self.mundo.t, 1), "FORA DE PCALL: " + str(e)[:300]))
+        if self.L.globals().SIM_ID_ERRO:      # v3.25: mesmo dentro de pcall: no jogo isto trava o client
+            raise RuntimeError(str(self.L.globals().SIM_ID_ERRO)[:900])
         est = getattr(self, "estado_tick", None)
         if est is not None and est != self.ultimo_estado:
             self.ultimo_estado = est

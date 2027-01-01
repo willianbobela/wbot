@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 AQUI = os.path.dirname(os.path.abspath(__file__))
 XML = os.path.join(AQUI, "src", "frm_wbot.xml")
 SAIDA = os.path.join(AQUI, "previa")
-PAGINAS = ["wbQuest", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbLeilao", "wbPot", "wbCyc", "wbGear"]
+PAGINAS = ["wbQuest", "wbQuest2", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbBest", "wbSave", "wbLeilao", "wbPot", "wbCyc", "wbGear"]
 
 
 def cor(s, padrao):

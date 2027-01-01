@@ -80,7 +80,7 @@ function WBOT_PotNaBolsa()
 			local e = r[it.cid] or {n = 0}
 			e.n = e.n + n
 			e.oid = e.oid or it.oid
-			e.oids = e.oids or {}
+			e.oids = e.oids or WBOT_TabId()
 			e.oids[it.oid] = true
 			r[it.cid] = e
 		end
@@ -195,16 +195,43 @@ function WBOT_PotCusto(c, x, y, tc, tx, ty, agora)
 	return daqui, como
 end
 
+-- v3.11 (usuario + log do Char6, 30/12 16:48: cacando no mundo 2 em 1400,1716, foi comprar no mundo 1): a conta era so a
+-- da ida (146 com o Guild Token x 334 ate o Apothecary do mapa dele); a volta (~590 e 4 teleportes) nao entrava. Agora
+-- soma a volta ate o ponto de caca, e loja de outro mapa paga WBOT_POT_OUTRO_MAPA: so vale se a do mapa for muito longe.
+WBOT_POT_OUTRO_MAPA = 600
+function WBOT_PotRetorno(c, x, y)
+	local p = WBOT.ligado and WBOT.caveRun == nil and (WBOT.huntIr or WBOT_GuardaIniCaca())
+	if p and p[1] and p[2] and p[3] and p[1] ~= WBOT_GQ_CENA and not WBOT_FollowEhCave(p[1]) then return p[1], p[2], p[3] end
+	return c, x, y
+end
+
 -- escolhe a loja: maior soma de niveis das familias em falta (a melhor pocao que posso usar) e, empatado, a mais barata
 function WBOT_PotEscolherLoja(agora, faltam)
+	local antes = WBOT.viagemQuest       -- v3.17: distancia andando no world2 / world4
+	WBOT.viagemQuest = true
+	local ok, r = pcall(WBOT_PotEscolher2, agora, faltam)
+	WBOT.viagemQuest = antes
+	if not ok then
+		if WBOT_Log then pcall(WBOT_Log, "POT error: " .. tostring(r)) end
+		return nil
+	end
+	return r
+end
+
+function WBOT_PotEscolher2(agora, faltam)
 	local c, x, y = WBOT_Posicao()
 	if c == nil then return nil end
+	-- v2.288: de dentro da cave / Guild Demesne a viagem comeca do lado de fora da porta
+	local porta = c ~= WBOT_GQ_CENA and WBOT_FollowEhCave(c) and WBOT_CAVES and WBOT_CAVES[c] and WBOT_CAVES[c][1]
+	if porta then c, x, y = porta[4], porta[5], porta[6]
+	elseif c == WBOT_GQ_CENA then c, x, y = WBOT_ROTAS_NPC[1][1], WBOT_ROTAS_NPC[1][2], WBOT_ROTAS_NPC[1][3] end
+	local vc, vx, vy = WBOT_PotRetorno(c, x, y)
 	local lv = WBOT_MeuNivel()
 	local ruim = WBOT.potLojaRuim or {}
 	local cands, melhorSoma = {}, nil
 	for _, loja in ipairs(WBOT_PotLojas()) do
 		local chave = loja[1] .. ":" .. loja[4] .. ":" .. loja[5]
-		if (ruim[chave] or 0) <= agora and not (WBOT_FollowNaCave and WBOT_FollowNaCave(loja[3]))
+		if (ruim[chave] or 0) <= agora and WBOT_Alcanca(c, x, y, loja[3], loja[4], loja[5]) and not (WBOT_FollowNaCave and WBOT_FollowNaCave(loja[3]))
 				and not (WBOT.mapaSemCaminho and WBOT.mapaSemCaminho[c .. ">" .. loja[3]] and agora < WBOT.mapaSemCaminho[c .. ">" .. loja[3]]) then
 			local soma, tem = 0, false
 			for _, fam in ipairs(faltam) do
@@ -222,8 +249,14 @@ function WBOT_PotEscolherLoja(agora, faltam)
 	for _, k in ipairs(cands) do
 		local l = k.loja
 		k.custo, k.como = WBOT_PotCusto(c, x, y, l[3], l[4], l[5], agora)
+		local ida, volta = k.custo, 0
+		if ida < 99999 then
+			volta = WBOT_FollowCusto(l[3], l[4], l[5], vc, vx, vy, lv, (WBOT.follow and WBOT.follow.ruim) or {}, agora)
+			k.custo = math.min(99998, ida + volta + (l[3] ~= vc and WBOT_POT_OUTRO_MAPA or 0))
+		end
 		if k.custo < 99999 and (esc == nil or k.soma > esc.soma or (k.soma == esc.soma and k.custo < esc.custo)) then esc = k end
-		table.insert(txts, string.format("%s %d,%d map %d = %d (%s)", l[2], l[4], l[5], l[3], math.floor(math.min(k.custo, 99999)), k.como))
+		table.insert(txts, string.format("%s %d,%d map %d = %d (go %d, back %d%s, %s)", l[2], l[4], l[5], l[3],
+			math.floor(math.min(k.custo, 99999)), math.floor(math.min(ida, 99999)), math.floor(volta), l[3] ~= vc and ", other map" or "", k.como))
 	end
 	if esc == nil and table.getn(cands) > 0 and WBOT_Log then
 		pcall(WBOT_Log, "POT no shop with a known way for " .. table.concat(faltam, ", "))
@@ -348,7 +381,10 @@ end
 function WBOT_PotFimTxt(B)
 	local P = B.pot or {}
 	local txt = string.format("potions: bought %d at %s", P.compradas or 0, tostring(P.npc and P.npc[4]))
-	if P.erro then txt = txt .. " (" .. P.erro .. ")" end
+	if P.erro then
+		txt = txt .. " (" .. P.erro .. ")"
+		if B.sf then WBOT.potSemAte = WBOT_Agora() + WBOT_POT_FALHOU end   -- v2.288: sem dinheiro: nao fica indo e voltando
+	end
 	if (P.compradas or 0) == 0 then
 		WBOT.potSemAte = WBOT_Agora() + WBOT_POT_FALHOU
 		if P.npc then
@@ -367,6 +403,10 @@ function WBOT_PotIr(agora, faltam, botao)
 	if esc == nil then
 		WBOT.potSemAte = agora + WBOT_POT_SEM_LOJA
 		local txt = "no shop known with " .. table.concat(faltam, ", ") .. " for my level"
+		-- v3.17 (Char nv 61: "Fighting Healing Potion" so vende em Torn Land / Wuhua, mapa de nivel 85+): diz onde
+		if string.find(txt, "Fighting ", 1, true) and WBOT_MeuNivel() < 85 then
+			txt = "Fighting potions are only sold at Torn Land / Wuhua (level 85+). Use the Auctioneer, or put Healing/Mana Potion on the hotkey"
+		end
 		WBOT_PotSt(txt)
 		if uiClientMsg then pcall(uiClientMsg, "WBOT: " .. txt, false) end
 		if WBOT_Log then pcall(WBOT_Log, "POT " .. txt) end
@@ -375,7 +415,7 @@ function WBOT_PotIr(agora, faltam, botao)
 	local l = esc.loja
 	local npc = {l[3], l[4], l[5], l[2], l[1]}
 	WBOT.bolsaSemAte = nil
-	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = {}, so = "comprar", pot = {npc = npc, faltam = faltam},
+	WBOT.bolsa = {inicio = agora, ini = WBOT_GuardaIniCaca(), correio = WBOT_TabId(), so = "comprar", pot = {npc = npc, faltam = faltam},
 		auto = not botao}   -- v2.161: sem botao = ida automatica (o Stop cancela)
 	local txt = string.format("out of %s: going to %s (%d,%d map %d, %s)", table.concat(faltam, ", "), tostring(l[2]), l[4], l[5], l[3], esc.como)
 	WBOT_PotSt(txt)
@@ -518,6 +558,8 @@ function WBOT_PotCarregar()
 	if cb then pcall(cb.SetChecked, cb, WBOT_PotLigado()) end
 	cb = WBOT_Filho("cbPotTroca")
 	if cb then pcall(cb.SetChecked, cb, WBOT_PotTrocaLigada()) end
+	cb = WBOT_Filho("cbPotSF")
+	if cb then pcall(cb.SetChecked, cb, WBOT_SfLigado()) end
 	cb = WBOT_Filho("cbPet")
 	if cb then pcall(cb.SetChecked, cb, WBOT_PetLigado()) end
 	pcall(WBOT_PotDesenhar)
