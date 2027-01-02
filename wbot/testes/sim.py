@@ -1306,7 +1306,9 @@ class Personagem:
                 return
             ci = mundo.itens.get(v["cid"], {})
             if alvo["cid"] == v["cid"] and ci.get("contavel") and alvo["n"] < ci["max"]:
-                p = min(ci["max"] - alvo["n"], v["n"])
+                if alvo["n"] + v["n"] > ci["max"]:      # o jogo recusa a soma acima do maximo (log do Char30 01/01/2027)
+                    return
+                p = v["n"]
                 alvo["n"] += p
                 v["n"] -= p
                 if v["n"] <= 0:

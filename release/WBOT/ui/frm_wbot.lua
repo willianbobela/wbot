@@ -10,7 +10,7 @@ do -- ===== modulo 00_base.lua =====
 -- (Shortcut_TemplateShortcutShortcutButton_Process, shortcut_ex.lua). O loot fica com o pet.
 -- Volta para o ponto onde foi ligado quando passa do raio (uiWorldMap_AutoWalk).
 
-WBOT_VERSAO = "3.26"         -- mudar a cada atualizacao (titulo da janela e README tambem)
+WBOT_VERSAO = "3.30"         -- mudar a cada atualizacao (titulo da janela e README tambem)
 WBOT_NIVEL_MIN = 0          -- uiGetMyInfo("Authority"); 0 = every player, 9 = GM only
 
 -- v2.177: o -wbotr recarrega com o bot parado; se estava ligado, o tick liga de novo (o Char6 parou de cacar
@@ -2298,6 +2298,7 @@ end
 
 function WBOT_Bloq_OnEvent(self, event, arg)
 	if WBOT_EventoRepetido(self, event, arg) then return end
+	if event == "RefreshRankResult" then WBOT_GRankEvento(); return end   -- v3.27
 	pcall(WBOT_LogEvento, event, arg)       -- v1.58
 	if event == "CEV_ITEM_UPTATE_WEAPON_BEGIN" or event == "CEV_ITEM_UPTATE_WEAPON_END" then
 		WBOT_EncEvento(event)             -- v1.42
@@ -5769,22 +5770,28 @@ function WBOT_BolsaVender(agora, B)
 end
 
 -- armazem: espaco com o mesmo item empilhavel (abaixo do maximo) ou o 1o vazio
-function WBOT_BolsaBancoDestino(cid)
+-- v3.30 (log do Char30 01/01 17:49 e 20:32: Return Charm "-> 3,3 (stack)" 6 vezes e ficou na bolsa): a pilha de la so serve se
+-- couber a minha inteira (n); passou do maximo = o 1o espaco vazio, do menor numero para o maior. nao = {["linha,coluna"] =
+-- true} espacos que o jogo nao aceitou; usado = o que acabei de ocupar (a tela pode ainda mostrar vazio)
+function WBOT_BolsaBancoDestino(cid, n, nao, usado)
 	if uiBank_GetBankDefaultLineCol == nil or uiBank_GetBankItemInfoByLineCol == nil then return nil end
 	local cls = uiItemGetItemClassInfoByTableIndex(cid)
 	local pilha = cls and cls.IsCountable == true and (cls.MaxCount or 1) > 1 and cls.MaxCount
 	local line, col = uiBank_GetBankDefaultLineCol()
-	local vazio = nil
+	local vazio, junta = nil, nil
+	n, nao, usado = tonumber(n) or 1, nao or {}, usado or {}
 	for i = 1, line or 0 do
 		for j = 1, col or 0 do
 			local img, count, _, cid2 = uiBank_GetBankItemInfoByLineCol(i, j)
-			if img == nil then
-				if vazio == nil then vazio = {i, j} end
-			elseif pilha and cid2 == cid and (tonumber(count) or 1) < pilha then
-				return {i, j}, "stack"
+			if nao[i .. "," .. j] then
+			elseif img == nil then
+				if vazio == nil and not usado[i .. "," .. j] then vazio = {i, j} end
+			elseif junta == nil and pilha and cid2 == cid and (tonumber(count) or 1) + n <= pilha then
+				junta = {i, j}
 			end
 		end
 	end
+	if junta then return junta, "stack" end
 	if vazio then return vazio, "empty" end
 	return nil
 end
@@ -5795,19 +5802,39 @@ function WBOT_BolsaBanco(agora, B)
 	local _, lst = WBOT_BolsaCheia()
 	B.bancoTent = B.bancoTent or WBOT_TabId()
 	B.bancoFora = B.bancoFora or WBOT_TabId()
+	-- v3.30: o pedido de antes deu certo? (saiu da bolsa, ou a pilha de la encheu e sobrou menos aqui)
+	local P = B.bancoPed
+	if P then
+		local bi = uiItemGetBagItemInfoByObjectId(P.oid)
+		local resta = bi and (tonumber(bi.Count) or 1)
+		if resta == nil or resta < P.n then
+			B.guardados = (B.guardados or 0) + 1
+			B.bancoUsado, B.bancoNao = {[P.onde] = true}, nil      -- a tela do armazem pode ainda mostrar o espaco vazio
+			B.bancoTent[P.oid] = nil
+			B.bancoPed = nil
+		elseif agora < P.ate then return                               -- da tempo de o servidor responder
+		else
+			B.bancoNao = B.bancoNao or {}
+			B.bancoNao[P.onde] = true                                 -- este espaco nao aceitou: o proximo
+			B.bancoPed = nil
+		end
+	end
 	for _, it in ipairs(WBOT_BolsaParaBanco(lst, B.so == "banco")) do
 		if not B.bancoFora[it.oid] then
-			local destino, como = WBOT_BolsaBancoDestino(it.cid)
+			local bi = uiItemGetBagItemInfoByObjectId(it.oid)
+			local n = bi and tonumber(bi.Count) or 1
+			local destino, como = WBOT_BolsaBancoDestino(it.cid, n, B.bancoNao, B.bancoUsado)
 			if destino == nil or (B.bancoTent[it.oid] or 0) >= 3 then
 				-- v2.118: armazem cheio (ou nao aceitou) = fica na bolsa (o correio agora e so a grade da aba Mail)
 				B.bancoFora[it.oid] = true
 				B.bancoCheio = true
+				B.bancoNao = nil
 				if WBOT_Log then pcall(WBOT_Log, "BAG warehouse: no room for item " .. tostring(it.cid) .. ", it stays in the bag") end
 			else
 				B.bancoTent[it.oid] = (B.bancoTent[it.oid] or 0) + 1
 				uiBank_ItemPutInDefaultBank(it.oid, destino[1], destino[2], npc)
-				B.guardados = (B.guardados or 0) + 1
-				if WBOT_Log then pcall(WBOT_Log, string.format("BAG warehouse: item %s -> %d,%d (%s)", tostring(it.cid), destino[1], destino[2], como)) end
+				B.bancoPed = {oid = it.oid, n = n, onde = destino[1] .. "," .. destino[2], ate = agora + 2.5}
+				if WBOT_Log then pcall(WBOT_Log, string.format("BAG warehouse: item %s x%d -> %d,%d (%s)", tostring(it.cid), n, destino[1], destino[2], como)) end
 				WBOT_Estado("Bag full: storing in the warehouse")
 				return
 			end
@@ -25700,6 +25727,7 @@ WBOT_PAGINAS = {
 	{"best", "wbBest", "btAbaBest", "Bestiary", function() WBOT_BestDesenhar() end},   -- v2.54
 	{"save", "wbSave", "btAbaSave", "Save", function() WBOT.saveTexto = nil; WBOT_SaveDesenhar(); WBOT_ReconDesenha() end},   -- v2.103
 	{"cyc", "wbCyc", "btAbaCyc", "Cyclopedia", function() WBOT_CycDesenhar() end},   -- v2.119
+	{"grank", "wbGRank", "btAbaGRank", "Guilds", function() WBOT_GRankDesenhar() end},   -- v3.27
 }
 
 function WBOT_Filho(nome)
@@ -25895,8 +25923,8 @@ end
 -- "+"/X; o resto (filhos diretos de frmWBot, lista abaixo = a do frm_wbot.xml) e escondido e volta como estava.
 -- Ao acrescentar um controle direto na janela, acrescentar o nome aqui.
 WBOT_CORPO = {   -- v2.3: filhos diretos da janela que somem ao minimizar (fica o titulo com o status)
-	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaHell", "btAbaTrava", "btAbaEnc", "btAbaGear", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc",
-	"wbQuest", "wbQuest2", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbGear", "wbBest", "wbSave", "wbCyc",
+	"lbFundo", "lbAbasFundo", "btAbaQuest", "btAbaTeam", "btAbaLoot", "btAbaFay", "btAbaCaves", "btAbaHell", "btAbaTrava", "btAbaEnc", "btAbaGear", "btAbaCam", "btAbaBest", "btAbaSave", "btAbaCyc", "btAbaGRank",
+	"wbQuest", "wbQuest2", "wbTeam", "wbBloq", "wbVende", "wbBanco", "wbMail", "wbLeilao", "wbPot", "wbFay", "wbCaves", "wbHell", "wbTrava", "wbEnc", "wbGear", "wbBest", "wbSave", "wbCyc", "wbGRank",
 	"lbCorpoFundo", "lbEstado", "lbSkills", "ebSkills", "lbHp", "ebHpTecla", "ebHpPct", "lbMp", "ebMpTecla", "ebMpPct",
 	"lbRHp", "ebRHpTecla", "ebRHpPct", "lbRMp", "ebRMpTecla", "ebRMpPct", "lbVolta", "ebVolta", "lbRaio", "ebRaio",
 	"cbRev", "lbRev", "cbMonta", "lbMonta", "ebMonta",
@@ -30733,6 +30761,7 @@ function WBOT_TMemDesarmar(T)
 	end
 end
 
+WBOT_TMEM_ATIVO = 7200      -- s que o clique em "Active team" espera o personagem sair da cave
 function WBOT_TMemTick(agora)
 	local eu = WBOT_CfgNome and WBOT_CfgNome()
 	if eu == nil or not (os and os.time) then return end
@@ -30756,7 +30785,9 @@ function WBOT_TMemTick(agora)
 	if P and P.chama ~= "" and T.chamaP ~= P.chama then     -- clique novo no painel: quem tinha saido na mao volta a ser chamado
 		T.saiu, T.ruim, T.tinha, T.decide = nil, nil, nil, nil
 		if s - tonumber(P.chama) < 60 then T.trocaAte = agora + 25 end      -- v3.7: e quem esta noutro time sai dele
-		T.chamaP = P.chama
+		-- v3.28: time ativo: espera sair da cave; vale ate o time ficar certo uma vez
+		if WBOT_PTAtivo(P) and s - tonumber(P.chama) < WBOT_TMEM_ATIVO then T.trocaAte = agora + WBOT_TMEM_ATIVO end
+		T.chamaP, T.esperaCave, T.mistoT = P.chama, nil, nil
 	end
 	local M = WBOT_ReconMembros()
 	WBOT_TMemLerTodos(agora, V, M)
@@ -30777,6 +30808,7 @@ function WBOT_TMemTick(agora)
 		pcall(WBOT_TMemGuardar, agora, T, eu, M, capitao)
 		V = P or WBOT_TMemLer()
 		if P then WBOT_PTTick(agora, P, eu, M, capitao) end
+		if T.trocaAte and WBOT_PTAtivo(P) and not WBOT_PTDeFora(P, M) and (eu == P.lider or WBOT_ReconAcha(M, P.lider)) then T.trocaAte = nil end
 		if P and T.trocaAte and agora < T.trocaAte and WBOT_PTTimeErrado(agora, P, eu, M, capitao) then
 			if agora >= (T.trocaProx or 0) then
 				T.trocaProx = agora + 5
@@ -31357,6 +31389,9 @@ do -- ===== modulo 69_paineltime.lua =====
 -- v3.7 (pedido do usuario, 30/12: "por que eles nao estao dando team quando logam?"): quem esta num time do wbot_times.txt e
 -- entrou de outro jeito (volta de queda, login na mao, ja estava no jogo) tambem vale, com chama e acao vazias: so forma o
 -- time, sem mexer no bot nem na lideranca. id "-" = "Enter alone": sem time do painel. acao "0" = so o botao "Form team".
+-- v3.28 (pedido do usuario, 01/01: "tornar team ativo... que eles saiam do time atual que estao e entrem nesse novo"): caixa
+-- "Active team": acao = hora + "a": sai do time em que houver alguem de fora (dentro de cave, so depois de sair dela) e
+-- segue o lider novo, sem comecar a lista "On start".
 -- O time do painel vale no lugar da Team memory (66_memtime faz os convites, o aceite e o Free): o lider do painel chama;
 -- quem segue liga o Follow nele depois de estar no time com ele, uma vez por clique. O lider fica parado.
 WBOT_PT_RELER = 2
@@ -31489,6 +31524,7 @@ function WBOT_PTTick(agora, P, eu, M, capitao)
 	if P.acaoT == "" or WBOT_GetCfg("WBotPTFeito") == P.acaoT then return end
 	if eu == P.lider or not P.segueLider then
 		WBOT_SetCfg("WBotPTFeito", P.acaoT)
+		if WBOT_PTAtivo(P) then WBOT_PTLiderNovo(agora, P, eu) end      -- seguia o lider do time antigo
 		return
 	end
 	if L == nil or not L.online or capitao ~= P.lider then return end
@@ -31520,10 +31556,19 @@ function WBOT_PassarLider(i)
 	WBOT_Log("RECON leader button: giving the leadership to " .. nome)
 end
 
+function WBOT_PTAtivo(P) return P ~= nil and string.sub(P.acaoT or "", -1) == "a" end
+
+-- v3.28: alguem do time em que estou nao e do time do painel
+function WBOT_PTDeFora(P, M)
+	for _, m in ipairs(M) do if WBOT_TMemAcha(P.lista, m.nome) == nil then return true end end
+	return false
+end
+
 -- v3.7: clique em "Form team" / ENTER TEAM com o pessoal espalhado: estou no time errado? (nunca dentro de cave)
 function WBOT_PTTimeErrado(agora, P, eu, M, capitao)
-	if WBOT_ReconAcha(M, P.lider) then return false end
-	local fora = capitao ~= eu and WBOT_TMemAcha(P.lista, capitao) == nil      -- o capitao e de fora do time do painel
+	local misto = WBOT_PTAtivo(P) and WBOT_PTDeFora(P, M)      -- v3.28: time ativo: os de fora ocupam as vagas
+	if not misto and WBOT_ReconAcha(M, P.lider) then return false end
+	local fora = misto or capitao ~= eu and WBOT_TMemAcha(P.lista, capitao) == nil      -- o capitao e de fora do time do painel
 	-- v3.23: ou esta salvo nos dois times, mas joga pelo outro
 	local oc = capitao ~= eu and WBOT_TMemOutro(agora, capitao)
 	if oc and oc.time and oc.time ~= P.id then fora = true end
@@ -31532,6 +31577,21 @@ function WBOT_PTTimeErrado(agora, P, eu, M, capitao)
 		fora = o ~= nil and o.estado == 2                                     -- o lider ja tem outro time
 	end
 	if not fora then return false end
+	-- v3.28: quem me segue, vai para o mesmo time e ainda esta na cave ficaria preso la sem ninguem para seguir: espero ele sair
+	if misto then
+		for _, s in ipairs(WBOT_GqSeguidores(agora)) do
+			local _, pos = WBOT_FollowLerLuta(agora, s.nome)
+			if WBOT_TMemAcha(P.lista, s.nome) and pos and (WBOT_FollowEhCave(pos[1]) or WBOT_FollowNaCave(pos[1])) then
+				WBOT_TMEM.esperaCave = WBOT_TMEM.esperaCave or agora
+				if agora - WBOT_TMEM.esperaCave < 600 then return false end
+			end
+		end
+	end
+	-- a 1a leitura do arquivo de quem me segue so registra: confere por 4 s antes de sair
+	if misto then
+		WBOT_TMEM.mistoT = WBOT_TMEM.mistoT or agora
+		if agora - WBOT_TMEM.mistoT < 4 then return false end
+	end
 	local c = WBOT_Posicao()
 	return c ~= nil and not WBOT_FollowEhCave(c) and not WBOT_FollowNaCave(c)
 end
@@ -31945,7 +32005,7 @@ end
 function WBOT_RotTick(agora)
 	local P = WBOT_PTLer(agora)
 	local eu = WBOT_CfgNome()
-	if P == nil or eu == nil or P.acaoT == "" or table.getn(P.tarefas or {}) == 0 or WBOT.hellPapel then
+	if P == nil or eu == nil or P.acaoT == "" or WBOT_PTAtivo(P) or table.getn(P.tarefas or {}) == 0 or WBOT.hellPapel then
 		if WBOT.rot then
 			if WBOT.rot.ligou and WBOT.ligado then WBOT_Desligar("Team list removed") end
 			WBOT.rot, WBOT.cfgPor = nil, nil
@@ -32126,6 +32186,309 @@ function WBOT_MoonDesenhar()
 	end
 end
 end -- ===== fim 72_moon.lua =====
+do -- ===== modulo 73_grank.lua =====
+-- WBOT modulo 73_grank: aba Guilds (v3.27): ranking de atividade das guilds.
+-- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
+--
+-- Pedido do usuario (01/01, com prints da Ranking List > Guild): o jogo so mostra a Prosperity total; quem esta ativo e
+-- quem CRESCE. Todo WBOT carregado (ligado ou nao) pede a tabela do jogo (uiRankUpdateGuildRank, a mesma da janela
+-- Ranking List) 1 vez por hora, um client so por mundo, e guarda em <pasta ui>/wbot_grank@<mundo>.txt:
+--   T<TAB>hora (os.time)
+--   G<TAB>guild<TAB>level<TAB>prosperity<TAB>leader
+--   E
+-- A aba compara a ultima leitura com a mais perto de 1 / 3 / 7 dias atras (ou a primeira) e ordena pelo ganho.
+WBOT_GR_CADA = 3600        -- s entre leituras
+WBOT_GR_MIN = 60           -- s no minimo entre pedidos do botao "Update now"
+WBOT_GR_LINHAS = 15
+WBOT_GR_INTEIRO = 7        -- dias guardados leitura por leitura; antes disso, uma por dia
+WBOT_GR_MAX = 400          -- leituras no arquivo
+WBOT_GR_PER = {1, 3, 7, 0}
+WBOT_GR_COLS = {"N", "G", "L", "P", "D", "M", "U", "C"}
+
+-- arquivo deste mundo; nil = mundo ainda desconhecido (client oficial): nao mistura mundos
+function WBOT_GRankArq()
+	if WBOT_CFG_DIR == nil then return nil end
+	WBOT_MundoAchar()
+	local w = WLOGIN_MUNDO_ATUAL
+	if w ~= nil and w ~= "" then return WBOT_CFG_DIR .. "wbot_grank@" .. WBOT_MundoChave(w) .. ".txt" end
+	if WBOT_FORM_OBJ ~= nil then return nil end
+	return WBOT_CFG_DIR .. "wbot_grank.txt"
+end
+
+-- {{t = hora, g = {{nome, level, pontos, lider}}}} em ordem de hora; so leituras completas
+function WBOT_GRankLer(arq)
+	local L = {}
+	if arq == nil or io == nil or io.open == nil then return L end
+	local ok, f = pcall(io.open, arq, "r")
+	if not ok or f == nil then return L end
+	local a
+	for linha in f:lines() do
+		local l = string.gsub(linha, "\r$", "")
+		local _, _, t = string.find(l, "^T\t(%d+)")
+		if t then
+			a = {t = tonumber(t), g = {}}
+		elseif l == "E" then
+			if a and a.g[1] then table.insert(L, a) end
+			a = nil
+		elseif a then
+			local _, _, n, lv, p, c = string.find(l, "^G\t([^\t]+)\t(%d+)\t(%d+)\t?(.*)$")
+			if n then table.insert(a.g, {n, tonumber(lv), tonumber(p), c}) end
+		end
+	end
+	f:close()
+	table.sort(L, function(x, y) return x.t < y.t end)
+	return L
+end
+
+function WBOT_GRankGravar(arq, L)
+	local agora, t, dia, n = os.time(), {}, nil, table.getn(L)
+	for i, s in ipairs(L) do
+		local velha = agora - s.t > WBOT_GR_INTEIRO * 86400
+		local d = os.date("%Y%m%d", s.t)
+		if n - i < WBOT_GR_MAX and (not velha or d ~= dia) then
+			table.insert(t, "T\t" .. s.t)
+			for _, g in ipairs(s.g) do table.insert(t, "G\t" .. g[1] .. "\t" .. g[2] .. "\t" .. g[3] .. "\t" .. g[4]) end
+			table.insert(t, "E")
+		end
+		dia = d
+	end
+	local tmp = arq .. "." .. string.gsub(tostring(WBOT_CfgNome() or "x"), "[^%w]", "_") .. ".tmp"
+	local ok, f = pcall(io.open, tmp, "w")
+	if not ok or f == nil then return false end
+	f:write(table.concat(t, "\n") .. "\n")
+	f:close()
+	pcall(os.remove, arq)
+	local ok2, r = pcall(os.rename, tmp, arq)
+	return ok2 and r and true or false
+end
+
+-- tabela do jogo agora; nil = ainda nao veio
+function WBOT_GRankJogo()
+	if uiRankGetGuildRankData == nil then return nil end
+	local ok, d = pcall(uiRankGetGuildRankData)
+	if not ok or type(d) ~= "table" or type(d.List) ~= "table" then return nil end
+	local g = {}
+	for _, v in ipairs(d.List) do
+		local n, p = string.gsub(tostring(v.Name or ""), "[\t\r\n]", " "), tonumber(v.Point)
+		if n ~= "" and p then
+			table.insert(g, {n, math.floor(tonumber(v.Level) or 0), math.floor(p), (string.gsub(tostring(v.Leader or ""), "[\t\r\n]", " "))})
+		end
+	end
+	return g[1] and g or nil
+end
+
+-- junta a leitura nova no arquivo. false = nao gravou
+function WBOT_GRankJuntar(g, manual)
+	local arq = WBOT_GRankArq()
+	if arq == nil then return false end
+	local L = WBOT_GRankLer(arq)
+	local u = L[table.getn(L)]
+	local agora = os.time()
+	if u then
+		if agora - u.t < (manual and 30 or 600) then return false end   -- outro client acabou de ler
+		-- nenhuma guild em comum com a leitura anterior = tabela de outro mundo
+		local tem, comum = {}, false
+		for _, v in ipairs(u.g) do tem[v[1]] = true end
+		for _, v in ipairs(g) do comum = comum or tem[v[1]] end
+		if not comum then
+			WBOT_Log("LOAD guild rank: no guild in common with the last reading, not saved")
+			return false
+		end
+	end
+	table.insert(L, {t = agora, g = g})
+	return WBOT_GRankGravar(arq, L)
+end
+
+function WBOT_GRankPedir(manual)
+	local G = WBOT.grank or {}
+	WBOT.grank = G
+	if uiRankUpdateGuildRank == nil then return false end
+	G.pedido, G.ev, G.manual = WBOT.relogio, nil, manual
+	G.ultPedido = WBOT.relogio
+	return pcall(uiRankUpdateGuildRank)
+end
+
+-- resposta do servidor (RefreshRankResult no widget do tick)
+function WBOT_GRankEvento()
+	local G = WBOT.grank
+	if G and G.pedido then G.ev = WBOT.relogio end
+end
+
+-- botao Update now
+function WBOT_GRankClique()
+	local G = WBOT.grank or {}
+	WBOT.grank = G
+	if uiRankUpdateGuildRank == nil then G.msg = "This client has no guild ranking."
+	elseif WBOT_GRankArq() == nil then G.msg = "World not known yet: open WBOT.bat and try again."
+	elseif G.ultPedido and WBOT.relogio - G.ultPedido < WBOT_GR_MIN then
+		G.msg = "Wait " .. math.ceil(WBOT_GR_MIN - WBOT.relogio + G.ultPedido) .. " s to ask again."
+	else
+		G.msg = "Asking the server..."
+		WBOT_GRankPedir(true)
+	end
+	WBOT_GRankDesenhar()
+end
+
+-- chamado 1 vez por segundo (90_tick), bot ligado ou nao
+function WBOT_GRankTick(r)
+	local G = WBOT.grank or {}
+	WBOT.grank = G
+	if os == nil or os.time == nil or uiRankUpdateGuildRank == nil then return end
+	if G.pedido then
+		local g = G.ev and r - G.ev >= 0.5 and WBOT_GRankJogo()
+		if g then
+			local novo = WBOT_GRankJuntar(g, G.manual)
+			if G.manual then G.msg = novo and "Updated." or "Nothing new: read a moment ago." end
+			G.pedido, G.ev, G.lido = nil, nil, nil
+		elseif r - G.pedido > 15 then
+			if G.manual then G.msg = "The server did not answer. Try again later." end
+			G.pedido, G.ev = nil, nil
+			G.olha = r + 600
+		end
+	elseif WBOT_CfgNome() and r >= (G.olha or 30) then
+		-- cada client olha o arquivo; passou da hora, espera um tempo sorteado e olha de novo: um so pergunta
+		local L = WBOT_GRankLer(WBOT_GRankArq())
+		local u = L[table.getn(L)]
+		if WBOT_GRankArq() == nil then
+			G.olha = r + 30
+		elseif u and os.time() - u.t < WBOT_GR_CADA then
+			G.olha, G.sorteado = r + math.min(600, WBOT_GR_CADA - (os.time() - u.t) + 1), nil
+		elseif not G.sorteado then
+			G.sorteado = true
+			G.olha = r + math.random(1, 90)
+		else
+			G.sorteado = nil
+			G.olha = r + 60
+			WBOT_GRankPedir(false)
+		end
+	end
+	if WBOT.pagina == "grank" and r >= (G.redesenha or 0) then
+		G.redesenha = r + 5
+		WBOT_GRankDesenhar()
+	elseif WBOT.pagina == "grank" and G.msgVista ~= G.msg then
+		WBOT_GRankDesenhar()
+	end
+end
+
+-- {de, ate, lista = {{nome, level, pontos, ganho, pordia, parada desde, lider, nova}}}; dias 0 = desde a primeira leitura
+function WBOT_GRankCalc(L, dias)
+	local n = table.getn(L)
+	local u = L[n]
+	if u == nil then return nil end
+	local b = L[1]
+	if dias > 0 then
+		local alvo, md = u.t - dias * 86400, nil
+		for i = 1, n - 1 do
+			local d = math.abs(L[i].t - alvo)
+			if md == nil or d <= md then b, md = L[i], d end
+		end
+	end
+	local antes = {}
+	for _, v in ipairs(b.g) do antes[v[1]] = v[3] end
+	local R = {de = b.t, ate = u.t, lista = {}}
+	local d = (u.t - b.t) / 86400
+	for _, v in ipairs(u.g) do
+		-- ultima vez que a prosperity subiu: entre a leitura com o valor de hoje e a anterior a ela
+		local cresceu, antesT, atual, visto = nil, nil, v[3], nil
+		for i = n - 1, 1, -1 do
+			local p
+			for _, x in ipairs(L[i].g) do if x[1] == v[1] then p = x[3] end end
+			if p == nil then break end
+			visto = L[i].t
+			if p < atual then cresceu, antesT = L[i + 1].t, L[i].t break end
+			atual = p
+		end
+		local a = antes[v[1]]
+		local g = a and v[3] - a or (b ~= u and v[3] or 0)
+		table.insert(R.lista, {nome = v[1], nivel = v[2], pontos = v[3], lider = v[4], ganho = g,
+			dia = d >= 0.04 and math.floor(g / d + 0.5) or nil, cresceu = cresceu, antesT = antesT, desde = visto or u.t, nova = a == nil and b ~= u})
+	end
+	table.sort(R.lista, function(x, y)
+		if x.ganho ~= y.ganho then return x.ganho > y.ganho end
+		if x.pontos ~= y.pontos then return x.pontos > y.pontos end
+		return x.nome < y.nome
+	end)
+	return R
+end
+
+function WBOT_GRankNum(n)
+	local s, neg = tostring(math.abs(n)), n < 0
+	local r = ""
+	while string.len(s) > 3 do
+		r = "," .. string.sub(s, -3) .. r
+		s = string.sub(s, 1, -4)
+	end
+	return (neg and "-" or "") .. s .. r
+end
+
+function WBOT_GRankFaz(s)
+	if s < 5400 then return "last hour" end
+	if s < 86400 then return math.floor(s / 3600 + 0.5) .. " h ago" end
+	return math.floor(s / 86400 + 0.5) .. " d ago"
+end
+
+function WBOT_GRankPeriodo(i)
+	WBOT_SetCfg("WBotGrPer", tostring(WBOT_GR_PER[i]))
+	local G = WBOT.grank or {}
+	WBOT.grank = G
+	G.pag = 1
+	WBOT_GRankDesenhar()
+end
+
+function WBOT_GRankPag(d)
+	local G = WBOT.grank or {}
+	WBOT.grank = G
+	G.pag = (G.pag or 1) + d
+	WBOT_GRankDesenhar()
+end
+
+function WBOT_GRankDesenhar()
+	local G = WBOT.grank or {}
+	WBOT.grank = G
+	G.msgVista = G.msg
+	local function t(nome, txt) local l = WBOT_Filho(nome); if l then l:SetText(txt) end end
+	local dias = tonumber(WBOT_GetCfg("WBotGrPer") or "") or 1
+	local nomes = {"Last day", "3 days", "7 days", "All"}
+	for i, d in ipairs(WBOT_GR_PER) do t("btGrP" .. i, (d == dias and "> " or "") .. nomes[i]) end
+	local arq = WBOT_GRankArq()
+	local L = WBOT_GRankLer(arq)
+	local R = WBOT_GRankCalc(L, dias)
+	local n = R and table.getn(R.lista) or 0
+	local pags = math.max(1, math.ceil(n / WBOT_GR_LINHAS))
+	G.pag = math.max(1, math.min(G.pag or 1, pags))
+	for i = 1, WBOT_GR_LINHAS do
+		local k = (G.pag - 1) * WBOT_GR_LINHAS + i
+		local v = R and R.lista[k]
+		local c = {"", "", "", "", "", "", "", ""}
+		if v then
+			local desde
+			if v.cresceu and v.cresceu - v.antesT > 7200 and os.time() - v.cresceu < 86400 then
+				-- leituras espacadas: so se sabe que foi depois da anterior
+				local h = (os.time() - v.antesT) / 3600
+				desde = h < 48 and "last " .. math.ceil(h) .. " h" or "last " .. math.ceil(h / 24) .. " d"
+			elseif v.cresceu then desde = WBOT_GRankFaz(os.time() - v.cresceu)
+			elseif R.ate - v.desde >= 3600 then desde = "none in " .. math.max(1, math.floor((R.ate - v.desde) / 86400 + 0.5)) .. " d"
+			else desde = "-" end
+			c = {tostring(k), v.nome, tostring(v.nivel), WBOT_GRankNum(v.pontos),
+				(v.nova and "new " or "") .. (v.ganho > 0 and "+" or "") .. WBOT_GRankNum(v.ganho),
+				v.dia and WBOT_GRankNum(v.dia) or "-", desde, v.lider}
+		end
+		for j, col in ipairs(WBOT_GR_COLS) do t("lbGr" .. col .. i, c[j]) end
+	end
+	t("lbGrPag", G.pag .. "/" .. pags)
+	if arq == nil then
+		t("lbGrDe", "World not known yet (open WBOT.bat).")
+	elseif R == nil then
+		t("lbGrDe", "No reading yet: the first one comes by itself, or click Update now.")
+	elseif R.de == R.ate then
+		t("lbGrDe", "Only one reading so far (" .. os.date("%d/%m %H:%M", R.ate) .. "): the gain shows after the next one.")
+	else
+		t("lbGrDe", string.format("From %s to %s (%.1f days), %d readings", os.date("%d/%m %H:%M", R.de), os.date("%d/%m %H:%M", R.ate),
+			(R.ate - R.de) / 86400, table.getn(L)))
+	end
+	t("lbGrMsg", G.msg or "Reads the game's guild ranking once per hour while WBOT is loaded.")
+end
+end -- ===== fim 73_grank.lua =====
 do -- ===== modulo 90_tick.lua =====
 -- WBOT modulo 90_tick: Orquestrador: OnUpdate e WBOT_Tick.
 -- (fonte: ferramentas/wbot/src; o frm_wbot.lua e gerado pelo build.py)
@@ -32920,6 +33283,10 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		self.WBotEventosChat = true
 		self:RegisterScriptEventNotify("event_chat_received")   -- ordens do time pelo chat (v1.123)
 	end
+	if not self.WBotEventosRank then      -- v3.27: tabela de guilds (73_grank)
+		self.WBotEventosRank = true
+		self:RegisterScriptEventNotify("RefreshRankResult")
+	end
 	-- relogio de tempo real somado pelo delta, em ms (os.clock e tempo de CPU)
 	if delta ~= nil then WBOT.relogio = WBOT.relogio + delta / 1000 end
 	WBOT_Arrastar_Tick()
@@ -32965,6 +33332,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		pcall(WBOT_EntregaTick, WBOT.relogio)   -- v2.278
 		pcall(WBOT_GearTick, WBOT.relogio)   -- v2.269: equipamento do personagem para a aba Gear
 		pcall(WBOT_GearTelaTick, WBOT.relogio)
+		pcall(WBOT_GRankTick, WBOT.relogio)   -- v3.27: ranking de atividade das guilds
 		pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
 		pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
 		pcall(WBOT_ReconTick, WBOT.relogio)   -- v2.225: estado para a volta depois da queda e lider que caiu

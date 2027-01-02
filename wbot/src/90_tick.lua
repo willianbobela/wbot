@@ -791,6 +791,10 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		self.WBotEventosChat = true
 		self:RegisterScriptEventNotify("event_chat_received")   -- ordens do time pelo chat (v1.123)
 	end
+	if not self.WBotEventosRank then      -- v3.27: tabela de guilds (73_grank)
+		self.WBotEventosRank = true
+		self:RegisterScriptEventNotify("RefreshRankResult")
+	end
 	-- relogio de tempo real somado pelo delta, em ms (os.clock e tempo de CPU)
 	if delta ~= nil then WBOT.relogio = WBOT.relogio + delta / 1000 end
 	WBOT_Arrastar_Tick()
@@ -836,6 +840,7 @@ function layWorld_wtWBotTick_OnUpdate(self, delta)
 		pcall(WBOT_EntregaTick, WBOT.relogio)   -- v2.278
 		pcall(WBOT_GearTick, WBOT.relogio)   -- v2.269: equipamento do personagem para a aba Gear
 		pcall(WBOT_GearTelaTick, WBOT.relogio)
+		pcall(WBOT_GRankTick, WBOT.relogio)   -- v3.27: ranking de atividade das guilds
 		pcall(WBOT_SaveTick, WBOT.relogio)   -- v2.103 aba Save (saves de outros clients aparecem na hora)
 		pcall(WBOT_EntraTick, WBOT.relogio)   -- v2.77
 		pcall(WBOT_ReconTick, WBOT.relogio)   -- v2.225: estado para a volta depois da queda e lider que caiu

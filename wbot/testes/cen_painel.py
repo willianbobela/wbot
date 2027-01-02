@@ -697,13 +697,25 @@ def painel_recarrega():
     r.checa(T.t("btWPo4") == "Update panel", "mesma versao na pasta")
     vv = os.path.join(w.ui, "frm_wbot_contas.lua")
     guarda = open(vv, "rb").read() if os.path.exists(vv) else None
-    open(vv, "w").write('--\nWCONTA_VERSAO = "9.9"     -- x\n')
+    import re as _re
+    fila = os.path.join(AQUI, "..", "fila")
+    c = open(os.path.join(fila, "frm_wbot_contas.lua"), encoding="latin-1").read()
+    open(vv, "w", encoding="latin-1").write(_re.sub(r'WCONTA_VERSAO = "[^"]*"', 'WCONTA_VERSAO = "9.9"', c, count=1))
+    pn = open(os.path.join(fila, "frm_wbot_painel.lua"), encoding="latin-1").read()
+    open(os.path.join(w.ui, "frm_wbot_painel.lua"), "w", encoding="latin-1").write(pn + "\nPAINEL_NOVO = true\n")
     w.passa(12)
     r.checa(T.t("btWPo4") == "Update to v9.9", "versao nova na pasta: o botao avisa (%s)" % T.t("btWPo4"))
     T("EVENTOS = {}; WPAINEL_Atualizar()")
     r.checa("WBOTH" in list(T.L.eval("EVENTOS").values()), "pede a carga da tela nova")
-    w.passa(6)
-    r.checa("open the new WBOT.bat" in T.t("lbWPd1"), "WBOT.bat antigo: avisa (%s)" % T.t("lbWPd1"))
+    w.passa(3)
+    r.checa(T.L.eval("PAINEL_NOVO") is True and T.t("lbWPver") == "WBOT v9.9" and "updated to v9.9" in T.t("lbWPd1"), "o codigo novo entra mesmo com o jogo so reaplicando o desenho (%s, %s)" % (T.t("lbWPver"), T.t("lbWPd1")))
+    T("WPAINEL_Atualizar()"); w.passa(3)
+    r.checa("newest version" in T.t("lbWPd1"), "de novo: ja e a mais nova (%s)" % T.t("lbWPd1"))
+    T("WPAINEL_TimeNovo('Depois')"); w.passa(2)
+    r.checa("Depois" in T.t("lbWPt2n") and T.t("lbWPt1q").startswith("1/"), "painel continua funcionando (%s, %s)" % (T.t("lbWPt2n"), T.t("lbWPt1q")))
+    open(os.path.join(w.ui, "frm_wbot_painel.lua"), "w").write("isto nao e Lua (\n")
+    T("WPAINEL_Atualizar()"); w.passa(3)
+    r.checa("close this client" in T.t("lbWPd1"), "arquivo ruim: avisa e fica com o de antes (%s)" % T.t("lbWPd1"))
     if guarda:
         open(vv, "wb").write(guarda)
     r.checa(not [x for x in w.amb.logs if "error" in x], "sem erro")
@@ -844,6 +856,41 @@ def painel_rolagem():
     return r
 
 
+def painel_ativo():
+    """v3.28 (pedido do usuario): caixa "Active team": a barra junta os personagens do time marcado, sem abrir client."""
+    r = Relatorio("Painel de times: Active team")
+    w = Mundo(CONTAS, cartoes=CARTOES)
+    T = w.tela
+    w.passa(22)
+    _time(w, [("alfa", "Char30"), ("beta", "Char18")])
+    T("WPAINEL_TimeNovo('Boss')")
+    T("""local a = {}; for _, x in ipairs({{'beta', 'Char18'}, {'delta', 'Char23'}}) do table.insert(a, {conta = x[1], mundo = '%s', nome = x[2]}) end
+        WPAINEL.times[2].m = a; WPAINEL.times[2].lider = 'Char18'; WPAINEL_GravarTimes(); WPAINEL_Desenhar()""" % M)
+
+    def ativo():
+        return {l.split("\t")[1]: l.rstrip("\n").split("\t")[2:] for l in open(os.path.join(w.ui, "wbot_time_ativo.txt"))}
+    ids = [T.L.eval("WPAINEL.times[%d].id" % i) for i in (1, 2)]
+    at = lambda: [T.L.eval("WPAINEL_EhAtivo(WPAINEL.times[%d])" % i) for i in (1, 2)]
+    T("WPAINEL_TimeEntrar(1)"); w.passa(16)
+    a, b = w.entra("alfa", "Char30"), w.entra("beta", "Char18")
+    T("WPAINEL_TimeEntrar(2)"); w.passa(16)
+    d = w.entra("delta", "Char23")
+    B = lambda: getattr(w.amb, "barra", {})
+    r.checa(at() == [False, True], "o aberto por ultimo e o ativo (%s)" % at())
+    n = len(w.amb.abertos)
+    lista = ativo()["Char30"][2]
+    T("WPAINEL_TimeAtivar(1, WPAINEL_W('cbWPt1v').w)"); w.passa(6)
+    A = ativo()
+    r.checa(at() == [True, False] and A["Char18"][0] == ids[0] and A["Char18"][2].endswith("a") and A["Char30"][2] == lista, "marcou o TEAM 1: os dois nele; quem ja estava nao e mexido (%s)" % A)
+    r.checa(B().get(str(a), (0,))[0] == B().get(str(b), (1,))[0] != B().get(str(d), (0,))[0], "barra do Windows junta os dois (%s)" % B())
+    r.checa(len(w.amb.abertos) == n, "nao abre client nenhum")
+    r.checa("active" in T.t("lbWPd1"), "aviso: %s" % T.t("lbWPd1"))
+    T("WPAINEL_TimeEntrar(1)"); w.passa(6)
+    r.checa(not ativo()["Char18"][2].endswith("a"), "ENTER TEAM depois: a lista On start vale (%s)" % ativo()["Char18"])
+    r.checa(not [x for x in w.amb.logs if "error" in x], "sem erro (%s)" % [x for x in w.amb.logs if "error" in x][:2])
+    return r
+
+
 def painel_time_aberto():
     """v3.23 (usuario, 31/12: "eu formei um novo time e esta abrindo em outros numeros... organizar pra eles cairem sempre no
     team que abri"): personagem em mais de um time vale no ultimo aberto; TEAM 17 e sempre o 17."""
@@ -892,4 +939,4 @@ def painel_time_aberto():
     return r
 
 
-TODOS = [painel_time_aberto, painel_conta_nova, painel_mundos, painel_volta_como_estava, painel_recarrega, painel_lista, painel_rolagem, painel_times, painel_conta, painel_entrar, painel_casos, painel_caixinha]
+TODOS = [painel_ativo, painel_time_aberto, painel_conta_nova, painel_mundos, painel_volta_como_estava, painel_recarrega, painel_lista, painel_rolagem, painel_times, painel_conta, painel_entrar, painel_casos, painel_caixinha]

@@ -985,22 +985,28 @@ function WBOT_BolsaVender(agora, B)
 end
 
 -- armazem: espaco com o mesmo item empilhavel (abaixo do maximo) ou o 1o vazio
-function WBOT_BolsaBancoDestino(cid)
+-- v3.30 (log do Char30 01/01 17:49 e 20:32: Return Charm "-> 3,3 (stack)" 6 vezes e ficou na bolsa): a pilha de la so serve se
+-- couber a minha inteira (n); passou do maximo = o 1o espaco vazio, do menor numero para o maior. nao = {["linha,coluna"] =
+-- true} espacos que o jogo nao aceitou; usado = o que acabei de ocupar (a tela pode ainda mostrar vazio)
+function WBOT_BolsaBancoDestino(cid, n, nao, usado)
 	if uiBank_GetBankDefaultLineCol == nil or uiBank_GetBankItemInfoByLineCol == nil then return nil end
 	local cls = uiItemGetItemClassInfoByTableIndex(cid)
 	local pilha = cls and cls.IsCountable == true and (cls.MaxCount or 1) > 1 and cls.MaxCount
 	local line, col = uiBank_GetBankDefaultLineCol()
-	local vazio = nil
+	local vazio, junta = nil, nil
+	n, nao, usado = tonumber(n) or 1, nao or {}, usado or {}
 	for i = 1, line or 0 do
 		for j = 1, col or 0 do
 			local img, count, _, cid2 = uiBank_GetBankItemInfoByLineCol(i, j)
-			if img == nil then
-				if vazio == nil then vazio = {i, j} end
-			elseif pilha and cid2 == cid and (tonumber(count) or 1) < pilha then
-				return {i, j}, "stack"
+			if nao[i .. "," .. j] then
+			elseif img == nil then
+				if vazio == nil and not usado[i .. "," .. j] then vazio = {i, j} end
+			elseif junta == nil and pilha and cid2 == cid and (tonumber(count) or 1) + n <= pilha then
+				junta = {i, j}
 			end
 		end
 	end
+	if junta then return junta, "stack" end
 	if vazio then return vazio, "empty" end
 	return nil
 end
@@ -1011,19 +1017,39 @@ function WBOT_BolsaBanco(agora, B)
 	local _, lst = WBOT_BolsaCheia()
 	B.bancoTent = B.bancoTent or WBOT_TabId()
 	B.bancoFora = B.bancoFora or WBOT_TabId()
+	-- v3.30: o pedido de antes deu certo? (saiu da bolsa, ou a pilha de la encheu e sobrou menos aqui)
+	local P = B.bancoPed
+	if P then
+		local bi = uiItemGetBagItemInfoByObjectId(P.oid)
+		local resta = bi and (tonumber(bi.Count) or 1)
+		if resta == nil or resta < P.n then
+			B.guardados = (B.guardados or 0) + 1
+			B.bancoUsado, B.bancoNao = {[P.onde] = true}, nil      -- a tela do armazem pode ainda mostrar o espaco vazio
+			B.bancoTent[P.oid] = nil
+			B.bancoPed = nil
+		elseif agora < P.ate then return                               -- da tempo de o servidor responder
+		else
+			B.bancoNao = B.bancoNao or {}
+			B.bancoNao[P.onde] = true                                 -- este espaco nao aceitou: o proximo
+			B.bancoPed = nil
+		end
+	end
 	for _, it in ipairs(WBOT_BolsaParaBanco(lst, B.so == "banco")) do
 		if not B.bancoFora[it.oid] then
-			local destino, como = WBOT_BolsaBancoDestino(it.cid)
+			local bi = uiItemGetBagItemInfoByObjectId(it.oid)
+			local n = bi and tonumber(bi.Count) or 1
+			local destino, como = WBOT_BolsaBancoDestino(it.cid, n, B.bancoNao, B.bancoUsado)
 			if destino == nil or (B.bancoTent[it.oid] or 0) >= 3 then
 				-- v2.118: armazem cheio (ou nao aceitou) = fica na bolsa (o correio agora e so a grade da aba Mail)
 				B.bancoFora[it.oid] = true
 				B.bancoCheio = true
+				B.bancoNao = nil
 				if WBOT_Log then pcall(WBOT_Log, "BAG warehouse: no room for item " .. tostring(it.cid) .. ", it stays in the bag") end
 			else
 				B.bancoTent[it.oid] = (B.bancoTent[it.oid] or 0) + 1
 				uiBank_ItemPutInDefaultBank(it.oid, destino[1], destino[2], npc)
-				B.guardados = (B.guardados or 0) + 1
-				if WBOT_Log then pcall(WBOT_Log, string.format("BAG warehouse: item %s -> %d,%d (%s)", tostring(it.cid), destino[1], destino[2], como)) end
+				B.bancoPed = {oid = it.oid, n = n, onde = destino[1] .. "," .. destino[2], ate = agora + 2.5}
+				if WBOT_Log then pcall(WBOT_Log, string.format("BAG warehouse: item %s x%d -> %d,%d (%s)", tostring(it.cid), n, destino[1], destino[2], como)) end
 				WBOT_Estado("Bag full: storing in the warehouse")
 				return
 			end

@@ -15,6 +15,7 @@
 WPAINEL = WPAINEL or {topo = 0, pagT = 0, giro = 1, busca = "", classe = 1, nivel = 1, semTime = false, sel = nil, time = 1,
 	fechadas = {}, est = {}, eu = nil, lista = {}, times = {}, cache = {}, t = 0}
 WPAINEL.modo, WPAINEL.jan, WPAINEL.posP, WPAINEL.posM, WPAINEL.avisouFora, WPAINEL.atual, WPAINEL.sujo = nil, nil, nil, nil, nil, nil, true   -- v3.6: carregado de novo
+WPAINEL.cache = {}      -- v3.29: o XML reaplicado muda o que esta a vista
 if WCONTA then WCONTA.painelRuim, WCONTA.erroN = nil, 0 end
 WPAINEL_FORA = -3000
 WPAINEL_RODA = 3          -- linhas por giro da roda
@@ -738,6 +739,31 @@ end
 
 function WPAINEL_TodosJuntar() WPAINEL_Juntar(WPAINEL_TimesVis(), "Every team in the game is already together") end
 
+-- v3.28 (pedido do usuario: times com personagens repetidos): "Active team": a barra do Windows junta estes personagens e, no
+-- jogo, eles saem do time em que estao e entram neste
+function WPAINEL_EhAtivo(T)
+	local n = 0
+	for _, m in ipairs(T.m) do
+		if (m.nome or "") ~= "" then
+			if (WPAINEL.ativo or {})[WPAINEL_MK(m.mundo or "") .. "|" .. m.nome] ~= T.id then return false end
+			n = n + 1
+		end
+	end
+	return n > 0
+end
+
+function WPAINEL_TimeAtivar(k, cb)
+	local T = WPAINEL_DoCartao(k)
+	if T == nil then return end
+	pcall(function() cb:SetChecked(WPAINEL_EhAtivo(T)) end)        -- marca quando o WBOT.bat confirmar
+	if table.getn(T.m) < 2 then return WPAINEL_Aviso("Put at least 2 characters in " .. T.nome .. " first", 8) end
+	local sai = {}
+	for _, m in ipairs(T.m) do if WPAINEL_NoutroTime(T, m) then table.insert(sai, m.nome) end end
+	if not WPAINEL_Pedir("p_ativar", T.id) then return end
+	WCONTA_Log("teams panel: active team " .. T.nome .. ", changing: " .. table.concat(sai, " "))
+	WPAINEL_Aviso(T.nome .. " is active" .. (sai[1] and (": " .. table.getn(sai) .. " change team (who is in a cave, after leaving it)") or ""), 12)
+end
+
 -- v3.19: o lider escolhido aqui virou mesmo o lider no jogo?
 function WPAINEL_LiderFim()
 	local E = WPAINEL.lidEsp
@@ -788,15 +814,27 @@ end
 function WPAINEL_Atualizar()
 	if WPAINEL.atual then return end
 	WCONTA_Log("teams panel: update asked (v" .. tostring(WCONTA_VERSAO) .. ")")
-	WPAINEL.atual = WPAINEL.t + 4
+	WPAINEL.atual = WPAINEL.t + 1.6
 	WPAINEL_Aviso("Updating the panel...", 4)
 	pcall(uiSendTestEvent, "WBOTH")
 end
 
 function WPAINEL_AtualizarTick()
 	if WPAINEL.atual and WPAINEL.t >= WPAINEL.atual then
-		WPAINEL.atual = nil
-		WPAINEL_Aviso("Not updated: open the new WBOT.bat and click again", 12)
+		-- v3.29 (print do usuario: desenho da v3.28 com o codigo da v3.25b): a 2a carga do XML so reaplica o desenho na tela
+		-- que ja existe (como na janela do jogo, v3.15) e o Lua novo nunca rodava. O codigo entra por aqui.
+		local antes, dir = WCONTA_VERSAO, WCONTA_DIR or "ui/"
+		WPAINEL.atual, WPAINEL.cache = nil, {}
+		local ok, e = pcall(dofile, dir .. "frm_wbot_contas.lua")
+		if ok then ok, e = pcall(dofile, dir .. "frm_wbot_painel.lua") end
+		if not ok then
+			WCONTA_Log("teams panel: update failed: " .. string.sub(tostring(e), 1, 120))
+			WPAINEL_Aviso("Not updated: close this client and open another", 15)
+		else
+			WCONTA_Log("teams panel: updated v" .. tostring(antes) .. " -> v" .. tostring(WCONTA_VERSAO))
+			WPAINEL_Aviso((antes == WCONTA_VERSAO) and ("This is the newest version in the folder: v" .. antes) or ("Panel updated to v" .. tostring(WCONTA_VERSAO)), 10)
+		end
+		return
 	end
 	if WPAINEL.t < (WPAINEL.proxVer or 0) then return end      -- versao nova na pasta
 	WPAINEL.proxVer = WPAINEL.t + 10
@@ -1385,6 +1423,11 @@ function WPAINEL_DesenharTime(k)
 	WPAINEL_T(t .. "n", T and (num .. ". " .. T.nome) or "")
 	WPAINEL_TV(t .. "v", T == nil and "Empty: + New team" or "")
 	for _, b in ipairs({"a", "e"}) do WPAINEL_V("btWPt" .. k .. b, T) end
+	WPAINEL_V("cbWPt" .. k .. "v", T); WPAINEL_V(t .. "va", T)
+	if T then
+		local cb = WPAINEL_W("cbWPt" .. k .. "v").w
+		pcall(function() cb:SetChecked(WPAINEL_EhAtivo(T)) end)
+	end
 	local dentro, tenta, soma, com, fada, mundo = 0, 0, 0, 0, false, nil
 	local tank = false
 	local ruins = {}

@@ -1,7 +1,7 @@
 <Widget Location="0,0,1,1" Name="wbWConta" ClipChildren="false" MouseEvent="false" Pick="false" Show="true">
 <Form Inherit="NoTitleBarForm" Location="0,0,170,460" Name="frmWC" Show="false">
 <Label BackgroundColor="#C0000000" Inherit="" Location="0,0,170,460" Name="lbWCf" Show="true" />
-<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v3.26" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" Location="2,4,140,20" Name="lbWCt" Show="true" Text="Accounts  WBOT v3.30" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="144,4,22,20" Name="btWCmin" Show="true" Text="-"><Scripts><OnLClick>WCONTA_Minimizar(true)</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="6,28,50,20" Name="btWCadd" Show="true" Text="Add"><Scripts><OnLClick>WCONTA_Adicionar()</OnLClick></Scripts></Button>
 <Button Inherit="PushButton" Location="58,28,52,20" Name="btWCref" Show="true" Text="Refresh"><Scripts><OnLClick>WCONTA_Atualizar()</OnLClick></Scripts></Button>
@@ -63,7 +63,7 @@
 </Form>
 <Form Inherit="NoTitleBarForm" Location="0,0,170,26" Name="frmWCm" Show="false">
 <Label BackgroundColor="#C0000000" Inherit="" Location="0,0,110,26" Name="lbWCmf" Show="true" />
-<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v3.26" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
+<Label AlignCol="CENTER" AlignLine="CENTER" Location="2,3,140,20" Name="lbWCmt" Show="true" Text="Accounts  WBOT v3.30" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="144,3,22,20" Name="btWCmax" Show="true" Text="+"><Scripts><OnLClick>WCONTA_Minimizar(false)</OnLClick></Scripts></Button>
 </Form>
 <!-- painel de times (painel_xml.py) -->
@@ -388,7 +388,9 @@
 <Label Inherit="" Location="596,185,380,16" Name="lbWPt1w" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
 <Button Inherit="" Location="592,184,386,17" Name="arWPw1" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_ListaAbrir(1)</OnLClick><OnHint>self:SetHintText('What the team does by itself after entering. Click to edit')</OnHint></Scripts></Button>
 <Label Inherit="" Location="596,200,380,16" Name="lbWPt1r" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
-<Button Inherit="PushButton" Location="592,216,312,20" Name="btWPt1a" Show="true" Text="ENTER TEAM"><Scripts><OnLClick>WPAINEL_TimeEntrar(1)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="592,216,206,20" Name="btWPt1a" Show="true" Text="ENTER TEAM"><Scripts><OnLClick>WPAINEL_TimeEntrar(1)</OnLClick></Scripts></Button>
+<CheckButton Inherit="DefaultChkBtn" Location="804,216,20,20" Name="cbWPt1v" Show="false"><Scripts><OnLClick>WPAINEL_TimeAtivar(1, self)</OnLClick></Scripts></CheckButton>
+<Label Inherit="" Location="826,218,80,18" Name="lbWPt1va" Show="false" MouseEvent="false" Pick="false" Text="Active team" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="908,216,68,20" Name="btWPt1e" Show="true" Text="Edit"><Scripts><OnLClick>WPAINEL_TimeEditar(1)</OnLClick></Scripts></Button>
 <Label Inherit="bg3" Location="574,246,412,202" Name="lbWPt2f" Show="true" />
 <Label BackgroundColor="#FF286EDC" Inherit="" Location="580,253,6,188" Name="lbWPt2c1" Show="false" MouseEvent="false" Pick="false" />
@@ -479,7 +481,9 @@
 <Label Inherit="" Location="596,391,380,16" Name="lbWPt2w" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FF90C0FF" TextFont="$L:1$" TextSize="11" />
 <Button Inherit="" Location="592,390,386,17" Name="arWPw2" Show="true" MouseEvent="true"><Scripts><OnLClick>WPAINEL_ListaAbrir(2)</OnLClick><OnHint>self:SetHintText('What the team does by itself after entering. Click to edit')</OnHint></Scripts></Button>
 <Label Inherit="" Location="596,406,380,16" Name="lbWPt2r" Show="true" MouseEvent="false" Pick="false" Text="" TextColor="#FFA0A0A0" TextFont="$L:1$" TextSize="11" />
-<Button Inherit="PushButton" Location="592,422,312,20" Name="btWPt2a" Show="true" Text="ENTER TEAM"><Scripts><OnLClick>WPAINEL_TimeEntrar(2)</OnLClick></Scripts></Button>
+<Button Inherit="PushButton" Location="592,422,206,20" Name="btWPt2a" Show="true" Text="ENTER TEAM"><Scripts><OnLClick>WPAINEL_TimeEntrar(2)</OnLClick></Scripts></Button>
+<CheckButton Inherit="DefaultChkBtn" Location="804,422,20,20" Name="cbWPt2v" Show="false"><Scripts><OnLClick>WPAINEL_TimeAtivar(2, self)</OnLClick></Scripts></CheckButton>
+<Label Inherit="" Location="826,424,80,18" Name="lbWPt2va" Show="false" MouseEvent="false" Pick="false" Text="Active team" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="12" />
 <Button Inherit="PushButton" Location="908,422,68,20" Name="btWPt2e" Show="true" Text="Edit"><Scripts><OnLClick>WPAINEL_TimeEditar(2)</OnLClick></Scripts></Button>
 <Label Inherit="bg3" Location="574,452,412,116" Name="lbWPd" Show="true" />
 <Button Inherit="PushButton" Location="592,462,110,22" Name="btWPn1" Show="true" Text="+ New team"><Scripts><OnLClick>WPAINEL_TimeNovo()</OnLClick></Scripts></Button>
@@ -632,8 +636,8 @@
 </Form>
 <!-- fim do painel de times -->
 <Scripts><OnUpdate Timer="200">
-if self.wcGer == nil then
-WCONTA_GER = (WCONTA_GER or 0) + 1; self.wcGer = WCONTA_GER
+if self.wcGer == nil or self.wcVer ~= "@VER@" then
+WCONTA_GER = (WCONTA_GER or 0) + 1; self.wcGer = WCONTA_GER; self.wcVer = "@VER@"
 WCONTA_DIR = "@DIR@"; pcall(dofile, "@LUA@"); pcall(dofile, "@DIR@frm_wbot_painel.lua")
 end
 if self.wcGer ~= WCONTA_GER then for _, n in ipairs({"frmWC", "frmWCm", "frmWP", "frmWPm"}) do local f = SAPI.GetChild(self, n); if f then f:Hide() end end; self:Hide(); return end

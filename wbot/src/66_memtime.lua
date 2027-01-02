@@ -234,6 +234,7 @@ function WBOT_TMemDesarmar(T)
 	end
 end
 
+WBOT_TMEM_ATIVO = 7200      -- s que o clique em "Active team" espera o personagem sair da cave
 function WBOT_TMemTick(agora)
 	local eu = WBOT_CfgNome and WBOT_CfgNome()
 	if eu == nil or not (os and os.time) then return end
@@ -257,7 +258,9 @@ function WBOT_TMemTick(agora)
 	if P and P.chama ~= "" and T.chamaP ~= P.chama then     -- clique novo no painel: quem tinha saido na mao volta a ser chamado
 		T.saiu, T.ruim, T.tinha, T.decide = nil, nil, nil, nil
 		if s - tonumber(P.chama) < 60 then T.trocaAte = agora + 25 end      -- v3.7: e quem esta noutro time sai dele
-		T.chamaP = P.chama
+		-- v3.28: time ativo: espera sair da cave; vale ate o time ficar certo uma vez
+		if WBOT_PTAtivo(P) and s - tonumber(P.chama) < WBOT_TMEM_ATIVO then T.trocaAte = agora + WBOT_TMEM_ATIVO end
+		T.chamaP, T.esperaCave, T.mistoT = P.chama, nil, nil
 	end
 	local M = WBOT_ReconMembros()
 	WBOT_TMemLerTodos(agora, V, M)
@@ -278,6 +281,7 @@ function WBOT_TMemTick(agora)
 		pcall(WBOT_TMemGuardar, agora, T, eu, M, capitao)
 		V = P or WBOT_TMemLer()
 		if P then WBOT_PTTick(agora, P, eu, M, capitao) end
+		if T.trocaAte and WBOT_PTAtivo(P) and not WBOT_PTDeFora(P, M) and (eu == P.lider or WBOT_ReconAcha(M, P.lider)) then T.trocaAte = nil end
 		if P and T.trocaAte and agora < T.trocaAte and WBOT_PTTimeErrado(agora, P, eu, M, capitao) then
 			if agora >= (T.trocaProx or 0) then
 				T.trocaProx = agora + 5

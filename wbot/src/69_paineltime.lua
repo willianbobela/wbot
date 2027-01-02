@@ -10,6 +10,9 @@
 -- v3.7 (pedido do usuario, 30/12: "por que eles nao estao dando team quando logam?"): quem esta num time do wbot_times.txt e
 -- entrou de outro jeito (volta de queda, login na mao, ja estava no jogo) tambem vale, com chama e acao vazias: so forma o
 -- time, sem mexer no bot nem na lideranca. id "-" = "Enter alone": sem time do painel. acao "0" = so o botao "Form team".
+-- v3.28 (pedido do usuario, 01/01: "tornar team ativo... que eles saiam do time atual que estao e entrem nesse novo"): caixa
+-- "Active team": acao = hora + "a": sai do time em que houver alguem de fora (dentro de cave, so depois de sair dela) e
+-- segue o lider novo, sem comecar a lista "On start".
 -- O time do painel vale no lugar da Team memory (66_memtime faz os convites, o aceite e o Free): o lider do painel chama;
 -- quem segue liga o Follow nele depois de estar no time com ele, uma vez por clique. O lider fica parado.
 WBOT_PT_RELER = 2
@@ -142,6 +145,7 @@ function WBOT_PTTick(agora, P, eu, M, capitao)
 	if P.acaoT == "" or WBOT_GetCfg("WBotPTFeito") == P.acaoT then return end
 	if eu == P.lider or not P.segueLider then
 		WBOT_SetCfg("WBotPTFeito", P.acaoT)
+		if WBOT_PTAtivo(P) then WBOT_PTLiderNovo(agora, P, eu) end      -- seguia o lider do time antigo
 		return
 	end
 	if L == nil or not L.online or capitao ~= P.lider then return end
@@ -173,10 +177,19 @@ function WBOT_PassarLider(i)
 	WBOT_Log("RECON leader button: giving the leadership to " .. nome)
 end
 
+function WBOT_PTAtivo(P) return P ~= nil and string.sub(P.acaoT or "", -1) == "a" end
+
+-- v3.28: alguem do time em que estou nao e do time do painel
+function WBOT_PTDeFora(P, M)
+	for _, m in ipairs(M) do if WBOT_TMemAcha(P.lista, m.nome) == nil then return true end end
+	return false
+end
+
 -- v3.7: clique em "Form team" / ENTER TEAM com o pessoal espalhado: estou no time errado? (nunca dentro de cave)
 function WBOT_PTTimeErrado(agora, P, eu, M, capitao)
-	if WBOT_ReconAcha(M, P.lider) then return false end
-	local fora = capitao ~= eu and WBOT_TMemAcha(P.lista, capitao) == nil      -- o capitao e de fora do time do painel
+	local misto = WBOT_PTAtivo(P) and WBOT_PTDeFora(P, M)      -- v3.28: time ativo: os de fora ocupam as vagas
+	if not misto and WBOT_ReconAcha(M, P.lider) then return false end
+	local fora = misto or capitao ~= eu and WBOT_TMemAcha(P.lista, capitao) == nil      -- o capitao e de fora do time do painel
 	-- v3.23: ou esta salvo nos dois times, mas joga pelo outro
 	local oc = capitao ~= eu and WBOT_TMemOutro(agora, capitao)
 	if oc and oc.time and oc.time ~= P.id then fora = true end
@@ -185,6 +198,21 @@ function WBOT_PTTimeErrado(agora, P, eu, M, capitao)
 		fora = o ~= nil and o.estado == 2                                     -- o lider ja tem outro time
 	end
 	if not fora then return false end
+	-- v3.28: quem me segue, vai para o mesmo time e ainda esta na cave ficaria preso la sem ninguem para seguir: espero ele sair
+	if misto then
+		for _, s in ipairs(WBOT_GqSeguidores(agora)) do
+			local _, pos = WBOT_FollowLerLuta(agora, s.nome)
+			if WBOT_TMemAcha(P.lista, s.nome) and pos and (WBOT_FollowEhCave(pos[1]) or WBOT_FollowNaCave(pos[1])) then
+				WBOT_TMEM.esperaCave = WBOT_TMEM.esperaCave or agora
+				if agora - WBOT_TMEM.esperaCave < 600 then return false end
+			end
+		end
+	end
+	-- a 1a leitura do arquivo de quem me segue so registra: confere por 4 s antes de sair
+	if misto then
+		WBOT_TMEM.mistoT = WBOT_TMEM.mistoT or agora
+		if agora - WBOT_TMEM.mistoT < 4 then return false end
+	end
 	local c = WBOT_Posicao()
 	return c ~= nil and not WBOT_FollowEhCave(c) and not WBOT_FollowNaCave(c)
 end

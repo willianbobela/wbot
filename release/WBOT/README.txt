@@ -1,4 +1,4 @@
-WBOT - built-in auto-hunt for Talisman Online clients (v3.26, work in progress)
+WBOT - built-in auto-hunt for Talisman Online clients (v3.30)
 ===========================================================================
 
 Requirements
@@ -10,63 +10,31 @@ Requirements
 - Windows 10 or newer: nothing to install, a portable Python 3.14 comes in the "python" folder.
   Older Windows (7/8): install Python 3 from python.org; WBOT.bat uses it automatically.
 
-Changes in v2.199
-- Fix: the test commands -wt1/-wt2/-wt3 (and the Re-Login button) did not work in v2.198 (the official client has no Lua "debug" library).
-- Enter the world again after updating, then try the commands.
+Changes in v3.30
+- Warehouse: an item is put on a stored stack only if the whole stack from the bag fits (maximum of the item). If not, it goes to the first empty slot, lowest number first. Before, the bot kept trying the same stack and left the item in the bag.
 
-Changes in v2.198
-- Diagnostic commands to find why loading the WBOT disconnects (since 12/12 22:10): -wt1, -wt2, -wt3. Each writes ui/wbot_diag.txt.
-- They work after entering the world with this version (relog first).
+Changes in v3.29
+- Teams panel: "Update panel" now really loads the new version (it only refreshed the drawing). Coming from an older version, close the client that shows the panel and open another one once.
 
-Changes in v2.197
-- White Horse is kicking the extra characters of this PC about 1 minute after they enter the game, with or without the bot (only the first one stays). This is the server, not the bot.
-- WBOT.bat no longer reopens a client in a loop: after 2 drops in a row less than 150 s after entering, it stops reopening that account.
-- Run the new WBOT.bat.
+Changes in v3.28
+- Teams panel: new "Active team" box on each team. Check it and the Windows taskbar groups those characters; in the game they leave the team they are in and join this one, following its leader. Who is inside a cave changes after leaving it.
 
-Changes in v2.196
-- After a drop inside the game the official client closes. WBOT.bat now opens a new client for the same account, enters the same world and character, and the bot starts again as it was (up to 5 times per account in 30 min). Needs the account password saved in the Accounts list.
-- Run the new WBOT.bat.
+Changes in v3.27
+- New "Guilds" tab: ranking of guild activity. WBOT reads the game's guild ranking once per hour and shows who gained more prosperity in the last day, 3 days, 7 days or since the first reading, the gain per day and when each guild last gained.
 
-Changes in v2.195
-- Fixed: after reopening WBOT.bat, a drop at the world list stopped with "no saved password for None". WBOT.bat now remembers which account each open client is using (ui/wbot_clientes.txt).
-- Run the new WBOT.bat.
-
-Changes in v2.194
-- Fixed: the client dropped when typing -wbotr (or -wbot) right after entering the world. The chat hook is now removed as soon as you enter the world, and -wbot/-wbotr are caught without it.
-- Fixed: after a drop, the reconnect could go to the wrong world (the one highlighted on the list instead of the one the bot chose).
-- Run the new WBOT.bat.
-
-Changes in v2.193
-- World list: the Ok is clicked in under 1 s (it took about 4 s).
-- "Connecting to the server, please wait a moment (N)": if the client is not in the queue or on the character screen after 18 s, the bot presses Cancel and chooses the world + Ok again, until it gets in.
-- Run the new WBOT.bat.
-
-Changes in v2.192
-- Disconnect fix: clients that were already in the game when WBOT.bat was opened now reconnect too (the account is found from the character name).
-- The "Connection interrupted" box is now confirmed by the game itself (the background Enter did not close it).
-- Run the new WBOT.bat.
-
-Changes in v2.191
-- Disconnect in the game ("Connection interrupted"): the client logs in again by itself with the saved password, keeps trying until it gets in (login queue, busy server) and starts the bot again exactly as it was (Start, quests or route). If the bot was stopped, it stays stopped.
-- If the team leader dropped, whoever became leader gives the leadership back when he returns (or invites him again if he left the team).
-- Run the new WBOT.bat.
-
-Changes in v2.190
-- Follow ("Take leader's quests"): followers now take a quest only after the followed character accepts it (before, opening the quest window was enough).
-
-Changes in v3.26:
+Changes in v3.26
 - Snake Cave guild quest / chosen bosses: the team now always kills the mobs standing on the way back from the entrance (two Jungle Boas in the corridor, and the ghosts before the Ghost Wind Tao), so who dies can run back.
 
-Changes in v3.25:
+Changes in v3.25
 - Fixed a freeze of the client ("not responding", closed by WBOT.bat after 90 s), mostly while fighting or opening bodies.
 
-Changes in v3.24:
+Changes in v3.24
 - Quest tab: one Start button for each kind of quest: my quests (the checked ones), dailies, new quests (route) and reputation / repeatable. Each one does only its own quests. Only the running one shows Stop; clicking another one switches.
 - Start reputation: does the repeatable quests over and over, and goes back to the NPC if it lost them.
 - If there is nothing to do, the bot says why in the chat instead of just hunting.
 - Team: the leader no longer waits for members on quests the leader did not check (it stayed hunting around for 5 minutes).
 
-Changes in v3.23:
+Changes in v3.23
 - Teams panel: a character saved in more than one team always goes to the team you opened (window title, taskbar and in-game team).
 - "TEAM 17" is always number 17, even after another team is deleted.
 - On the other teams' cards the character shows "in TEAM 17" while it plays there.
@@ -104,7 +72,9 @@ Changes in v3.16
 - Open the new WBOT.bat.
 
 Changes in v3.15
-
+- Quest tab: new box "Moon Dragon Village" (daily quests, level 61+). The bot takes the 5 "Find..." quests at the Bulletin Board, does them all and delivers them.
+- Quest tab reorganized; quest kinds and blocked NPCs moved to "Filters / NPCs".
+- -wbotr / Reload bot: the WBOT window stays open, in the same tab.
 
 Changes in v3.14
 - No Fay in the team: after 2 deaths (or 3 minutes without filling HP) the team only leaves the cave to buy potions when someone has less than half of "Quantity per potion". Otherwise it keeps going and everybody refills after the cave.
@@ -117,7 +87,8 @@ Changes in v3.13
 - Reload the bot on all team members.
 
 Changes in v3.12
-
+- Quest tab: new "BLOCKED NPCS" list. "Block target" blocks the selected NPC; "Block route" blocks where the bot is going right now.
+- Flower Faerie (friendship quests): only in a team with someone from your friend list.
 
 Changes in v3.11
 - After a disconnect (or a bot reload), a character that was following goes back to following. It no longer starts the cave mode that was checked in the Caves tab.
@@ -191,6 +162,50 @@ Changes in v3.0
 - Windows taskbar: one group per team, with a coloured number (can be turned off).
 - "Original login" shows the game login again. Without WBOT.bat the original login is used.
 - Close the old WBOT.bat and open the new one before opening the clients.
+
+Changes in v2.199
+- Fix: the test commands -wt1/-wt2/-wt3 (and the Re-Login button) did not work in v2.198 (the official client has no Lua "debug" library).
+- Enter the world again after updating, then try the commands.
+
+Changes in v2.198
+- Diagnostic commands to find why loading the WBOT disconnects (since 12/12 22:10): -wt1, -wt2, -wt3. Each writes ui/wbot_diag.txt.
+- They work after entering the world with this version (relog first).
+
+Changes in v2.197
+- White Horse is kicking the extra characters of this PC about 1 minute after they enter the game, with or without the bot (only the first one stays). This is the server, not the bot.
+- WBOT.bat no longer reopens a client in a loop: after 2 drops in a row less than 150 s after entering, it stops reopening that account.
+- Run the new WBOT.bat.
+
+Changes in v2.196
+- After a drop inside the game the official client closes. WBOT.bat now opens a new client for the same account, enters the same world and character, and the bot starts again as it was (up to 5 times per account in 30 min). Needs the account password saved in the Accounts list.
+- Run the new WBOT.bat.
+
+Changes in v2.195
+- Fixed: after reopening WBOT.bat, a drop at the world list stopped with "no saved password for None". WBOT.bat now remembers which account each open client is using (ui/wbot_clientes.txt).
+- Run the new WBOT.bat.
+
+Changes in v2.194
+- Fixed: the client dropped when typing -wbotr (or -wbot) right after entering the world. The chat hook is now removed as soon as you enter the world, and -wbot/-wbotr are caught without it.
+- Fixed: after a drop, the reconnect could go to the wrong world (the one highlighted on the list instead of the one the bot chose).
+- Run the new WBOT.bat.
+
+Changes in v2.193
+- World list: the Ok is clicked in under 1 s (it took about 4 s).
+- "Connecting to the server, please wait a moment (N)": if the client is not in the queue or on the character screen after 18 s, the bot presses Cancel and chooses the world + Ok again, until it gets in.
+- Run the new WBOT.bat.
+
+Changes in v2.192
+- Disconnect fix: clients that were already in the game when WBOT.bat was opened now reconnect too (the account is found from the character name).
+- The "Connection interrupted" box is now confirmed by the game itself (the background Enter did not close it).
+- Run the new WBOT.bat.
+
+Changes in v2.191
+- Disconnect in the game ("Connection interrupted"): the client logs in again by itself with the saved password, keeps trying until it gets in (login queue, busy server) and starts the bot again exactly as it was (Start, quests or route). If the bot was stopped, it stays stopped.
+- If the team leader dropped, whoever became leader gives the leadership back when he returns (or invites him again if he left the team).
+- Run the new WBOT.bat.
+
+Changes in v2.190
+- Follow ("Take leader's quests"): followers now take a quest only after the followed character accepts it (before, opening the quest window was enough).
 
 Changes in v2.290
 - Login screen: "New panel (test)" button at the end of the Accounts list. Shows the saved character in 3D, turning, before the queue.

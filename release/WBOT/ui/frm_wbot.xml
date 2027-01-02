@@ -633,7 +633,7 @@
     </Form>
     <Form Inherit="NoTitleBarForm" Location="180,120,990,480" MouseEvent="true" MouseMove="true" Movable="true" Name="frmWBot" ClipChildren="false" Pick="false" Show="false" Size="990,480">
       <Label BackgroundColor="#A0000000" Inherit="" Location="0,0,990,480" Name="lbFundo" Show="true" />
-      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v3.26">
+      <Button AlignCol="CENTER" AlignLine="CENTER" DragOut="true" Location="856,4,76,22" MouseEvent="true" MouseMove="true" Name="btTitulo" Show="true" Text="WBOT v3.30">
         <BackgroundImage Blend="true" File="tz_012" Source="366,368,147,24" />
         <Scripts>
           <OnLDown>WBOT_Arrastar_Inicio(self)</OnLDown>
@@ -670,69 +670,74 @@
       <EditBox AutoScrollV="false" EnableInput="false" Inherit="" Location="0,0,200,20" Name="ebChatLer" Show="false" />
       <EditBox AutoScrollV="false" EnableInput="false" Inherit="" Location="0,0,600,20" Name="ebCardDica" Show="false" />
       <Label BackgroundColor="#40384050" Inherit="" Location="8,32,110,440" Name="lbAbasFundo" Show="true" />
-      <Button Inherit="PushButton" Location="14,40,98,30" Name="btAbaQuest" Show="true" Text="Quest">
+      <Button Inherit="PushButton" Location="14,40,98,28" Name="btAbaQuest" Show="true" Text="Quest">
         <Scripts>
           <OnLClick>WBOT_Pagina('quest');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,73,98,30" Name="btAbaTeam" Show="true" Text="Team">
+      <Button Inherit="PushButton" Location="14,71,98,28" Name="btAbaTeam" Show="true" Text="Team">
         <Scripts>
           <OnLClick>WBOT_Pagina('team');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,106,98,30" Name="btAbaLoot" Show="true" Text="Loot">
+      <Button Inherit="PushButton" Location="14,102,98,28" Name="btAbaLoot" Show="true" Text="Loot">
         <Scripts>
           <OnLClick>WBOT_Pagina('loot');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,139,98,30" Name="btAbaFay" Show="true" Text="Fay">
+      <Button Inherit="PushButton" Location="14,133,98,28" Name="btAbaFay" Show="true" Text="Fay">
         <Scripts>
           <OnLClick>WBOT_Pagina('fay');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,172,98,30" Name="btAbaCaves" Show="true" Text="Caves">
+      <Button Inherit="PushButton" Location="14,164,98,28" Name="btAbaCaves" Show="true" Text="Caves">
         <Scripts>
           <OnLClick>WBOT_Pagina('caves');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,205,98,30" Name="btAbaHell" Show="true" Text="Hell Print">
+      <Button Inherit="PushButton" Location="14,195,98,28" Name="btAbaHell" Show="true" Text="Hell Print">
         <Scripts>
           <OnLClick>WBOT_Pagina("hell");</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,238,98,30" Name="btAbaTrava" Show="true" Text="Attack">
+      <Button Inherit="PushButton" Location="14,226,98,28" Name="btAbaTrava" Show="true" Text="Attack">
         <Scripts>
           <OnLClick>WBOT_Pagina('trava');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,271,98,30" Name="btAbaEnc" Show="true" Text="Enhance">
+      <Button Inherit="PushButton" Location="14,257,98,28" Name="btAbaEnc" Show="true" Text="Enhance">
         <Scripts>
           <OnLClick>WBOT_Pagina('enc');</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,304,98,30" Name="btAbaGear" Show="true" Text="Gear">
+      <Button Inherit="PushButton" Location="14,288,98,28" Name="btAbaGear" Show="true" Text="Gear">
         <Scripts>
           <OnLClick>WBOT_Pagina("gear");</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,337,98,30" Name="btAbaCam" Show="true" Text="Camera">
+      <Button Inherit="PushButton" Location="14,319,98,28" Name="btAbaCam" Show="true" Text="Camera">
         <Scripts>
           <OnLClick>WBOT_CameraLivre();</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,370,98,30" Name="btAbaBest" Show="true" Text="Bestiary">
+      <Button Inherit="PushButton" Location="14,350,98,28" Name="btAbaBest" Show="true" Text="Bestiary">
         <Scripts>
           <OnLClick>WBOT_Pagina("best");</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,403,98,30" Name="btAbaSave" Show="true" Text="Save">
+      <Button Inherit="PushButton" Location="14,381,98,28" Name="btAbaSave" Show="true" Text="Save">
         <Scripts>
           <OnLClick>WBOT_Pagina("save");</OnLClick>
         </Scripts>
       </Button>
-      <Button Inherit="PushButton" Location="14,436,98,30" Name="btAbaCyc" Show="true" Text="Cyclopedia">
+      <Button Inherit="PushButton" Location="14,412,98,28" Name="btAbaCyc" Show="true" Text="Cyclopedia">
         <Scripts>
           <OnLClick>WBOT_Pagina("cyc");</OnLClick>
+        </Scripts>
+      </Button>
+      <Button Inherit="PushButton" Location="14,443,98,28" Name="btAbaGRank" Show="true" Text="Guilds">
+        <Scripts>
+          <OnLClick>WBOT_Pagina("grank");</OnLClick>
         </Scripts>
       </Button>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbQuest" Pick="true" Show="false">
@@ -4360,6 +4365,177 @@
         <Button Inherit="" Location="316,414,20,20" MouseEvent="true" Name="btBsDi6" Show="true">
         </Button>
         <Label Inherit="" Location="340,415,272,20" Name="lbBsDt6" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+      </Widget>
+      <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbGRank" Pick="true" Show="false">
+        <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagGr" Show="true" />
+        <Label BackgroundColor="#40384050" Inherit="" Location="4,64,612,336" Name="lbGrSec" Show="true" />
+        <Label Inherit="" Location="10,6,260,20" Name="lbGrTit" Show="true" Text="Guild activity (prosperity gained)" TextColor="#FFFFC060" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="282,4,80,24" Name="btGrP1" Show="true" Text="Last day">
+          <Scripts>
+            <OnLClick>WBOT_GRankPeriodo(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="366,4,80,24" Name="btGrP2" Show="true" Text="3 days">
+          <Scripts>
+            <OnLClick>WBOT_GRankPeriodo(2);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="450,4,80,24" Name="btGrP3" Show="true" Text="7 days">
+          <Scripts>
+            <OnLClick>WBOT_GRankPeriodo(3);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="534,4,80,24" Name="btGrP4" Show="true" Text="All">
+          <Scripts>
+            <OnLClick>WBOT_GRankPeriodo(4);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label Inherit="" Location="10,36,600,20" Name="lbGrDe" Show="true" Text="" TextColor="#FF80E0FF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,68,24,20" Name="lbGrTN" Show="true" Text="#" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,68,132,20" Name="lbGrTG" Show="true" Text="Guild" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,68,24,20" Name="lbGrTL" Show="true" Text="Lv" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,68,78,20" Name="lbGrTP" Show="true" Text="Prosperity" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,68,82,20" Name="lbGrTD" Show="true" Text="Gain" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,68,62,20" Name="lbGrTM" Show="true" Text="Per day" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,68,80,20" Name="lbGrTU" Show="true" Text="Last gain" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,68,94,20" Name="lbGrTC" Show="true" Text="Leader" TextColor="#FFFFFF40" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,91,24,20" Name="lbGrN1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,91,132,20" Name="lbGrG1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,91,24,20" Name="lbGrL1" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,91,78,20" Name="lbGrP1" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,91,82,20" Name="lbGrD1" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,91,62,20" Name="lbGrM1" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,91,80,20" Name="lbGrU1" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,91,94,20" Name="lbGrC1" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,111,24,20" Name="lbGrN2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,111,132,20" Name="lbGrG2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,111,24,20" Name="lbGrL2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,111,78,20" Name="lbGrP2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,111,82,20" Name="lbGrD2" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,111,62,20" Name="lbGrM2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,111,80,20" Name="lbGrU2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,111,94,20" Name="lbGrC2" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,131,24,20" Name="lbGrN3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,131,132,20" Name="lbGrG3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,131,24,20" Name="lbGrL3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,131,78,20" Name="lbGrP3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,131,82,20" Name="lbGrD3" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,131,62,20" Name="lbGrM3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,131,80,20" Name="lbGrU3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,131,94,20" Name="lbGrC3" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,151,24,20" Name="lbGrN4" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,151,132,20" Name="lbGrG4" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,151,24,20" Name="lbGrL4" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,151,78,20" Name="lbGrP4" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,151,82,20" Name="lbGrD4" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,151,62,20" Name="lbGrM4" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,151,80,20" Name="lbGrU4" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,151,94,20" Name="lbGrC4" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,171,24,20" Name="lbGrN5" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,171,132,20" Name="lbGrG5" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,171,24,20" Name="lbGrL5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,171,78,20" Name="lbGrP5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,171,82,20" Name="lbGrD5" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,171,62,20" Name="lbGrM5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,171,80,20" Name="lbGrU5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,171,94,20" Name="lbGrC5" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,191,24,20" Name="lbGrN6" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,191,132,20" Name="lbGrG6" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,191,24,20" Name="lbGrL6" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,191,78,20" Name="lbGrP6" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,191,82,20" Name="lbGrD6" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,191,62,20" Name="lbGrM6" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,191,80,20" Name="lbGrU6" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,191,94,20" Name="lbGrC6" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,211,24,20" Name="lbGrN7" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,211,132,20" Name="lbGrG7" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,211,24,20" Name="lbGrL7" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,211,78,20" Name="lbGrP7" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,211,82,20" Name="lbGrD7" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,211,62,20" Name="lbGrM7" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,211,80,20" Name="lbGrU7" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,211,94,20" Name="lbGrC7" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,231,24,20" Name="lbGrN8" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,231,132,20" Name="lbGrG8" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,231,24,20" Name="lbGrL8" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,231,78,20" Name="lbGrP8" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,231,82,20" Name="lbGrD8" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,231,62,20" Name="lbGrM8" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,231,80,20" Name="lbGrU8" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,231,94,20" Name="lbGrC8" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,251,24,20" Name="lbGrN9" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,251,132,20" Name="lbGrG9" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,251,24,20" Name="lbGrL9" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,251,78,20" Name="lbGrP9" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,251,82,20" Name="lbGrD9" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,251,62,20" Name="lbGrM9" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,251,80,20" Name="lbGrU9" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,251,94,20" Name="lbGrC9" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,271,24,20" Name="lbGrN10" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,271,132,20" Name="lbGrG10" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,271,24,20" Name="lbGrL10" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,271,78,20" Name="lbGrP10" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,271,82,20" Name="lbGrD10" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,271,62,20" Name="lbGrM10" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,271,80,20" Name="lbGrU10" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,271,94,20" Name="lbGrC10" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,291,24,20" Name="lbGrN11" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,291,132,20" Name="lbGrG11" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,291,24,20" Name="lbGrL11" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,291,78,20" Name="lbGrP11" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,291,82,20" Name="lbGrD11" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,291,62,20" Name="lbGrM11" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,291,80,20" Name="lbGrU11" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,291,94,20" Name="lbGrC11" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,311,24,20" Name="lbGrN12" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,311,132,20" Name="lbGrG12" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,311,24,20" Name="lbGrL12" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,311,78,20" Name="lbGrP12" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,311,82,20" Name="lbGrD12" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,311,62,20" Name="lbGrM12" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,311,80,20" Name="lbGrU12" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,311,94,20" Name="lbGrC12" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,331,24,20" Name="lbGrN13" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,331,132,20" Name="lbGrG13" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,331,24,20" Name="lbGrL13" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,331,78,20" Name="lbGrP13" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,331,82,20" Name="lbGrD13" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,331,62,20" Name="lbGrM13" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,331,80,20" Name="lbGrU13" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,331,94,20" Name="lbGrC13" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,351,24,20" Name="lbGrN14" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,351,132,20" Name="lbGrG14" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,351,24,20" Name="lbGrL14" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,351,78,20" Name="lbGrP14" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,351,82,20" Name="lbGrD14" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,351,62,20" Name="lbGrM14" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,351,80,20" Name="lbGrU14" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,351,94,20" Name="lbGrC14" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="8,371,24,20" Name="lbGrN15" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="40,371,132,20" Name="lbGrG15" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="172,371,24,20" Name="lbGrL15" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="200,371,78,20" Name="lbGrP15" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="282,371,82,20" Name="lbGrD15" Show="true" Text="" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Label AlignCol="RIGHT" Inherit="" Location="368,371,62,20" Name="lbGrM15" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="440,371,80,20" Name="lbGrU15" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="522,371,94,20" Name="lbGrC15" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Label Inherit="" Location="10,408,400,20" Name="lbGrMsg" Show="true" Text="" TextColor="#FFC8C8C8" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="420,406,28,24" Name="btGrAnt" Show="true" Text="&lt;">
+          <Scripts>
+            <OnLClick>WBOT_GRankPag(-1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Label AlignCol="CENTER" Inherit="" Location="450,409,36,20" Name="lbGrPag" Show="true" Text="1/1" TextColor="#FFFFFFFF" TextFont="$L:1$" TextSize="13" />
+        <Button Inherit="PushButton" Location="488,406,28,24" Name="btGrProx" Show="true" Text="&gt;">
+          <Scripts>
+            <OnLClick>WBOT_GRankPag(1);</OnLClick>
+          </Scripts>
+        </Button>
+        <Button Inherit="PushButton" Location="520,406,94,24" Name="btGrLer" Show="true" Text="Update now">
+          <Scripts>
+            <OnLClick>WBOT_GRankClique();</OnLClick>
+          </Scripts>
+        </Button>
       </Widget>
       <Widget Location="124,32,620,440" MouseEvent="true" MouseMove="true" Name="wbSave" Pick="true" Show="false">
         <Label BackgroundColor="#60101418" Inherit="" Location="0,0,620,440" Name="lbPagSv" Show="true" />

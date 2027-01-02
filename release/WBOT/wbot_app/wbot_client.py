@@ -917,6 +917,8 @@ def xml_contas(pasta):
     lua = caminho_curto(lua).replace(os.sep, "/")
     d = lua[:lua.rindex("/") + 1]
     x = re.sub(rb"<!--.*?-->", b"", x, flags=re.S)
+    # v3.29: @VER@ muda a cada patch: se o jogo trocar o OnUpdate ao reaplicar o XML ("Update panel"), o Lua novo roda
+    x = x.replace(b"@VER@", str(int(time.time())).encode())
     return x.replace(b"@DIR@", d.encode()).replace(b"@LUA@", lua.encode()).strip() + b"\0"
 
 
@@ -1736,6 +1738,106 @@ def abrir_client(pasta, linha):
         return None
 
 
+class DiarioInternet(threading.Thread):
+    """v3.16 (usuario: "to ficando revoltado com esses disconnect"): testa a internet a cada 10 s e grava so quando cai e
+    quando volta, para saber se a queda dos clients foi a internet daqui ou o servidor do jogo."""
+    def __init__(self, testa=None, diz=None):
+        super().__init__(daemon=True)
+        self.testa = testa or (lambda: conecta("1.1.1.1", 443, 4) or conecta("8.8.8.8", 53, 4))
+        self.diz = diz or (lambda *a: print(*a, flush=True))
+        self.caiu, self.falhas = None, 0
+
+    def passo(self, agora):
+        if self.testa():
+            if self.caiu is not None:
+                self.diz("internet: back after %d s" % (agora - self.caiu))
+            self.caiu, self.falhas = None, 0
+            return
+        self.falhas += 1
+        if self.falhas == 1:
+            self.t1 = agora
+        elif self.falhas == 2:
+            self.caiu = self.t1
+            self.diz("internet: LOST on this PC (no answer from 1.1.1.1 and 8.8.8.8)")
+
+    def run(self):
+        while True:
+            try:
+                self.passo(time.time())
+            except Exception:
+                pass
+            time.sleep(10)
+
+
+class _THREADENTRY(ctypes.Structure):
+    _fields_ = [(n, W.DWORD) for n in ("tam", "uso", "tid", "pid")] + [("bp", W.LONG), ("dp", W.LONG), ("fl", W.DWORD)]
+
+
+def radiografia(pid, ui, nome):
+    """v3.16: client travado, logo antes de fechar: em que ponto do programa ele esta preso (12 amostras da thread que
+    mais usa processador: EIP e os enderecos da pilha). So le. Devolve o nome do arquivo."""
+    k32.CreateToolhelp32Snapshot.restype = W.HANDLE
+    snap = k32.CreateToolhelp32Snapshot(4, 0)
+    te, tids = _THREADENTRY(), []
+    te.tam = ctypes.sizeof(te)
+    ok = k32.Thread32First(W.HANDLE(snap), ctypes.byref(te))
+    while ok:
+        if te.pid == int(pid):
+            tids.append(te.tid)
+        ok = k32.Thread32Next(W.HANDLE(snap), ctypes.byref(te))
+    k32.CloseHandle(W.HANDLE(snap))
+    k32.OpenThread.restype = W.HANDLE
+    hs = {t: h for t, h in ((t, k32.OpenThread(0x4A, False, t)) for t in tids) if h}
+    hp = k32.OpenProcess(0x0410, False, int(pid))
+    if not hs or not hp:
+        return None
+
+    def cpu(h):
+        t = [W.FILETIME() for _ in range(4)]
+        k32.GetThreadTimes(W.HANDLE(h), *[ctypes.byref(x) for x in t])
+        return sum((x.dwHighDateTime << 32 | x.dwLowDateTime) for x in t[2:])
+    try:
+        a = {t: cpu(h) for t, h in hs.items()}
+        time.sleep(0.5)
+        uso = sorted(((cpu(h) - a[t], a[t], t) for t, h in hs.items()), reverse=True)
+        linhas = ["%s pid %s %s threads %d" % (nome, pid, time.strftime("%d/%m/%Y %H:%M:%S"), len(hs)),
+                  "cpu 0.5 s (ms): " + " ".join("%d=%d" % (t, d // 10000) for d, _, t in uso[:6])]
+        mods = (W.HMODULE * 512)()
+        n = W.DWORD()
+        if k32.K32EnumProcessModulesEx(W.HANDLE(hp), mods, ctypes.sizeof(mods), ctypes.byref(n), 3):
+            for m in mods[:min(512, n.value // ctypes.sizeof(W.HMODULE))]:
+                b = ctypes.create_unicode_buffer(260)
+                k32.K32GetModuleBaseNameW(W.HANDLE(hp), W.HMODULE(m), b, 260)
+                linhas.append("module %08x %s" % (m or 0, b.value))
+        principal = max((v, t) for t, v in a.items())[1]
+        for t in dict.fromkeys((uso[0][2], principal)):
+            for i in range(12):
+                h, ctx = hs[t], (ctypes.c_ubyte * 716)()
+                struct.pack_into("<I", ctx, 0, 0x10007)
+                if k32.Wow64SuspendThread(W.HANDLE(h)) == 0xFFFFFFFF:
+                    break
+                try:
+                    bom = k32.Wow64GetThreadContext(W.HANDLE(h), ctx)
+                    eip, esp = struct.unpack_from("<I", ctx, 0xB8)[0], struct.unpack_from("<I", ctx, 0xC4)[0]
+                    pilha = (ler(hp, esp, 0x3000) or ler(hp, esp, 0x800) or b"") if bom else b""
+                finally:
+                    k32.ResumeThread(W.HANDLE(h))
+                if not bom:
+                    break
+                v = struct.unpack("<%dI" % (len(pilha) // 4), pilha[:len(pilha) // 4 * 4])
+                linhas.append("thread %d eip %08x esp %08x: %s" % (t, eip, esp,
+                              " ".join("%x" % x for x in v if 0x401000 <= x < 0x1600000)[:1500]))
+                time.sleep(0.05)
+    finally:
+        for h in hs.values():
+            k32.CloseHandle(W.HANDLE(h))
+        k32.CloseHandle(W.HANDLE(hp))
+    arq = "wbot_travou_%s_%s.txt" % ("".join(c if c.isalnum() else "_" for c in str(nome)), time.strftime("%d%m_%H%M%S"))
+    with open(os.path.join(ui, arq), "w", encoding="utf-8") as f:
+        f.write("\n".join(linhas) + "\n")
+    return arq
+
+
 _JAN_VISTA = {}      # pid -> janela do jogo vista por ultimo (travada, o Windows poe uma copia no lugar)
 
 
@@ -2367,7 +2469,20 @@ def reaplicar_diag(h, p, so_lua, sufixo):
 def clients():
     saida = subprocess.run(["tasklist", "/FI", "IMAGENAME eq client.exe", "/FO", "CSV", "/NH"],
                            capture_output=True, text=True, errors="replace").stdout
-    return [int(l.split('","')[1]) for l in saida.splitlines() if l.startswith('"client.exe"')]
+    return [p for p in (int(l.split('","')[1]) for l in saida.splitlines() if l.startswith('"client.exe"')) if vivo(p)]
+
+
+def vivo(pid):
+    """v3.18 (Char6 30/12 22:24): client travado e encerrado fica minutos na lista do Windows, ja morto. Contado como
+    aberto, o WBOT.bat novo o esperava "carregar" para sempre e nao atendia nenhum outro ("WBOT.bat is closed")."""
+    h = k32.OpenProcess(0x1000, False, pid)      # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return True                              # sem acesso (administrador): o aplicar() explica
+    try:
+        v = W.DWORD()
+        return not k32.GetExitCodeProcess(h, ctypes.byref(v)) or v.value == 259
+    finally:
+        k32.CloseHandle(h)
 
 
 # ===== v1.71: clique direito no centro da tela (pegar objeto de quest) =====
@@ -2613,6 +2728,7 @@ def ajudante_clique(ja_feitos=()):
     global _VIGIA
     _VIGIA = VigiaSaida()          # v2.225
     cliques = Cliques()            # v2.277
+    DiarioInternet().start()       # v3.16
     while True:
         agora = time.time()
         if vagas.passo():
@@ -2871,21 +2987,19 @@ def main():
     vagas = Vagas()
     algum = False
     while True:
-        carregando = False
         for pid in clients():
             if pid in feitos:
                 continue
             r = aplicar(pid)
             if r == "still loading":
-                carregando = True
                 continue
             print(pid, r, flush=True)
             feitos.add(pid)
             algum = algum or r.startswith(("patched", "already patched", "updated"))
         if esperar:
             vagas.passo()   # v2.50
-        # espera os que ainda carregam; sem nenhum client pronto, espera um abrir
-        if not esperar or (algum and not carregando):
+        # sem nenhum client pronto, espera um abrir. v3.18: os que ainda carregam ficam com o ajudante (confere a cada 3 s)
+        if not esperar or algum:
             print(f"done: {len(feitos)} client(s)", flush=True)
             if esperar and "--sem-clique" not in sys.argv:
                 try:

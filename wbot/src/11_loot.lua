@@ -291,6 +291,7 @@ end
 
 function WBOT_Bloq_OnEvent(self, event, arg)
 	if WBOT_EventoRepetido(self, event, arg) then return end
+	if event == "RefreshRankResult" then WBOT_GRankEvento(); return end   -- v3.27
 	pcall(WBOT_LogEvento, event, arg)       -- v1.58
 	if event == "CEV_ITEM_UPTATE_WEAPON_BEGIN" or event == "CEV_ITEM_UPTATE_WEAPON_END" then
 		WBOT_EncEvento(event)             -- v1.42

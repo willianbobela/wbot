@@ -354,7 +354,7 @@ end
 function WBOT_RotTick(agora)
 	local P = WBOT_PTLer(agora)
 	local eu = WBOT_CfgNome()
-	if P == nil or eu == nil or P.acaoT == "" or table.getn(P.tarefas or {}) == 0 or WBOT.hellPapel then
+	if P == nil or eu == nil or P.acaoT == "" or WBOT_PTAtivo(P) or table.getn(P.tarefas or {}) == 0 or WBOT.hellPapel then
 		if WBOT.rot then
 			if WBOT.rot.ligou and WBOT.ligado then WBOT_Desligar("Team list removed") end
 			WBOT.rot, WBOT.cfgPor = nil, nil

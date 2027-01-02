@@ -10,7 +10,7 @@
 --         7 tela de personagens (mundos)
 
 -- ===================================================================================================== 1. estado
-WCONTA_VERSAO = "3.26"     -- trocado pelo publicar.py
+WCONTA_VERSAO = "3.30"     -- trocado pelo publicar.py
 WCONTA_N = 10               -- contas por pagina
 WCONTA_RELER = 1            -- s entre leituras dos arquivos da lista
 WCONTA_MARGEM = 8           -- px entre o quadro de login e a lista
